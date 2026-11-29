@@ -136,6 +136,7 @@
     "cc_tile_data": "モバイルデータ",
     "cc_tile_connectivity": "接続モジュール",
     "cc_connectivity_tile_corner_radius": "接続モジュールの角丸",
+    "cc_tile_corner_smoothing": "タイルの角の滑らかさ",
     "cc_tile_media": "メディア",
     "cc_tile_brightness": "明るさ",
     "cc_tile_volume": "音量",

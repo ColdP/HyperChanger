@@ -136,6 +136,7 @@
     "cc_tile_data": "Mobile data",
     "cc_tile_connectivity": "Connectivity",
     "cc_connectivity_tile_corner_radius": "Connectivity widget corner radius",
+    "cc_tile_corner_smoothing": "Tile Corner Smoothing",
     "cc_tile_media": "Media",
     "cc_tile_brightness": "Brightness",
     "cc_tile_volume": "Volume",

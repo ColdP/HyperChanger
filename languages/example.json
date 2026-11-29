@@ -136,6 +136,7 @@
     "cc_tile_data": "移动数据",
     "cc_tile_connectivity": "快捷连接",
     "cc_connectivity_tile_corner_radius": "快捷连接磁贴圆角",
+    "cc_tile_corner_smoothing": "磁贴圆角平滑度",
     "cc_tile_media": "媒体播放",
     "cc_tile_brightness": "亮度",
     "cc_tile_volume": "音量",

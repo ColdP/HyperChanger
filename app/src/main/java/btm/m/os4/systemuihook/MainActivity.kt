@@ -1380,6 +1380,7 @@ private fun Root(
                 VolumePanelLayoutSettingsStore(context).syncRemote(it)
                 NotificationTextColorSettingsStore(context).syncRemote(it)
                 ControlCenterRadiusSettingsStore(context).syncRemote(it)
+                ControlCenterTileSmoothingStore(context).syncRemote(it)
                 ControlCenterTopButtonsGlassSettingsStore(context).syncRemote(it)
                 ControlCenterTopButtonsPlacementSettingsStore(context).syncRemote(it)
                 ControlCenterTopButtonsGeometrySettingsStore(context).syncRemote(it)
@@ -10724,10 +10725,14 @@ private fun Control(back: () -> Unit) {
     val service by HookApplication.service.collectAsStateWithLifecycle()
     val changed = LocalNotificationSettingsChanged.current
     val store = remember(context) { ControlCenterRadiusSettingsStore(context) }
+    val smoothingStore = remember(context) { ControlCenterTileSmoothingStore(context) }
     var settings by remember { mutableStateOf(store.settings) }
+    var smoothing by remember { mutableIntStateOf(smoothingStore.value) }
     LaunchedEffect(service) {
         service?.let(store::syncRemote)
+        service?.let(smoothingStore::syncRemote)
         settings = store.settings
+        smoothing = smoothingStore.value
     }
     fun save(value: ControlCenterRadiusSettings) {
         store.update(service, value)
@@ -10743,6 +10748,20 @@ private fun Control(back: () -> Unit) {
                         checked = settings.enabled,
                         onCheckedChange = { save(settings.copy(enabled = it)) },
                     )
+                }
+            }
+            item {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                    ParameterIntSlide(
+                        tr("cc_tile_corner_smoothing", "磁贴圆角平滑度"),
+                        smoothing,
+                        CC_TILE_CORNER_SMOOTHING_RANGE,
+                        "%",
+                    ) {
+                        smoothingStore.update(service, it)
+                        smoothing = smoothingStore.value
+                        changed()
+                    }
                 }
             }
             item {
