@@ -21,9 +21,7 @@ internal const val CONTROL_CENTER_SIGNAL_ICON_FOLLOW_STATUS_BAR = 0
 internal const val CONTROL_CENTER_SIGNAL_ICON_IOS = 1
 internal const val CONTROL_CENTER_SIGNAL_ICON_DOTS = 2
 
-private const val MAX_SIM_BADGE_LABEL_LENGTH = 8
-
-data class ControlCenterTopContentSettings(
+internal data class ControlCenterTopContentSettings(
     // 0: system default, 1: big clock above date, 2: iOS-style signal header.
     val mode: Int = CONTROL_CENTER_TOP_CONTENT_DEFAULT,
     // 0: follow status bar, 1: iOS bars, 2: iOS 10 dots.
@@ -31,6 +29,7 @@ data class ControlCenterTopContentSettings(
     // Custom dual-SIM badge labels; blank falls back to "1" / "2".
     val sim1Label: String = "",
     val sim2Label: String = "",
+    val simBadge: ControlCenterDualSimBadgeSettings = ControlCenterDualSimBadgeSettings(),
     // Move Control Center's independent battery percentage to the left of the battery icon.
     val batteryPercentLeft: Boolean = false,
 )
@@ -42,7 +41,7 @@ internal fun normalizeControlCenterSignalIconStyle(style: Int): Int =
     style.coerceIn(CONTROL_CENTER_SIGNAL_ICON_FOLLOW_STATUS_BAR, CONTROL_CENTER_SIGNAL_ICON_DOTS)
 
 internal fun normalizeControlCenterSimBadgeLabel(label: String): String =
-    label.replace('\n', ' ').replace('\r', ' ').trim().take(MAX_SIM_BADGE_LABEL_LENGTH)
+    limitControlCenterSimBadgeLabel(label.replace('\n', ' ').replace('\r', ' ').trim())
 
 internal fun normalizeControlCenterTopContentSettings(
     settings: ControlCenterTopContentSettings,
@@ -70,6 +69,7 @@ internal fun readControlCenterTopContentSettings(preferences: SharedPreferences)
             ),
             sim1Label = preferences.getString(KEY_CONTROL_CENTER_SIGNAL_SIM1_LABEL, "").orEmpty(),
             sim2Label = preferences.getString(KEY_CONTROL_CENTER_SIGNAL_SIM2_LABEL, "").orEmpty(),
+            simBadge = readControlCenterDualSimBadgeSettings(preferences),
             batteryPercentLeft = preferences.getBoolean(KEY_CONTROL_CENTER_SIGNAL_BATTERY_PERCENT_LEFT, false),
         ),
     )
@@ -112,6 +112,7 @@ internal fun completeControlCenterTopContentPreset(values: JSONObject) {
     values.put(KEY_CONTROL_CENTER_SIGNAL_ICON_STYLE, JSONObject().put("type", "int").put("value", iconStyle))
     values.put(KEY_CONTROL_CENTER_SIGNAL_SIM1_LABEL, JSONObject().put("type", "string").put("value", sim1Label))
     values.put(KEY_CONTROL_CENTER_SIGNAL_SIM2_LABEL, JSONObject().put("type", "string").put("value", sim2Label))
+    completeControlCenterDualSimBadgePreset(values)
     values.put(
         KEY_CONTROL_CENTER_SIGNAL_BATTERY_PERCENT_LEFT,
         JSONObject().put("type", "boolean").put("value", batteryPercentLeft),
@@ -119,7 +120,7 @@ internal fun completeControlCenterTopContentPreset(values: JSONObject) {
 }
 
 /** Kept outside HookSettings, including offline edits and remote synchronization. */
-class ControlCenterTopContentSettingsStore(context: Context) {
+internal class ControlCenterTopContentSettingsStore(context: Context) {
     private val local = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
     var settings: ControlCenterTopContentSettings = readControlCenterTopContentSettings(local)
         private set
@@ -140,13 +141,13 @@ class ControlCenterTopContentSettingsStore(context: Context) {
     }
 
     private fun write(preferences: SharedPreferences, value: ControlCenterTopContentSettings) {
-        preferences.edit()
+        val editor = preferences.edit()
             .putInt(KEY_CONTROL_CENTER_TOP_CONTENT_MODE, value.mode)
             .putBoolean(KEY_CONTROL_CENTER_CLOCK_ENABLED, value.mode == CONTROL_CENTER_TOP_CONTENT_CLOCK)
             .putInt(KEY_CONTROL_CENTER_SIGNAL_ICON_STYLE, value.signalIconStyle)
             .putString(KEY_CONTROL_CENTER_SIGNAL_SIM1_LABEL, value.sim1Label)
             .putString(KEY_CONTROL_CENTER_SIGNAL_SIM2_LABEL, value.sim2Label)
             .putBoolean(KEY_CONTROL_CENTER_SIGNAL_BATTERY_PERCENT_LEFT, value.batteryPercentLeft)
-            .apply()
+        value.simBadge.writeTo(editor).apply()
     }
 }

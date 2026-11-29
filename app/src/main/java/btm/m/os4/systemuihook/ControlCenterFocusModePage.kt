@@ -150,6 +150,7 @@ private fun focusIconLabel(iconKey: String): String = when (iconKey) {
     FOCUS_ICON_GAME -> tr("cc_focus_icon_game", "游戏")
     FOCUS_ICON_HEART -> tr("cc_focus_icon_heart", "生活")
     FOCUS_ICON_STAR -> tr("cc_focus_icon_star", "星标")
+    FOCUS_ICON_SNOWFLAKE -> tr("cc_focus_icon_snowflake", "雪花")
     FOCUS_ICON_CUSTOM -> tr("cc_focus_icon_custom", "自定义图标")
     else -> tr("cc_focus_icon_moon", "月亮")
 }
@@ -337,6 +338,15 @@ internal fun ControlCenterFocusModePage(
                         ),
                         checked = settings.enabled,
                         onCheckedChange = { checked -> update { it.copy(enabled = checked) } },
+                    )
+                    SwitchPreference(
+                        title = tr("cc_focus_mode_status_bar_icon", "状态栏显示专注模式图标"),
+                        summary = tr(
+                            "cc_focus_mode_status_bar_icon_desc",
+                            "开启专注模式时，将状态栏勿扰图标同步替换为当前专注模式的图标；可配合「状态栏调整 → 状态栏图标左移」移至时钟右侧。",
+                        ),
+                        checked = settings.showInStatusBar,
+                        onCheckedChange = { checked -> update { it.copy(showInStatusBar = checked) } },
                     )
                 }
             }
@@ -854,6 +864,9 @@ internal fun ControlCenterFocusModeEditorPage(
                                             sizeDp = 22,
                                         )
                                     }
+                                }
+                                repeat(5 - rowIcons.size) {
+                                    Spacer(Modifier.weight(1f))
                                 }
                             }
                         }

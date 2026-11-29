@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -13,6 +14,7 @@ import android.graphics.PixelFormat
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.util.Base64
@@ -21,12 +23,16 @@ import androidx.core.graphics.PathParser
 import io.github.libxposed.service.XposedService
 import java.io.ByteArrayOutputStream
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal const val KEY_CC_FOCUS_MODE_ENABLED = "control_center_focus_mode_enabled"
+internal const val KEY_CC_FOCUS_MODE_STATUS_BAR_ICON = "control_center_focus_mode_status_bar_icon"
 internal const val KEY_CC_FOCUS_MODE_LIST = "control_center_focus_mode_list_v2"
 internal const val KEY_CC_FOCUS_MODE_ACTIVE_ID = "control_center_focus_mode_active_id"
+internal const val KEY_CC_FOCUS_MODE_COOLING_SEEDED = "control_center_focus_mode_cooling_seeded_v1"
 
 internal const val FOCUS_ICON_MOON = "moon"
 internal const val FOCUS_ICON_BED = "bed"
@@ -38,6 +44,7 @@ internal const val FOCUS_ICON_BOOK = "book"
 internal const val FOCUS_ICON_GAME = "game"
 internal const val FOCUS_ICON_HEART = "heart"
 internal const val FOCUS_ICON_STAR = "star"
+internal const val FOCUS_ICON_SNOWFLAKE = "snowflake"
 internal const val FOCUS_ICON_CUSTOM = "custom"
 
 data class CcFocusModeItem(
@@ -53,9 +60,36 @@ data class CcFocusModeItem(
 
 data class ControlCenterFocusModeSettings(
     val enabled: Boolean = true,
+    val showInStatusBar: Boolean = true,
     val modes: List<CcFocusModeItem> = CcFocusModeDefaults.createDefaultModes(),
     val activeId: String = "dnd",
 )
+
+/**
+ * In-process bridge inside `com.android.systemui` connecting the Control Center Focus picker
+ * (plugin ClassLoader) and the Status Bar `zen` icon hook (SystemUI ClassLoader) so switching
+ * Focus Mode immediately updates the status bar icon without waiting for remote preference writes.
+ */
+internal object ControlCenterFocusModeRuntime {
+    @Volatile
+    var activeModeId: String? = null
+        private set
+
+    private val listeners = CopyOnWriteArrayList<() -> Unit>()
+
+    fun updateActiveModeId(id: String?) {
+        val normalized = id?.trim()?.ifEmpty { null }
+        if (activeModeId == normalized) return
+        activeModeId = normalized
+        listeners.forEach { listener -> runCatching { listener() } }
+    }
+
+    fun addListener(listener: () -> Unit) {
+        if (!listeners.contains(listener)) {
+            listeners.add(listener)
+        }
+    }
+}
 
 internal object CcFocusModeDefaults {
     val accentPalette: List<Int> = listOf(
@@ -80,7 +114,23 @@ internal object CcFocusModeDefaults {
         FOCUS_ICON_GAME to "cc_focus_icon_game",
         FOCUS_ICON_HEART to "cc_focus_icon_heart",
         FOCUS_ICON_STAR to "cc_focus_icon_star",
+        FOCUS_ICON_SNOWFLAKE to "cc_focus_icon_snowflake",
     )
+
+    fun createLocalizedCoolingMode(): CcFocusModeItem = CcFocusModeItem(
+        id = "cooling",
+        name = tr("cc_focus_default_cooling_name", "制冷模式"),
+        subtitle = tr("cc_focus_default_cooling_sub", "减少通知与唤醒，保持机身凉爽"),
+        iconKey = FOCUS_ICON_SNOWFLAKE,
+        accentColor = 0xFF64D2FF.toInt(),
+    )
+
+    fun createCoolingMode(locale: Locale = Locale.getDefault()): CcFocusModeItem =
+        when (locale.language.lowercase(Locale.ROOT)) {
+            "ja" -> CcFocusModeItem("cooling", "冷却モード", "通知を抑えて端末を冷却", FOCUS_ICON_SNOWFLAKE, 0xFF64D2FF.toInt())
+            "en" -> CcFocusModeItem("cooling", "Cooling", "Reduce alerts to keep device cool", FOCUS_ICON_SNOWFLAKE, 0xFF64D2FF.toInt())
+            else -> CcFocusModeItem("cooling", "制冷模式", "减少通知与唤醒，保持机身凉爽", FOCUS_ICON_SNOWFLAKE, 0xFF64D2FF.toInt())
+        }
 
     /** App-localized default modes (uses HyperChanger's active language table via tr()). */
     fun createLocalizedDefaultModes(): List<CcFocusModeItem> = listOf(
@@ -126,6 +176,7 @@ internal object CcFocusModeDefaults {
             iconKey = FOCUS_ICON_WORK,
             accentColor = 0xFF30D158.toInt(),
         ),
+        createLocalizedCoolingMode(),
     )
 
     /** Safe locale-based default modes usable inside SystemUI hook process without app UI state. */
@@ -139,6 +190,7 @@ internal object CcFocusModeDefaults {
                 CcFocusModeItem("reduce", "さまたげ低減", "重要な通知のみ許可", FOCUS_ICON_SPARKLES, 0xFF64D2FF.toInt()),
                 CcFocusModeItem("personal", "パーソナル", "仕事の通知をオフ", FOCUS_ICON_PERSON, 0xFFAF52DE.toInt()),
                 CcFocusModeItem("work", "仕事", "仕事に集中", FOCUS_ICON_WORK, 0xFF30D158.toInt()),
+                createCoolingMode(locale),
             )
             "en" -> listOf(
                 CcFocusModeItem("dnd", "Do Not Disturb", "Silence all notifications", FOCUS_ICON_MOON, 0xFF5E5CE6.toInt()),
@@ -147,6 +199,7 @@ internal object CcFocusModeDefaults {
                 CcFocusModeItem("reduce", "Reduce Interruptions", "Limit interruptions to only important notifications", FOCUS_ICON_SPARKLES, 0xFF64D2FF.toInt()),
                 CcFocusModeItem("personal", "Personal", "Turn off work, focus on you", FOCUS_ICON_PERSON, 0xFFAF52DE.toInt()),
                 CcFocusModeItem("work", "Work", "Get things done", FOCUS_ICON_WORK, 0xFF30D158.toInt()),
+                createCoolingMode(locale),
             )
             else -> listOf(
                 CcFocusModeItem("dnd", "勿扰模式", "静音所有通知", FOCUS_ICON_MOON, 0xFF5E5CE6.toInt()),
@@ -155,6 +208,7 @@ internal object CcFocusModeDefaults {
                 CcFocusModeItem("reduce", "减少干扰", "仅允许重要通知提醒", FOCUS_ICON_SPARKLES, 0xFF64D2FF.toInt()),
                 CcFocusModeItem("personal", "个人", "关闭工作通知，专注个人生活", FOCUS_ICON_PERSON, 0xFFAF52DE.toInt()),
                 CcFocusModeItem("work", "工作", "高效完成工作", FOCUS_ICON_WORK, 0xFF30D158.toInt()),
+                createCoolingMode(locale),
             )
         }
     }
@@ -219,11 +273,17 @@ internal fun readControlCenterFocusModeSettings(
     locale: Locale = Locale.getDefault(),
 ): ControlCenterFocusModeSettings {
     val fallback = CcFocusModeDefaults.createDefaultModes(locale)
-    val modes = CcFocusModeDefaults.decode(preferences.getString(KEY_CC_FOCUS_MODE_LIST, null), fallback)
+    val decoded = CcFocusModeDefaults.decode(preferences.getString(KEY_CC_FOCUS_MODE_LIST, null), fallback)
+    val modes = if (!preferences.getBoolean(KEY_CC_FOCUS_MODE_COOLING_SEEDED, false) && decoded.none { it.id == "cooling" }) {
+        decoded + CcFocusModeDefaults.createCoolingMode(locale)
+    } else {
+        decoded
+    }
     val savedActive = preferences.getString(KEY_CC_FOCUS_MODE_ACTIVE_ID, null).orEmpty()
     val resolvedActive = modes.firstOrNull { it.id == savedActive }?.id ?: modes.first().id
     return ControlCenterFocusModeSettings(
         enabled = preferences.getBoolean(KEY_CC_FOCUS_MODE_ENABLED, true),
+        showInStatusBar = preferences.getBoolean(KEY_CC_FOCUS_MODE_STATUS_BAR_ICON, true),
         modes = modes,
         activeId = resolvedActive,
     )
@@ -233,11 +293,17 @@ internal fun readControlCenterFocusModeSettingsForApp(
     preferences: SharedPreferences,
 ): ControlCenterFocusModeSettings {
     val fallback = CcFocusModeDefaults.createLocalizedDefaultModes()
-    val modes = CcFocusModeDefaults.decode(preferences.getString(KEY_CC_FOCUS_MODE_LIST, null), fallback)
+    val decoded = CcFocusModeDefaults.decode(preferences.getString(KEY_CC_FOCUS_MODE_LIST, null), fallback)
+    val modes = if (!preferences.getBoolean(KEY_CC_FOCUS_MODE_COOLING_SEEDED, false) && decoded.none { it.id == "cooling" }) {
+        decoded + CcFocusModeDefaults.createLocalizedCoolingMode()
+    } else {
+        decoded
+    }
     val savedActive = preferences.getString(KEY_CC_FOCUS_MODE_ACTIVE_ID, null).orEmpty()
     val resolvedActive = modes.firstOrNull { it.id == savedActive }?.id ?: modes.first().id
     return ControlCenterFocusModeSettings(
         enabled = preferences.getBoolean(KEY_CC_FOCUS_MODE_ENABLED, true),
+        showInStatusBar = preferences.getBoolean(KEY_CC_FOCUS_MODE_STATUS_BAR_ICON, true),
         modes = modes,
         activeId = resolvedActive,
     )
@@ -247,6 +313,9 @@ internal fun readControlCenterFocusModeSettingsForApp(
 internal fun completeControlCenterFocusModePreset(values: JSONObject) {
     if (!values.has(KEY_CC_FOCUS_MODE_ENABLED)) {
         values.put(KEY_CC_FOCUS_MODE_ENABLED, JSONObject().put("type", "boolean").put("value", true))
+    }
+    if (!values.has(KEY_CC_FOCUS_MODE_STATUS_BAR_ICON)) {
+        values.put(KEY_CC_FOCUS_MODE_STATUS_BAR_ICON, JSONObject().put("type", "boolean").put("value", true))
     }
     if (!values.has(KEY_CC_FOCUS_MODE_LIST)) {
         values.put(
@@ -259,6 +328,9 @@ internal fun completeControlCenterFocusModePreset(values: JSONObject) {
     }
     if (!values.has(KEY_CC_FOCUS_MODE_ACTIVE_ID)) {
         values.put(KEY_CC_FOCUS_MODE_ACTIVE_ID, JSONObject().put("type", "string").put("value", "dnd"))
+    }
+    if (!values.has(KEY_CC_FOCUS_MODE_COOLING_SEEDED)) {
+        values.put(KEY_CC_FOCUS_MODE_COOLING_SEEDED, JSONObject().put("type", "boolean").put("value", true))
     }
 }
 
@@ -287,8 +359,10 @@ class ControlCenterFocusModeSettingsStore(context: Context) {
     private fun write(preferences: SharedPreferences, value: ControlCenterFocusModeSettings) {
         preferences.edit()
             .putBoolean(KEY_CC_FOCUS_MODE_ENABLED, value.enabled)
+            .putBoolean(KEY_CC_FOCUS_MODE_STATUS_BAR_ICON, value.showInStatusBar)
             .putString(KEY_CC_FOCUS_MODE_LIST, CcFocusModeDefaults.encode(value.modes))
             .putString(KEY_CC_FOCUS_MODE_ACTIVE_ID, value.activeId)
+            .putBoolean(KEY_CC_FOCUS_MODE_COOLING_SEEDED, true)
             .apply()
     }
 }
@@ -380,6 +454,19 @@ internal object CcFocusIcons {
             "M480-269 294-157q-8 5-17 4.5t-16-5.5q-7-5-10.5-13t-1.5-18l49-212-164-143q-8-7-9.5-15.5t.5-16.5" +
             "q2-8 9-13.5t17-6.5l217-19 84-200q4-9 12-13.5t16-4.5q8 0 16 4.5t12 13.5l84 200 217 19q10 1 17 6.5" +
             "t9 13.5q2 8 .5 16.5T826-544L662-401l49 212q2 10-1.5 18T699-158q-7 5-16 5.5t-17-4.5L480-269Z",
+        // snowflake-fill
+        FOCUS_ICON_SNOWFLAKE to
+            "m450-428-151 87-20 115q-2 12-12.5 19t-22.5 5q-12-2-19.5-12.5T219-237l12-65-55 33q-11 6-23 3t-18-14" +
+            "q-6-11-3-23.5t14-18.5l55-32-62-22q-12-5-17.5-15.5T121-414q5-12 16-17.5t23-.5l109 39 151-87-151-87" +
+            "-109 39q-12 5-23-.5T121-546q-5-12 1-22.5t18-15.5l61-22-56-33q-11-6-13.5-18t3.5-23q6-11 18-14.5t23 3.5" +
+            "l55 33-12-65q-2-12 5.5-22.5T244-758q12-2 22.5 5t12.5 19l20 115 151 87v-174l-89-75q-10-8-10.5-20.5" +
+            "T358-824q8-10 20-10.5t22 7.5l50 42v-65q0-13 8.5-21.5T480-880q13 0 21.5 8.5T510-850v65l50-42" +
+            "q10-8 22-7.5t20 10.5q8 10 7.5 22.5T599-781l-89 75v174l151-87 20-115q2-12 12.5-19t22.5-5q12 2 19.5 12.5" +
+            "T741-723l-12 65 56-32q11-6 23-3t18 14q6 11 2.5 23T814-638l-55 32 62 22q12 5 17.5 15.5t.5 22.5" +
+            "q-5 12-16 17.5t-23 .5l-109-39-151 87 151 87 109-39q12-5 23 .5t16 17.5q5 12-1 22.5T820-376l-61 22 56 32" +
+            "q11 6 14.5 18t-2.5 23q-6 11-18 14.5t-23-2.5l-57-33 12 65q2 12-5.5 22.5T716-202q-12 2-22.5-5T681-226" +
+            "l-20-115-151-87v174l89 75q10 8 10.5 20.5T602-136q-8 10-20 10.5t-22-7.5l-50-42v65q0 13-8.5 21.5" +
+            "T480-80q-13 0-21.5-8.5T450-110v-65l-50 42q-10 8-22 7.5T358-136q-8-10-7.5-22.5T361-179l89-75v-174Z",
     )
 
     private val parsedPaths = mutableMapOf<String, Path>()
@@ -415,6 +502,29 @@ internal object CcFocusIcons {
             }
         }
         return builtInDrawable(mode.iconKey, tintColor)
+    }
+
+    /**
+     * Renders the active Focus Mode icon into a density-matched status bar [BitmapDrawable] sized
+     * to HyperOS's native status bar icon height. Monochrome glyphs are rendered pure white so
+     * SystemUI's `DarkIconDispatcher` tints them seamlessly across light and dark status bars.
+     */
+    fun statusBarModeDrawable(context: Context, mode: CcFocusModeItem): Drawable {
+        val density = context.resources.displayMetrics.density
+        val dimenId = context.resources.getIdentifier("status_bar_icon_height", "dimen", "com.android.systemui")
+        val targetSize = if (dimenId != 0) {
+            runCatching { context.resources.getDimensionPixelSize(dimenId) }.getOrDefault(0)
+        } else {
+            0
+        }.takeIf { it > 0 } ?: (16f * density).roundToInt().coerceAtLeast(16)
+        val inset = (targetSize * 0.10f).roundToInt().coerceAtLeast(1)
+        val glyphSize = (targetSize - inset * 2).coerceAtLeast(1)
+        val source = modeDrawable(context, mode, Color.WHITE)
+        val bitmap = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        source.setBounds(inset, inset, inset + glyphSize, inset + glyphSize)
+        source.draw(canvas)
+        return BitmapDrawable(context.resources, bitmap)
     }
 
     fun decodeBase64ToBitmap(context: Context, base64: String, maxPx: Int = 128): Bitmap? {

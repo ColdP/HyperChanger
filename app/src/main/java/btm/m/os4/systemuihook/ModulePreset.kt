@@ -95,6 +95,7 @@ object ModulePresetCodec {
                 completeAppInterfaceStylePreset(values)
                 completeStackedMobileCornerPreset(values)
                 completeStatusBarSecondsPreset(values)
+                completeStatusBarLeftIconsPreset(values)
                 completeCcTileLayoutPreset(values)
                 completeCcTileLayoutLandscapePreset(values)
                 completeControlCenterConnectivityWidgetPreset(values)
@@ -132,6 +133,7 @@ object ModulePresetCodec {
                 completeClassicControlCenterPreset(values)
                 completeLockscreenClockCustomPreset(values)
                 completeLockscreenWidgetExtendedPreset(values)
+                completeLockscreenWidgetGlassPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
@@ -208,6 +210,7 @@ object ModulePresetCodec {
                 completeAppInterfaceStylePreset(values)
                 completeStackedMobileCornerPreset(values)
                 completeStatusBarSecondsPreset(values)
+                completeStatusBarLeftIconsPreset(values)
                 completeCcTileLayoutPreset(values)
                 completeCcTileLayoutLandscapePreset(values)
                 completeControlCenterConnectivityWidgetPreset(values)
@@ -245,6 +248,7 @@ object ModulePresetCodec {
                 completeClassicControlCenterPreset(values)
                 completeLockscreenClockCustomPreset(values)
                 completeLockscreenWidgetExtendedPreset(values)
+                completeLockscreenWidgetGlassPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
@@ -328,6 +332,7 @@ object ModulePresetCodec {
                 completeAppInterfaceStylePreset(values)
                 completeStackedMobileCornerPreset(values)
                 completeStatusBarSecondsPreset(values)
+                completeStatusBarLeftIconsPreset(values)
                 completeCcTileLayoutPreset(values)
                 completeCcTileLayoutLandscapePreset(values)
                 completeControlCenterConnectivityWidgetPreset(values)
@@ -365,6 +370,7 @@ object ModulePresetCodec {
                 completeClassicControlCenterPreset(values)
                 completeLockscreenClockCustomPreset(values)
                 completeLockscreenWidgetExtendedPreset(values)
+                completeLockscreenWidgetGlassPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false

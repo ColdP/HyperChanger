@@ -126,21 +126,18 @@ internal object ClockFontParser {
             0x74746366 -> "TTC"             // 'ttcf'
             else -> throw IllegalArgumentException("unsupported font signature")
         }
-        if (format == "TTC") {
-            return FontVariableAxesInfo(
-                format = format,
-                isVariable = false,
-                hasWeightAxis = false,
-                hasWidthAxis = false,
-                hasHeightAxis = false,
-            )
-        }
-        val numTables = buf.getShort(4).toInt() and 0xFFFF
+        // Typeface.Builder uses face 0 for a collection. Read that same face's table directory.
+        val faceOffset = if (format == "TTC") {
+            require(bytes.size >= 16 && buf.getInt(8) > 0) { "invalid font collection" }
+            buf.getInt(12)
+        } else 0
+        require(faceOffset in 0..(bytes.size - 12)) { "invalid font directory" }
+        val numTables = buf.getShort(faceOffset + 4).toInt() and 0xFFFF
         var fvarOffset = -1
         var fvarLength = 0
         for (i in 0 until numTables) {
-            val recordPos = 12 + i * 16
-            if (recordPos + 16 > bytes.size) break
+            val recordPos = faceOffset + 12 + i * 16
+            if (recordPos > bytes.size - 16) break
             val tag = buf.getInt(recordPos)
             if (tag == 0x66766172) { // 'fvar'
                 fvarOffset = buf.getInt(recordPos + 8)
@@ -148,7 +145,7 @@ internal object ClockFontParser {
                 break
             }
         }
-        if (fvarOffset < 0 || fvarLength < 16 || fvarOffset + 16 > bytes.size) {
+        if (fvarOffset < 0 || fvarLength < 16 || fvarOffset > bytes.size - fvarLength) {
             return FontVariableAxesInfo(
                 format = format,
                 isVariable = false,
@@ -172,10 +169,10 @@ internal object ClockFontParser {
         var hghtMin = 10f
         var hghtDef = 28f
         var hghtMax = 100f
-        if (axisCount > 0 && axisSize >= 20) {
-            for (i in 0 until axisCount) {
+        if (axesOffset in 16..fvarLength && axisCount > 0 && axisSize >= 20) {
+            val boundedAxisCount = minOf(axisCount, (fvarLength - axesOffset) / axisSize)
+            for (i in 0 until boundedAxisCount) {
                 val pos = fvarOffset + axesOffset + i * axisSize
-                if (pos + 20 > bytes.size) break
                 val axisTag = buf.getInt(pos)
                 val minVal = buf.getInt(pos + 4) / 65536f
                 val defVal = buf.getInt(pos + 8) / 65536f

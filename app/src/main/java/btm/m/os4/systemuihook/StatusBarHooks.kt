@@ -2,6 +2,9 @@
 // Copyright 2026 btm_m
 package btm.m.os4.systemuihook
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
@@ -14,6 +17,7 @@ import android.graphics.ColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.BitmapDrawable
@@ -21,6 +25,8 @@ import android.net.Uri
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.telephony.SubscriptionManager
 import android.text.SpannableString
@@ -28,9 +34,12 @@ import android.text.Spanned
 import android.text.style.RelativeSizeSpan
 import btm.m.os4.systemuihook.ModuleLog as Log
 import android.util.TypedValue
+import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -38,6 +47,7 @@ import android.widget.TextView
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import io.github.libxposed.api.XposedInterface.HookBuilder
 import io.github.libxposed.api.XposedModule
+import java.lang.ref.WeakReference
 import java.lang.reflect.Executable
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -214,9 +224,110 @@ internal class StatusBarHooks(
         installStatusBarIconSizeHooks(classLoader, preferences)
         installIconSpacingHooks(classLoader, preferences)
         installBatteryPercentageHook(classLoader, preferences)
+        installFocusModeStatusBarIconHook(classLoader, preferences)
         installAdjustmentPreferenceListener(preferences)
         installImportedIconHooks(preferences)
         statusBarAdjustmentHooksInstalled = true
+    }
+
+    private fun installFocusModeStatusBarIconHook(
+        classLoader: ClassLoader,
+        preferences: SharedPreferences,
+    ) {
+        if (focusModeStatusBarIconHookInstalled) return
+        runCatching {
+            val iconViewClass = classLoader.loadClass("com.android.systemui.statusbar.StatusBarIconView")
+            val getIconMethod = iconViewClass.declaredMethods.firstOrNull {
+                it.name == "getIcon" && it.parameterCount == 1
+            } ?: error("StatusBarIconView.getIcon(StatusBarIcon) unavailable")
+            val updateDrawableMethod = iconViewClass.declaredMethods.firstOrNull {
+                it.name == "updateDrawable" && it.parameterCount == 1 &&
+                    it.parameterTypes[0] == Boolean::class.javaPrimitiveType
+            }?.apply { isAccessible = true }
+            focusModeUpdateDrawableMethod = updateDrawableMethod
+
+            hookDeoptimized(getIconMethod)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("status-bar:focus-mode-zen-icon")
+                .intercept { chain ->
+                    val view = chain.thisObject as? ImageView
+                    val slot = view?.let { readInheritedField(it, "mSlot") as? String }
+                    val notification = view?.let { readInheritedField(it, "mNotification") }
+                    if (view != null && slot == "zen" && notification == null) {
+                        focusModeStatusBarIcons[view] = true
+                        val focus = readControlCenterFocusModeSettings(preferences)
+                        if (focus.enabled && focus.showInStatusBar) {
+                            val activeId = ControlCenterFocusModeRuntime.activeModeId ?: focus.activeId
+                            val mode = focus.modes.firstOrNull { it.id == activeId } ?: focus.modes.firstOrNull()
+                            if (mode != null) {
+                                return@intercept runCatching {
+                                    CcFocusIcons.statusBarModeDrawable(view.context, mode)
+                                }.getOrElse { chain.proceed() }
+                            }
+                        }
+                    }
+                    chain.proceed()
+                }
+
+            ControlCenterFocusModeRuntime.addListener {
+                refreshFocusModeStatusBarIcons()
+            }
+            if (focusModePreferenceListener == null) {
+                val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                    if (
+                        key == null ||
+                        key == KEY_CC_FOCUS_MODE_ENABLED ||
+                        key == KEY_CC_FOCUS_MODE_STATUS_BAR_ICON ||
+                        key == KEY_CC_FOCUS_MODE_LIST ||
+                        key == KEY_CC_FOCUS_MODE_ACTIVE_ID
+                    ) {
+                        if (key == KEY_CC_FOCUS_MODE_ACTIVE_ID) {
+                            ControlCenterFocusModeRuntime.updateActiveModeId(
+                                preferences.getString(KEY_CC_FOCUS_MODE_ACTIVE_ID, null),
+                            )
+                        }
+                        refreshFocusModeStatusBarIcons()
+                    }
+                }
+                focusModePreferenceListener = listener
+                preferences.registerOnSharedPreferenceChangeListener(listener)
+            }
+            focusModeStatusBarIconHookInstalled = true
+            btm.m.os4.systemuihook.HookModuleLogger.log(
+                module,
+                Log.INFO,
+                logTag,
+                "Installed Focus Mode status bar icon hook",
+            )
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(
+                module,
+                Log.WARN,
+                logTag,
+                "Focus Mode status bar icon hook unavailable",
+                error,
+            )
+        }
+    }
+
+    private fun refreshFocusModeStatusBarIcons() {
+        val updateMethod = focusModeUpdateDrawableMethod ?: return
+        val refreshTask = Runnable {
+            val snapshot = synchronized(focusModeStatusBarIcons) {
+                focusModeStatusBarIcons.keys.toList()
+            }
+            snapshot.forEach { view ->
+                runCatching {
+                    updateMethod.invoke(view, true)
+                    view.invalidate()
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            refreshTask.run()
+        } else {
+            Handler(Looper.getMainLooper()).post(refreshTask)
+        }
     }
 
     private fun installClockSizeRefreshHook(classLoader: ClassLoader, preferences: SharedPreferences) {
@@ -1053,9 +1164,258 @@ internal class StatusBarHooks(
         return result
     }
 
+    private class LeftStatusIconsLinearLayout(
+        context: Context,
+        private val startGapPx: Int,
+        initialLayout: StatusBarLeftIconLayoutSettings,
+        private val activeSlotsProvider: () -> Set<String>,
+    ) : LinearLayout(context) {
+        private class IslandIconFade(val originalAlpha: Float) {
+            var hidden = false
+            var animator: ValueAnimator? = null
+        }
+
+        var updatePresentation: (() -> Unit)? = null
+        private var presentationObserver: ViewTreeObserver? = null
+        private val presentationListener = ViewTreeObserver.OnPreDrawListener {
+            updatePresentation?.invoke()
+            true
+        }
+        private val islandIconFades = HashMap<View, IslandIconFade>()
+        private val islandFadeOutCurve = PathInterpolator(0.2f, 0f, 0.4f, 1f)
+        private val islandFadeInCurve = PathInterpolator(0f, 0f, 0.2f, 1f)
+        private val iconLocation = IntArray(2)
+        private val islandPaddingId = resources.getIdentifier("status_bar_island_padding", "dimen", "com.android.systemui")
+        val iconTints = WeakHashMap<View, Int>()
+        private var clockTint: ColorStateList? = null
+
+        var iconLayout = initialLayout
+            set(value) {
+                if (field == value) return
+                field = value
+                requestLayout()
+            }
+        private var scaleApplied = false
+        private val useCustomHorizontalLayout
+            get() = iconLayout.clockGapPercent != 0 ||
+                iconLayout.iconScalePercent != 0 || iconLayout.iconSpacingPercent != 0
+        private val iconScale get() = 1f + iconLayout.iconScalePercent / 100f
+
+        init {
+            tag = LEFT_STATUS_BAR_GROUP_TAG
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            clipChildren = false
+            clipToPadding = false
+            visibility = INVISIBLE
+            layoutParams = LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            presentationObserver = viewTreeObserver.also { it.addOnPreDrawListener(presentationListener) }
+        }
+
+        override fun onDetachedFromWindow() {
+            presentationObserver?.takeIf { it.isAlive }?.removeOnPreDrawListener(presentationListener)
+            presentationObserver = null
+            islandIconFades.keys.toList().forEach(::resetIslandIconFade)
+            super.onDetachedFromWindow()
+        }
+
+        override fun onViewRemoved(child: View) {
+            super.onViewRemoved(child)
+            resetIslandIconFade(child)
+            iconTints.remove(child)
+        }
+
+        fun tintForColor(color: Int): ColorStateList {
+            val previous = clockTint
+            return if (previous?.defaultColor == color) previous else ColorStateList.valueOf(color).also { clockTint = it }
+        }
+
+        fun updateIslandOcclusion(island: Rect?) {
+            val padding = if (islandPaddingId != 0) resources.getDimensionPixelSize(islandPaddingId) else 0
+            val density = resources.displayMetrics.density
+            val approachPadding = padding + 4f * density
+            for (index in 0 until childCount) {
+                val child = getChildAt(index)
+                if (child.visibility != VISIBLE || child.width <= 0 || iconScale == 0f) {
+                    resetIslandIconFade(child)
+                    continue
+                }
+                val fade = islandIconFades[child]
+                val shouldHide = if (island != null && !island.isEmpty) {
+                    // Leave extra room for the fade and avoid reversing on small edge movements.
+                    val edgePadding = approachPadding + if (fade?.hidden == true) 2f * density else 0f
+                    child.getLocationInWindow(iconLocation)
+                    val x = iconLocation[0]
+                    val y = iconLocation[1]
+                    x < island.right + edgePadding && x + child.width * child.scaleX > island.left - edgePadding &&
+                        y < island.bottom && y + child.height * child.scaleY > island.top
+                } else {
+                    false
+                }
+                if (shouldHide != (fade?.hidden == true)) animateIslandIcon(child, shouldHide)
+            }
+        }
+
+        private fun animateIslandIcon(child: View, hide: Boolean) {
+            val fade = islandIconFades.getOrPut(child) { IslandIconFade(child.transitionAlpha) }
+            val previous = fade.animator
+            fade.animator = null
+            previous?.cancel()
+            fade.hidden = hide
+
+            val target = if (hide) 0f else fade.originalAlpha
+            val animator = ValueAnimator.ofFloat(child.transitionAlpha, target).apply {
+                duration = if (hide) 110L else 170L
+                interpolator = if (hide) islandFadeOutCurve else islandFadeInCurve
+                addUpdateListener { child.transitionAlpha = it.animatedValue as Float }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (fade.animator !== animation) return
+                        fade.animator = null
+                        if (!fade.hidden) islandIconFades.remove(child)
+                    }
+                })
+            }
+            fade.animator = animator
+            animator.start()
+        }
+
+        private fun resetIslandIconFade(child: View) {
+            val fade = islandIconFades.remove(child) ?: return
+            val animator = fade.animator
+            fade.animator = null
+            animator?.cancel()
+            child.transitionAlpha = fade.originalAlpha
+        }
+
+        private fun resolveChildSlot(child: View): String? = runCatching {
+            child.javaClass.getMethod("getSlot").invoke(child) as? String
+        }.getOrNull()
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val activeSlots = activeSlotsProvider()
+            var hasVisibleChild = false
+            for (index in 0 until childCount) {
+                val child = getChildAt(index)
+                val slot = resolveChildSlot(child)
+                if (slot != null && slot !in activeSlots) {
+                    // HyperOS 4 ModernStatusBarView (wifi/mobile/bindable) makes setBlocked() a no-op,
+                    // so explicitly collapse unselected slots to GONE while preserving child indices.
+                    if (child.visibility != View.GONE) {
+                        child.visibility = View.GONE
+                    }
+                } else if (child.visibility != View.GONE) {
+                    hasVisibleChild = true
+                }
+            }
+            val targetStartPad = if (hasVisibleChild && !useCustomHorizontalLayout) startGapPx else 0
+            if (paddingStart != targetStartPad) {
+                setPaddingRelative(targetStartPad, 0, 0, 0)
+            }
+            if (!useCustomHorizontalLayout) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                return
+            }
+
+            var desiredHeight = suggestedMinimumHeight
+            var childState = 0
+            for (index in 0 until childCount) {
+                val child = getChildAt(index)
+                if (child.visibility == View.GONE) continue
+                measureChildWithMargins(child, widthMeasureSpec, 0, heightMeasureSpec, 0)
+                val lp = child.layoutParams as LayoutParams
+                desiredHeight = maxOf(desiredHeight, child.measuredHeight + lp.topMargin + lp.bottomMargin)
+                childState = combineMeasuredStates(childState, child.measuredState)
+            }
+            setMeasuredDimension(
+                resolveSizeAndState(maxOf(suggestedMinimumWidth, arrangeIcons()), widthMeasureSpec, childState),
+                resolveSizeAndState(desiredHeight, heightMeasureSpec, childState shl MEASURED_HEIGHT_STATE_SHIFT),
+            )
+        }
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            val rowHeight = bottom - top
+            translationY = -rowHeight * iconLayout.verticalOffsetPercent / 200f
+            if (useCustomHorizontalLayout) {
+                arrangeIcons(rowHeight)
+            } else {
+                super.onLayout(changed, left, top, right, bottom)
+            }
+            val scale = iconScale
+            if (scale != 1f || scaleApplied) {
+                for (index in 0 until childCount) {
+                    val child = getChildAt(index)
+                    child.scaleX = scale
+                    child.scaleY = scale
+                    if (scale == 1f) {
+                        child.resetPivot()
+                    } else {
+                        child.pivotX = 0f
+                        child.pivotY = child.height / 2f
+                    }
+                }
+                scaleApplied = scale != 1f
+            }
+        }
+
+        private fun arrangeIcons(rowHeight: Int? = null): Int {
+            val scale = iconScale
+            val clockGapFactor = 1f + iconLayout.clockGapPercent / 100f
+            val iconSpacingFactor = 1f + iconLayout.iconSpacingPercent / 100f
+            var x = 0
+            var previousEndMargin: Int? = null
+            for (index in 0 until childCount) {
+                val child = getChildAt(index)
+                if (child.visibility == View.GONE) continue
+                val lp = child.layoutParams as LayoutParams
+                val previousMargin = previousEndMargin
+                val gap = if (previousMargin == null) {
+                    (startGapPx + lp.leftMargin) * clockGapFactor
+                } else {
+                    (previousMargin + lp.leftMargin) * iconSpacingFactor
+                }
+                if (scale > 0f) x += gap.roundToInt()
+                if (rowHeight != null) {
+                    val childTop = (rowHeight - child.measuredHeight) / 2 + lp.topMargin - lp.bottomMargin
+                    child.layout(x, childTop, x + child.measuredWidth, childTop + child.measuredHeight)
+                }
+                x += (child.measuredWidth * scale).roundToInt()
+                previousEndMargin = lp.rightMargin
+            }
+            return if (scale > 0f) x + (previousEndMargin ?: 0) else 0
+        }
+
+        override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+            val slot = resolveChildSlot(child)
+            if (iconScale == 0f || (slot != null && slot !in activeSlotsProvider())) {
+                return false
+            }
+            return super.drawChild(canvas, child, drawingTime)
+        }
+    }
+
+    private class RightStatusIconRouting(
+        view: View,
+        var blockList: List<String>,
+        var ignoredSlots: List<String>,
+    ) {
+        val host = WeakReference(view)
+        var movedSlots: Set<String> = emptySet()
+    }
+
     /**
-     * Builds the compact two-row dual-SIM glyph from the legacy signal state.  The modern binder
-     * supplies the live ImageView that will host it.
+     * Moves user-selected HyperOS 4 status bar icon slots to a dedicated left-side `DarkIconManager`
+     * container positioned immediately after the status bar clock, inspired by Customiuizer's
+     * dual-manager block-list split while keeping `MiuiIconManagerUtils.RIGHT_BLOCK_LIST` immutable
+     * so Lockscreen (`MiuiKeyguardStatusBarView`) and live toggling remain completely intact.
      */
     private fun installStatusBarIconsLeftHook(
         classLoader: ClassLoader,
@@ -1063,38 +1423,175 @@ internal class StatusBarHooks(
     ) {
         runCatching {
             val utils = classLoader.loadClass("com.android.systemui.statusbar.phone.MiuiIconManagerUtils")
-            val right = utils.getDeclaredField("RIGHT_BLOCK_LIST").apply { isAccessible = true }.get(null) as? MutableList<Any?>
+            val rawRight = utils.getDeclaredField("RIGHT_BLOCK_LIST").apply { isAccessible = true }.get(null) as? List<*>
                 ?: error("RIGHT_BLOCK_LIST unavailable")
-            // HyperOS 4 renamed the sound-profile slot from the older customiuizer "volume"
-            // alias to the policy slot "mute" (MiuiPhoneStatusBarPolicy.LazyInitSlot.MUTE).
-            val slots = listOf(1 to "network_speed", 2 to "alarm_clock", 4 to "mute", 8 to "zen")
+            val stockRightBlockList = rawRight.mapNotNull { it as? String }.distinct()
+            val miniRightBlockList = runCatching {
+                (utils.getDeclaredField("MINI_RIGHT_BLOCK_LIST").apply { isAccessible = true }.get(null) as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    .orEmpty()
+            }.getOrDefault(emptyList())
 
-            // The new IconManager constructor has eight dependency parameters. Capture the
-            // real, already-wired arguments from SystemUI instead of trying to reconstruct
-            // WifiUiAdapter/MobileUiAdapter/Lazy/Kairos dependencies from private fields.
+            // Capture the 8-argument DarkIconManager constructor arguments from SystemUI so our
+            // left-side DarkIconManager inherits the real Wifi/Mobile/Kairos/DarkIconDispatcher deps.
             val darkManagerClass = classLoader.loadClass("com.android.systemui.statusbar.phone.ui.DarkIconManager")
-            darkManagerClass.constructors.filter { constructor ->
+            darkManagerClass.declaredConstructors.filter { constructor ->
                 constructor.parameterCount == 8 && ViewGroup::class.java.isAssignableFrom(constructor.parameterTypes.firstOrNull())
             }.forEach { constructor ->
-                module.hook(constructor).setExceptionMode(ExceptionMode.PROTECTIVE)
+                hookDeoptimized(constructor).setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("status-bar:icons-left-dark-manager-args")
                     .intercept { chain ->
                         val result = chain.proceed()
-                        statusBarDarkIconManagerConstructor = constructor
-                        statusBarDarkIconManagerArgs = chain.args.toMutableList().toTypedArray()
+                        val targetGroup = chain.getArg(0) as? View
+                        if (targetGroup?.tag != LEFT_STATUS_BAR_GROUP_TAG) {
+                            statusBarDarkIconManagerConstructor = constructor
+                            statusBarDarkIconManagerArgs = chain.args.toMutableList().toTypedArray()
+                        }
                         result
                     }
             }
 
             runCatching {
                 val rootFactory = classLoader.loadClass("com.android.systemui.statusbar.pipeline.shared.ui.composable.StatusBarRootFactory")
-                rootFactory.declaredConstructors.forEach { constructor ->
-                    module.hook(constructor).setExceptionMode(ExceptionMode.PROTECTIVE)
-                        .setId("status-bar:icons-left-factory")
+                val factoryClass = rootFactory.getDeclaredField("darkIconManagerFactory").type
+                val create = factoryClass.methods.single {
+                    it.name == "create" && it.parameterCount == 3 && it.returnType == darkManagerClass
+                }
+                hookDeoptimized(create).setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("status-bar:icons-left-factory")
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        val container = chain.getArg(0) as? View
+                        val factory = chain.thisObject
+                        if (result != null && factory != null && container?.tag != LEFT_STATUS_BAR_GROUP_TAG &&
+                            (chain.getArg(1) as? Enum<*>)?.name == "HOME"
+                        ) {
+                            statusBarDarkIconManagerFactories[result] = factory
+                        }
+                        result
+                    }
+            }
+
+            // Guard right-side and left-side IconManager block lists and dynamic slot additions.
+            val iconManagerClass = classLoader.loadClass("com.android.systemui.statusbar.phone.ui.IconManager")
+            iconManagerClass.declaredMethods.firstOrNull {
+                it.name == "setBlockList" && it.parameterCount == 1
+            }?.let { setBlockListMethod ->
+                hookDeoptimized(setBlockListMethod)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("status-bar:icons-left-set-blocklist")
+                    .intercept { chain ->
+                        if (applyingLeftIconsBlockList.get() == true) {
+                            return@intercept chain.proceed()
+                        }
+                        val owner = chain.thisObject
+                        val routing = owner?.let { trackedRightIconManagers[it] }
+                        val incoming = chain.getArg(0) as? List<*>
+                        if (routing != null && incoming != null) {
+                            routing.blockList = incoming.filterIsInstance<String>()
+                            if (routing.movedSlots.isNotEmpty()) {
+                                val args = chain.args.toTypedArray()
+                                args[0] = mergeMovedStatusBarSlots(routing.blockList, routing.movedSlots)
+                                return@intercept chain.proceed(args)
+                            }
+                        }
+                        chain.proceed()
+                    }
+            }
+
+            iconManagerClass.declaredMethods.firstOrNull {
+                it.name == "addHolder" && it.parameterCount == 4 &&
+                    it.parameterTypes[1] == String::class.java &&
+                    it.parameterTypes[2] == Boolean::class.javaPrimitiveType
+            }?.let { addHolderMethod ->
+                hookDeoptimized(addHolderMethod)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("status-bar:icons-left-add-holder")
+                    .intercept { chain ->
+                        val owner = chain.thisObject
+                        val slot = chain.getArg(1) as? String
+                        if (owner != null && trackedLeftIconManagers.containsKey(owner)) {
+                            val activeSlots = readStatusBarLeftIconsSettings(preferences).activeSlots
+                            val shouldBlock = slot == null || slot !in activeSlots
+                            val args = chain.args.toTypedArray()
+                            args[2] = shouldBlock
+                            val displayable = chain.proceed(args)
+                            configureLeftDisplayable(displayable, shouldBlock)
+                            return@intercept displayable
+                        }
+                        val movedSlots = owner?.let { trackedRightIconManagers[it]?.movedSlots }
+                        val displayable = chain.proceed()
+                        if (slot != null && movedSlots?.contains(slot) == true) {
+                            hideMovedRightStatusBarIcon(displayable)
+                        }
+                        displayable
+                    }
+            }
+
+            val controllerClass = classLoader.loadClass("com.android.systemui.statusbar.phone.ui.StatusBarIconControllerImpl")
+            val addIconGroup = controllerClass.getMethod("addIconGroup", iconManagerClass)
+            // The Home binder registers the right manager after the status bar view is attached.
+            hookDeoptimized(addIconGroup)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("status-bar:icons-left-right-group-ready")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val manager = chain.getArg(0)
+                    val host = manager?.let { trackedRightIconManagers[it]?.host?.get() }
+                    if (host != null && trackedLeftIconsStatusBarViews.containsKey(host)) {
+                        applyStatusBarIconsLeft(host, classLoader, preferences, stockRightBlockList, miniRightBlockList)
+                    }
+                    result
+                }
+            runCatching {
+                controllerClass.declaredMethods.firstOrNull {
+                    it.name == "refreshIconGroup" && it.parameterCount == 1
+                }?.let { refreshMethod ->
+                    hookDeoptimized(refreshMethod)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("status-bar:icons-left-refresh-group")
                         .intercept { chain ->
                             val result = chain.proceed()
-                            statusBarDarkIconManagerFactory = chain.thisObject
+                            val iconManager = chain.getArg(0)
+                            if (iconManager != null && trackedLeftIconManagers.containsKey(iconManager)) {
+                                enforceLeftIconManagerVisibility(
+                                    iconManager,
+                                    readStatusBarLeftIconsSettings(preferences).activeSlots,
+                                )
+                            }
+                            val movedSlots = iconManager?.let { trackedRightIconManagers[it]?.movedSlots }
+                            if (iconManager != null && !movedSlots.isNullOrEmpty()) {
+                                hideMovedRightStatusBarIcons(iconManager, movedSlots)
+                            }
                             result
+                        }
+                }
+            }
+
+            runCatching {
+                val iconContainerClass = classLoader.loadClass("com.android.systemui.statusbar.views.MiuiStatusIconContainer")
+                iconContainerClass.declaredMethods.firstOrNull {
+                    it.name == "setIgnoredSlots" && it.parameterCount == 1
+                }?.let { setIgnoredMethod ->
+                    hookDeoptimized(setIgnoredMethod)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("status-bar:icons-left-ignored-slots")
+                        .intercept { chain ->
+                            if (applyingLeftIconsBlockList.get() == true) {
+                                return@intercept chain.proceed()
+                            }
+                            val owner = chain.thisObject
+                            val routing = owner?.let { trackedRightIconContainers[it] }
+                            val incoming = chain.getArg(0) as? List<*>
+                            if (routing != null && incoming != null) {
+                                routing.ignoredSlots = incoming.filterIsInstance<String>()
+                                if (routing.movedSlots.isNotEmpty()) {
+                                    val args = chain.args.toTypedArray()
+                                    args[0] = mergeMovedStatusBarSlots(routing.ignoredSlots, routing.movedSlots)
+                                    return@intercept chain.proceed(args)
+                                }
+                            }
+                            chain.proceed()
                         }
                 }
             }
@@ -1104,14 +1601,47 @@ internal class StatusBarHooks(
                 ?: error("MiuiPhoneStatusBarView.onAttachedToWindow unavailable")
             module.hook(attached).setExceptionMode(ExceptionMode.PROTECTIVE).setId("status-bar:icons-left").intercept { chain ->
                 val result = chain.proceed()
-                applyStatusBarIconsLeft(chain.thisObject, classLoader, preferences, right, slots)
-                chain.thisObject?.let { (it as? View)?.post { applyStatusBarIconsLeft(it, classLoader, preferences, right, slots) } }
+                val host = chain.thisObject as? View
+                applyStatusBarIconsLeft(
+                    host,
+                    classLoader,
+                    preferences,
+                    stockRightBlockList,
+                    miniRightBlockList,
+                )
+                host?.post {
+                    applyStatusBarIconsLeft(host, classLoader, preferences, stockRightBlockList, miniRightBlockList)
+                }
                 result
             }
+            val detached = viewClass.getMethod("onDetachedFromWindow")
+            module.hook(detached).setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("status-bar:icons-left-detached")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val host = chain.thisObject as? View
+                    if (host != null) {
+                        trackedLeftIconsStatusBarViews.remove(host)
+                        val rightManager = readInheritedField(host, "mDarkIconManager")
+                        val routing = rightManager?.let { trackedRightIconManagers[it] }
+                        if (rightManager != null && routing != null) {
+                            val container = readInheritedField(host, "mStatusBarStatusIcons")
+                            applyRightStatusBarSlots(rightManager, container, routing, emptySet())
+                        }
+                        removeLeftStatusBarIconGroup(host, iconManagerClass)
+                    }
+                    result
+                }
             viewClass.methods.filter { it.name == "setDarkIconManager" && it.parameterCount == 1 }.forEach { setter ->
                 module.hook(setter).setExceptionMode(ExceptionMode.PROTECTIVE).setId("status-bar:icons-left-manager-ready").intercept { chain ->
                     val result = chain.proceed()
-                    applyStatusBarIconsLeft(chain.thisObject, classLoader, preferences, right, slots)
+                    applyStatusBarIconsLeft(
+                        chain.thisObject,
+                        classLoader,
+                        preferences,
+                        stockRightBlockList,
+                        miniRightBlockList,
+                    )
                     result
                 }
             }
@@ -1130,113 +1660,629 @@ internal class StatusBarHooks(
                         .setId("status-bar:icons-left-order")
                         .intercept { chain ->
                             val result = chain.proceed()
-                            applyStatusBarIconsLeft(chain.getArg(0), classLoader, preferences, right, slots)
-                            positionStatusBarLeftIconGroup(chain.getArg(0) as? View)
+                            val boundView = chain.getArg(0)
+                            if (boundView is View) {
+                                val injector = readInheritedField(chain.thisObject, "mInjector")
+                                if (injector != null) leftIconHomeBinders[boundView] = WeakReference(injector)
+                            }
+                            applyStatusBarIconsLeft(
+                                boundView,
+                                classLoader,
+                                preferences,
+                                stockRightBlockList,
+                                miniRightBlockList,
+                            )
+                            positionStatusBarLeftIconGroup(boundView as? View)
                             result
                         }
                 }
             }
+
+            installLeftStatusBarPresentationHooks(classLoader)
+
+            // SystemUI fades in this QS_FAKE copy above the home status bar as Control Center closes.
+            runCatching {
+                val fakeStatusBarClass = classLoader.loadClass(
+                    "com.android.systemui.controlcenter.phone.widget.ControlCenterFakeStatusIcons",
+                )
+                val attached = fakeStatusBarClass.getMethod("onAttachedToWindow")
+                val setStatusBarState = fakeStatusBarClass.getMethod("setStatusBarState", Int::class.javaPrimitiveType)
+                for (method in listOf(attached, setStatusBarState)) {
+                    hookDeoptimized(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("status-bar:icons-left-control-center-${method.name}")
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            val host = chain.thisObject as? View
+                            if (host != null) {
+                                trackedControlCenterStatusBarMirrors[host] = true
+                                routeControlCenterStatusBarMirror(host, readStatusBarLeftIconsSettings(preferences).activeSlots)
+                            }
+                            result
+                        }
+                }
+            }.onFailure { error ->
+                HookModuleLogger.log(module, Log.WARN, logTag, "Control Center status bar mirror hook unavailable", error)
+            }
+
+            if (leftIconsPreferenceListener == null) {
+                val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                    if (
+                        key == null ||
+                        key == KEY_STATUS_BAR_LEFT_ICONS_ENABLED ||
+                        key == KEY_STATUS_BAR_LEFT_ICONS_SLOTS ||
+                        key == KEY_STATUS_BAR_ICONS_LEFT_MASK ||
+                        key in statusBarLeftIconLayoutKeys
+                    ) {
+                        Handler(Looper.getMainLooper()).post {
+                            val hosts = synchronized(trackedLeftIconsStatusBarViews) {
+                                trackedLeftIconsStatusBarViews.keys.toList()
+                            }
+                            if (key in statusBarLeftIconLayoutKeys) {
+                                val layout = readStatusBarLeftIconLayout(preferences)
+                                hosts.forEach { host ->
+                                    host.findViewWithTag<LeftStatusIconsLinearLayout>(LEFT_STATUS_BAR_GROUP_TAG)?.iconLayout = layout
+                                }
+                                return@post
+                            }
+                            hosts.forEach { host ->
+                                applyStatusBarIconsLeft(
+                                    host,
+                                    classLoader,
+                                    preferences,
+                                    stockRightBlockList,
+                                    miniRightBlockList,
+                                )
+                            }
+                            val movedSlots = readStatusBarLeftIconsSettings(preferences).activeSlots
+                            val mirrors = synchronized(trackedControlCenterStatusBarMirrors) {
+                                trackedControlCenterStatusBarMirrors.keys.toList()
+                            }
+                            mirrors.forEach { routeControlCenterStatusBarMirror(it, movedSlots) }
+                        }
+                    }
+                }
+                leftIconsPreferenceListener = listener
+                preferences.registerOnSharedPreferenceChangeListener(listener)
+            }
+
             btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.INFO, logTag, "Installed status bar icon left-position hook")
-        }.onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.WARN, logTag, "Status bar icon left-position hook unavailable", error) }
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.WARN, logTag, "Status bar icon left-position hook unavailable", error)
+        }
+    }
+
+    private fun collectAllStatusBarSlots(
+        context: Context,
+        controller: Any?,
+        stockRightBlockList: List<String>,
+        miniRightBlockList: List<String>,
+    ): LinkedHashSet<String> {
+        val allSlots = LinkedHashSet<String>()
+        allSlots.addAll(stockRightBlockList)
+        allSlots.addAll(miniRightBlockList)
+        allSlots.addAll(StatusBarLeftIconCatalog.validSlots)
+        // Collect system-declared status bar slots from framework resources (config_statusBarIcons).
+        runCatching {
+            val arrayId = context.resources.getIdentifier("config_statusBarIcons", "array", "android")
+            if (arrayId != 0) {
+                context.resources.getStringArray(arrayId).forEach { slot ->
+                    if (slot.isNotBlank()) allSlots.add(slot)
+                }
+            }
+        }
+        // Collect every live slot registered in StatusBarIconControllerImpl.mStatusBarIconList.mSlots.
+        runCatching {
+            val iconList = controller?.let { readInheritedField(it, "mStatusBarIconList") }
+            val slots = iconList?.let { readInheritedField(it, "mSlots") as? List<*> }
+            slots?.forEach { slotObj ->
+                val name = slotObj?.let { readInheritedField(it, "mName") as? String }
+                if (!name.isNullOrBlank()) allSlots.add(name)
+            }
+        }
+        return allSlots
+    }
+
+    private fun findDeclaredField(startClass: Class<*>, name: String): java.lang.reflect.Field? {
+        var cursor: Class<*>? = startClass
+        while (cursor != null) {
+            val found = runCatching { cursor.getDeclaredField(name).apply { isAccessible = true } }.getOrNull()
+            if (found != null) return found
+            cursor = cursor.superclass
+        }
+        return null
+    }
+
+    /**
+     * In HyperOS 4, `IconManager.addHolder` sets `mAnimationInject.newAnimationFeature = true` and
+     * leaves visibility transitions to `MiuiStatusIconContainer`'s Folme layout pass. Inside our
+     * left `LinearLayout` container, disable `newAnimationFeature` so `StatusBarIconView` updates
+     * `VISIBLE`/`GONE` directly and immediately whenever its icon becomes active or blocked.
+     */
+    private fun configureLeftDisplayable(displayable: Any?, shouldBlock: Boolean) {
+        val view = displayable as? View ?: return
+        runCatching {
+            val animInject = readInheritedField(view, "mAnimationInject")
+            if (animInject != null) {
+                findDeclaredField(animInject.javaClass, "newAnimationFeature")?.setBoolean(animInject, false)
+            }
+        }
+        runCatching {
+            view.javaClass.getMethod("setBlocked", Boolean::class.javaPrimitiveType).invoke(view, shouldBlock)
+        }
+        if (readInheritedField(view, "mAnimationInject") == null) {
+            runCatching {
+                view.javaClass.getMethod("setVisibleState", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                    .invoke(view, if (shouldBlock) 2 else 0, false)
+            }
+        }
+        if (shouldBlock) {
+            if (view.visibility != View.GONE) {
+                view.visibility = View.GONE
+            }
+        } else {
+            runCatching {
+                val updateVis = view.javaClass.declaredMethods.firstOrNull {
+                    it.name.startsWith("updateVisibility") && it.parameterCount == 0
+                }
+                if (updateVis != null) {
+                    updateVis.apply { isAccessible = true }.invoke(view)
+                }
+            }
+        }
+    }
+
+    private fun enforceLeftIconManagerVisibility(
+        iconManager: Any,
+        activeSlots: Set<String>,
+    ) {
+        val group = readInheritedField(iconManager, "mGroup") as? ViewGroup ?: return
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index) ?: continue
+            val slot = runCatching {
+                child.javaClass.getMethod("getSlot").invoke(child) as? String
+            }.getOrNull() ?: continue
+            val shouldBlock = slot !in activeSlots
+            configureLeftDisplayable(child, shouldBlock)
+        }
+        group.requestLayout()
+    }
+
+    private fun hideMovedRightStatusBarIcons(manager: Any, movedSlots: Set<String>) {
+        val group = readInheritedField(manager, "mGroup") as? ViewGroup ?: return
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index) ?: continue
+            runCatching {
+                val slot = child.javaClass.getMethod("getSlot").invoke(child) as? String
+                if (slot in movedSlots) hideMovedRightStatusBarIcon(child)
+            }
+        }
+    }
+
+    private fun hideMovedRightStatusBarIcon(displayable: Any?) {
+        if (displayable == null) return
+        runCatching {
+            // An animated departure would leave the source icon visible during the handoff.
+            displayable.javaClass.getMethod("performRemove").invoke(displayable)
+            displayable.javaClass.getMethod("setVisibleState", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                .invoke(displayable, 2, false)
+        }
+    }
+
+    private fun mergeMovedStatusBarSlots(stock: List<String>, moved: Set<String>): List<String> =
+        if (moved.isEmpty()) stock else (stock + moved).distinct()
+
+    private fun installLeftStatusBarPresentationHooks(classLoader: ClassLoader) {
+        val callbacks = listOf(
+            "com.android.systemui.statusbar.StatusBarStateControllerImpl" to setOf("setState", "setIsDozing"),
+            "com.android.systemui.statusbar.policy.KeyguardStateControllerImpl" to setOf("notifyKeyguardState"),
+            "com.android.systemui.statusbar.StatusBarIslandControllerImpl\$IslandStateHandler" to setOf("islandUpdate"),
+        )
+        for ((className, methodNames) in callbacks) {
+            runCatching {
+                classLoader.loadClass(className).declaredMethods.filter { it.name in methodNames }.forEach { method ->
+                    hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("status-bar:left-icons-presentation-${method.name}")
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            val hosts = synchronized(trackedLeftIconsStatusBarViews) {
+                                trackedLeftIconsStatusBarViews.keys.toList()
+                            }
+                            hosts.forEach { host ->
+                                if (host.findViewWithTag<View>(LEFT_STATUS_BAR_GROUP_TAG) != null) {
+                                    host.postInvalidateOnAnimation()
+                                }
+                            }
+                            result
+                        }
+                }
+            }.onFailure { error ->
+                HookModuleLogger.log(module, Log.WARN, logTag, "Left status bar presentation callback unavailable: $className", error)
+            }
+        }
+    }
+
+    private fun bindLeftStatusBarPresentation(root: View, clock: TextView, group: LeftStatusIconsLinearLayout) {
+        val binder = leftIconHomeBinders[root]?.get()
+        val dependencies = readInheritedField(root, "mDependence")
+        val island = readInheritedField(binder, "islandController") ?: readInheritedField(dependencies, "islandController")
+        val stateController = readInheritedField(binder, "statusBarStateControllerImpl")
+            ?: readInheritedField(island, "statusBarStateController")
+        val keyguard = readInheritedField(binder, "keyguardStateController")
+        val stateField = stateController?.let { findDeclaredField(it.javaClass, "mState") }
+        val dozingField = stateController?.let { findDeclaredField(it.javaClass, "mIsDozing") }
+        val showingField = keyguard?.let { findDeclaredField(it.javaClass, "mShowing") }
+        val occludedField = keyguard?.let { findDeclaredField(it.javaClass, "mOccluded") }
+        val islandState = readInheritedField(island, "islandStateHandler")
+        val islandRectField = islandState?.let { findDeclaredField(it.javaClass, "islandRect") }
+        group.updatePresentation = update@{
+            val displayState = root.display?.state
+            val awake = displayState == null || displayState == Display.STATE_ON || displayState == Display.STATE_UNKNOWN
+            val unlocked = (stateField?.getInt(stateController) ?: 0) == 0 &&
+                (showingField?.getBoolean(keyguard) != true || occludedField?.getBoolean(keyguard) == true)
+            val visible = awake && unlocked && dozingField?.getBoolean(stateController) != true && clock.isShown
+            val targetVisibility = if (visible) View.VISIBLE else View.INVISIBLE
+            if (group.visibility != targetVisibility) group.visibility = targetVisibility
+            if (!visible) return@update
+
+            if (group.alpha != clock.alpha) group.alpha = clock.alpha
+            // The shared parent already carries island stretch translations.
+            val clockTranslation = if (clock.parent === group.parent) clock.translationX else 0f
+            if (group.translationX != clockTranslation) group.translationX = clockTranslation
+            group.updateIslandOcclusion(islandRectField?.get(islandState) as? Rect)
+            applyLeftStatusBarClockTint(group, clock.currentTextColor)
+        }
+    }
+
+    private fun applyLeftStatusBarClockTint(group: LeftStatusIconsLinearLayout, color: Int) {
+        val tint = group.tintForColor(color)
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            if (child.visibility != View.VISIBLE) continue
+            if (child is ImageView) {
+                if (child.imageTintList != tint) child.imageTintList = tint
+                continue
+            }
+            val number = readInheritedField(child, "mNetworkSpeedNumberText") as? TextView
+            val unit = readInheritedField(child, "mNetworkSpeedUnitText") as? TextView
+            if (number != null && unit != null) {
+                if (number.currentTextColor != color) number.setTextColor(color)
+                if (unit.currentTextColor != color) unit.setTextColor(color)
+            } else if (group.iconTints[child] != color) {
+                runCatching {
+                    child.javaClass.getMethod("setStaticDrawableColor", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                        .invoke(child, color, color)
+                }
+                group.iconTints[child] = color
+            }
+        }
+    }
+
+    private fun trackRightStatusBarIcons(host: View, manager: Any, container: Any?): RightStatusIconRouting {
+        val routing = trackedRightIconManagers.getOrPut(manager) {
+            RightStatusIconRouting(
+                host,
+                (readInheritedField(manager, "mBlockList") as? List<*>)?.filterIsInstance<String>().orEmpty(),
+                (readInheritedField(container, "ignoredSlots") as? List<*>)?.filterIsInstance<String>().orEmpty(),
+            )
+        }
+        if (container != null) trackedRightIconContainers[container] = routing
+        return routing
+    }
+
+    private fun routeControlCenterStatusBarMirror(host: View, activeSlots: Set<String>) {
+        val delegate = readInheritedField(host, "delegate") ?: return
+        val manager = readInheritedField(delegate, "iconManager") ?: return
+        val container = readInheritedField(delegate, "statusIcons") ?: return
+        val routing = trackRightStatusBarIcons(host, manager, container)
+        val movedSlots = if (readInheritedField(delegate, "mStatusBarState") == 0) activeSlots else emptySet()
+        applyRightStatusBarSlots(manager, container, routing, movedSlots)
+    }
+
+    private fun applyRightStatusBarSlots(
+        manager: Any,
+        container: Any?,
+        routing: RightStatusIconRouting,
+        movedSlots: Set<String>,
+    ) {
+        if (routing.movedSlots == movedSlots) return
+        val previous = routing.movedSlots
+        fun update(slots: Set<String>) {
+            routing.movedSlots = slots
+            manager.javaClass.getMethod("setBlockList", List::class.java)
+                .invoke(manager, mergeMovedStatusBarSlots(routing.blockList, slots))
+            container?.javaClass?.getMethod("setIgnoredSlots", List::class.java)
+                ?.invoke(container, mergeMovedStatusBarSlots(routing.ignoredSlots, slots))
+        }
+        applyingLeftIconsBlockList.set(true)
+        try {
+            runCatching { update(movedSlots) }.onFailure { error ->
+                runCatching { update(previous) }
+                HookModuleLogger.log(module, Log.WARN, logTag, "Failed to update right status bar icon slots", error)
+            }
+        } finally {
+            applyingLeftIconsBlockList.remove()
+        }
+    }
+
+    private fun resolveLeftClockHost(
+        clock: View?,
+        leftContainer: ViewGroup,
+    ): Pair<ViewGroup, View?> {
+        if (clock == null) return leftContainer to null
+        var anchor: View = clock
+        var parent = clock.parent as? ViewGroup
+        while (parent != null) {
+            if (parent is LinearLayout && parent.orientation == LinearLayout.HORIZONTAL) {
+                return parent to anchor
+            }
+            if (parent === leftContainer) break
+            anchor = parent
+            parent = parent.parent as? ViewGroup
+        }
+        return ((clock.parent as? ViewGroup) ?: leftContainer) to clock
+    }
+
+    private fun ensureLeftDarkIconManagerFields(
+        leftManager: Any,
+        rightManager: Any,
+        statusBarView: Any,
+        context: Context,
+    ): Boolean {
+        val dispatcher = readInheritedField(leftManager, "mDarkIconDispatcher")
+            ?: readInheritedField(rightManager, "mDarkIconDispatcher")
+            ?: readInheritedField(statusBarView, "mDarkIconDispatcher")
+            ?: return false
+        findDeclaredField(leftManager.javaClass, "mDarkIconDispatcher")?.set(leftManager, dispatcher)
+        val marginField = findDeclaredField(leftManager.javaClass, "mIconHorizontalMargin")
+        if (marginField != null) {
+            val existingMargin = runCatching { marginField.getInt(leftManager) }.getOrDefault(0)
+            if (existingMargin <= 0) {
+                val rightMargin = runCatching {
+                    (readInheritedField(rightManager, "mIconHorizontalMargin") as? Int) ?: 0
+                }.getOrDefault(0)
+                val resolvedMargin = rightMargin.takeIf { it > 0 } ?: runCatching {
+                    val id = context.resources.getIdentifier(
+                        "status_bar_icon_horizontal_margin",
+                        "dimen",
+                        systemUiPackageName,
+                    )
+                    if (id != 0) context.resources.getDimensionPixelSize(id) else 0
+                }.getOrDefault(0).takeIf { it > 0 }
+                    ?: (2f * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
+                runCatching { marginField.setInt(leftManager, resolvedMargin) }
+            }
+        }
+        return true
     }
 
     private fun applyStatusBarIconsLeft(
         rawView: Any?,
         classLoader: ClassLoader,
         preferences: SharedPreferences,
-        right: MutableList<Any?>,
-        slots: List<Pair<Int, String>>,
+        stockRightBlockList: List<String>,
+        miniRightBlockList: List<String>,
     ) {
         val view = rawView ?: return
         val rootView = view as? View ?: return
-        val manager = runCatching { view.javaClass.getField("mDarkIconManager").get(view) }.getOrNull() ?: return
-                val mask = preferences.getInt(KEY_STATUS_BAR_ICONS_LEFT_MASK, 0).coerceIn(0, 15)
-                val selectedSlots = slots.filter { mask and it.first != 0 }.map { it.second }
-                // Keep the vendor right-side manager and StatusIconContainer in sync. The
-                // block-list flow is collected after onAttachedToWindow, so update both here.
-                selectedSlots.forEach { if (it !in right) right += it }
-                manager.javaClass.getMethod("setBlockList", List::class.java).invoke(manager, right)
-                val notificationArea = runCatching {
-                    view.javaClass.getField("mDripStatusBarNotificationIconArea").get(view) as? View
-                }.getOrNull()
-                val clockId = rootView.resources.getIdentifier("clock", "id", "com.android.systemui")
-                val clock = if (clockId != 0) rootView.findViewById<View>(clockId) else null
-                val leftContainer = runCatching {
-                    view.javaClass.getField("mStatusBarLeftContainer").get(view) as? ViewGroup
-                }.getOrNull()
-                    ?: clock?.parent as? ViewGroup
-                    ?: notificationArea?.parent as? ViewGroup
-                    ?: return
-                val group = leftContainer.findViewWithTag<View>("hyperChangerLeftIcons") as? LinearLayout
-                    ?: LinearLayout(leftContainer.context).apply {
-                        tag = "hyperChangerLeftIcons"
-                        orientation = LinearLayout.HORIZONTAL
-                        layoutDirection = View.LAYOUT_DIRECTION_LTR
-                        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        trackedLeftIconsStatusBarViews[rootView] = true
+        val rightManager = runCatching { readInheritedField(view, "mDarkIconManager") }.getOrNull() ?: return
+        val rightIconsContainer = runCatching { readInheritedField(view, "mStatusBarStatusIcons") }.getOrNull()
+        val routing = trackRightStatusBarIcons(rootView, rightManager, rightIconsContainer)
+        if (!rootView.isAttachedToWindow) return
+        val controller = runCatching { readInheritedField(rightManager, "mController") }.getOrNull()
+            ?: return
+        val registeredGroups = readInheritedField(controller, "mIconGroups") as? List<*> ?: return
+        if (rightManager !in registeredGroups) return
+
+        val settings = readStatusBarLeftIconsSettings(preferences)
+        val selectedSlots = settings.activeSlots
+        if (selectedSlots.isEmpty()) {
+            applyRightStatusBarSlots(rightManager, rightIconsContainer, routing, emptySet())
+            val iconManagerClass = classLoader.loadClass("com.android.systemui.statusbar.phone.ui.IconManager")
+            removeLeftStatusBarIconGroup(rootView, iconManagerClass)
+            return
+        }
+
+        val notificationArea = runCatching {
+            readInheritedField(view, "mDripStatusBarNotificationIconArea") as? View
+        }.getOrNull()
+        val clockId = rootView.resources.getIdentifier("clock", "id", systemUiPackageName)
+        val clock = if (clockId != 0) rootView.findViewById<View>(clockId) as? TextView else null
+        if (clock == null) return
+        val leftContainer = runCatching {
+            readInheritedField(view, "mStatusBarLeftContainer") as? ViewGroup
+        }.getOrNull()
+            ?: clock.parent as? ViewGroup
+            ?: notificationArea?.parent as? ViewGroup
+            ?: return
+
+        val existingManager = rootView.getTag(LEFT_STATUS_BAR_MANAGER_TAG)?.takeIf { it in registeredGroups }
+        val existingGroup = rootView.findViewWithTag<LeftStatusIconsLinearLayout>(LEFT_STATUS_BAR_GROUP_TAG)
+
+        // 3. Ensure left container is mounted strictly right after the status bar clock inside its
+        // horizontal LinearLayout host so it never overlaps the clock inside a FrameLayout wrapper.
+        val startGapPx = (3f * leftContainer.resources.displayMetrics.density).roundToInt().coerceAtLeast(2)
+        val group = existingGroup ?: LeftStatusIconsLinearLayout(leftContainer.context, startGapPx, settings.layout) {
+            readStatusBarLeftIconsSettings(preferences).activeSlots
+        }
+        group.iconLayout = settings.layout
+        bindLeftStatusBarPresentation(rootView, clock, group)
+        val (targetParent, clockAnchor) = resolveLeftClockHost(clock, leftContainer)
+        if (group.parent !== targetParent) {
+            (group.parent as? ViewGroup)?.removeView(group)
+        }
+        if (group.parent == null) {
+            val anchorIndex = clockAnchor?.let { targetParent.indexOfChild(it) } ?: -1
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            if (anchorIndex >= 0) {
+                targetParent.addView(group, (anchorIndex + 1).coerceAtMost(targetParent.childCount), lp)
+            } else {
+                targetParent.addView(group, lp)
+            }
+        } else {
+            val anchorIndex = clockAnchor?.let { targetParent.indexOfChild(it) } ?: -1
+            val notificationIndex = notificationArea?.let { targetParent.indexOfChild(it) } ?: -1
+            val currentIndex = targetParent.indexOfChild(group)
+            val targetIndex = when {
+                anchorIndex >= 0 -> if (currentIndex < anchorIndex) anchorIndex else anchorIndex + 1
+                notificationIndex >= 0 -> if (currentIndex < notificationIndex) currentIndex else notificationIndex
+                else -> currentIndex
+            }
+            if (currentIndex >= 0 && targetIndex != currentIndex) {
+                targetParent.removeViewAt(currentIndex)
+                targetParent.addView(group, targetIndex.coerceAtMost(targetParent.childCount))
+            }
+        }
+
+        // 4. Compute complementary left block list: block EVERY known slot except selectedSlots!
+        val allKnownSlots = collectAllStatusBarSlots(
+            leftContainer.context,
+            controller,
+            stockRightBlockList,
+            miniRightBlockList,
+        )
+        val leftBlockList = ArrayList<String>(allKnownSlots.size).apply {
+            allKnownSlots.forEach { slot ->
+                if (slot !in selectedSlots) add(slot)
+            }
+        }
+
+        // 5. Reuse and live-update existing left DarkIconManager, or create and register a new one.
+        if (existingManager != null) {
+            trackedLeftIconManagers[existingManager] = true
+            ensureLeftDarkIconManagerFields(existingManager, rightManager, view, leftContainer.context)
+            applyingLeftIconsBlockList.set(true)
+            try {
+                runCatching {
+                    existingManager.javaClass.getMethod("setBlockList", List::class.java)
+                        .invoke(existingManager, leftBlockList)
+                }
+            } finally {
+                applyingLeftIconsBlockList.remove()
+            }
+            enforceLeftIconManagerVisibility(existingManager, selectedSlots)
+            applyRightStatusBarSlots(rightManager, rightIconsContainer, routing, selectedSlots)
+            return
+        }
+
+        // Prefer the Dagger factory (which initializes both mDarkIconDispatcher and
+        // mIconHorizontalMargin), and fall back to the captured 8-arg constructor + explicit
+        // field copy from rightManager (HyperOS 4 R8 inlines those field writes into the factory).
+        val leftManager = runCatching {
+            val factory = statusBarDarkIconManagerFactories[rightManager] ?: return@runCatching null
+            val dispatcher = readInheritedField(rightManager, "mDarkIconDispatcher")
+                ?: readInheritedField(view, "mDarkIconDispatcher")
+                ?: return@runCatching null
+            val home = classLoader.loadClass("com.android.systemui.statusbar.phone.StatusBarLocation")
+                .enumConstants?.firstOrNull { it.toString() == "HOME" } ?: return@runCatching null
+            val create = factory.javaClass.methods.firstOrNull {
+                it.name == "create" && it.parameterCount == 3
+            } ?: return@runCatching null
+            create.invoke(factory, group, home, dispatcher)
+        }.getOrNull() ?: runCatching {
+            val capturedConstructor = statusBarDarkIconManagerConstructor ?: return@runCatching null
+            val capturedArgs = statusBarDarkIconManagerArgs?.copyOf() ?: return@runCatching null
+            if (capturedArgs.size != 8) return@runCatching null
+            capturedArgs[0] = group
+            capturedArgs[1] = readInheritedField(rightManager, "mLocation") ?: return@runCatching null
+            capturedConstructor.apply { isAccessible = true }.newInstance(*capturedArgs)
+        }.getOrNull() ?: return
+
+        if (!ensureLeftDarkIconManagerFields(leftManager, rightManager, view, leftContainer.context)) {
+            btm.m.os4.systemuihook.HookModuleLogger.log(
+                module,
+                Log.WARN,
+                logTag,
+                "Could not resolve mDarkIconDispatcher for left status bar icon manager",
+            )
+            return
+        }
+
+        trackedLeftIconManagers[leftManager] = true
+        applyingLeftIconsBlockList.set(true)
+        try {
+            leftManager.javaClass.getMethod("setBlockList", List::class.java).invoke(leftManager, leftBlockList)
+        } finally {
+            applyingLeftIconsBlockList.remove()
+        }
+        val registered = runCatching {
+            val iconManagerClass = classLoader.loadClass("com.android.systemui.statusbar.phone.ui.IconManager")
+            controller.javaClass.getMethod("addIconGroup", iconManagerClass).invoke(controller, leftManager)
+            true
+        }.onFailure { error ->
+            runCatching {
+                val iconManagerClass = classLoader.loadClass("com.android.systemui.statusbar.phone.ui.IconManager")
+                controller.javaClass.getMethod("removeIconGroup", iconManagerClass).invoke(controller, leftManager)
+            }
+            trackedLeftIconManagers.remove(leftManager)
+            btm.m.os4.systemuihook.HookModuleLogger.log(
+                module,
+                Log.WARN,
+                logTag,
+                "Failed to register left status bar icon group",
+                error,
+            )
+        }.getOrDefault(false)
+        if (!registered) return
+
+        enforceLeftIconManagerVisibility(leftManager, selectedSlots)
+        // Immediately apply the current status bar dark/light tint to all left-group icons.
+        runCatching {
+            val dispatcher = readInheritedField(leftManager, "mDarkIconDispatcher")
+            val receiverClass = classLoader.loadClass("com.android.systemui.plugins.DarkIconDispatcher\$DarkReceiver")
+            val applyDark = dispatcher?.javaClass?.getMethod("applyDark", receiverClass)
+            if (dispatcher != null && applyDark != null) {
+                for (index in 0 until group.childCount) {
+                    val child = group.getChildAt(index)
+                    if (receiverClass.isInstance(child)) {
+                        applyDark.invoke(dispatcher, child)
                     }
-                if (mask == 0) {
-                    (group.parent as? ViewGroup)?.removeView(group)
-                    rootView.setTag(LEFT_STATUS_BAR_MANAGER_TAG, null)
-                    return
                 }
-                if (group.parent == null) {
-                    val clockIndex = clock?.let { leftContainer.indexOfChild(it) } ?: -1
-                    if (clockIndex >= 0) leftContainer.addView(group, clockIndex + 1) else leftContainer.addView(group)
-                }
-                val clockIndex = clock?.let { leftContainer.indexOfChild(it) } ?: -1
-                val notificationIndex = notificationArea?.let { leftContainer.indexOfChild(it) } ?: -1
-                if (group.parent === leftContainer) {
-                    val currentIndex = leftContainer.indexOfChild(group)
-                    val targetIndex = when {
-                        clockIndex >= 0 -> clockIndex + 1
-                        notificationIndex >= 0 -> notificationIndex
-                        else -> currentIndex
-                    }
-                    if (currentIndex >= 0 && targetIndex != currentIndex) {
-                        leftContainer.removeViewAt(currentIndex)
-                        leftContainer.addView(group, targetIndex.coerceAtMost(leftContainer.childCount))
-                    }
-                }
-                if (rootView.getTag(LEFT_STATUS_BAR_MANAGER_TAG) != null) return
-                val capturedConstructor = statusBarDarkIconManagerConstructor
-                val capturedArgs = statusBarDarkIconManagerArgs?.copyOf()
-                val leftManager = if (capturedConstructor != null && capturedArgs?.size == 8) {
-                    capturedArgs[0] = group
-                    capturedConstructor.apply { isAccessible = true }.newInstance(*capturedArgs)
-                } else {
-                    // On some HyperOS builds the manager constructor is hidden from the
-                    // reflection view. The already-created StatusBarRootFactory exposes the
-                    // same Dagger factory used by the stock binder, so use it as a fallback.
-                    val rootFactory = statusBarDarkIconManagerFactory ?: return
-                    val factory = runCatching {
-                        rootFactory.javaClass.getField("darkIconManagerFactory").get(rootFactory)
-                    }.getOrNull() ?: return
-                    val dispatcher = runCatching { view.javaClass.getField("mDarkIconDispatcher").get(view) }.getOrNull() ?: return
-                    val home = classLoader.loadClass("com.android.systemui.statusbar.phone.StatusBarLocation")
-                        .enumConstants?.firstOrNull { it.toString() == "HOME" } ?: return
-                    val create = factory.javaClass.methods.firstOrNull {
-                        it.name == "create" && it.parameterCount == 3
-                    } ?: return
-                    create.invoke(factory, group, home, dispatcher)
-                }
-                leftManager.javaClass.getMethod("setBlockList", List::class.java).invoke(leftManager, right.filterNot { it in selectedSlots })
-                manager.javaClass.getField("mController").get(manager)?.let { controller -> controller.javaClass.getMethod("addIconGroup", classLoader.loadClass("com.android.systemui.statusbar.phone.ui.IconManager")).invoke(controller, leftManager) }
-                rootView.setTag(LEFT_STATUS_BAR_MANAGER_TAG, leftManager)
+            }
+        }
+        rootView.setTag(LEFT_STATUS_BAR_MANAGER_TAG, leftManager)
+        applyRightStatusBarSlots(rightManager, rightIconsContainer, routing, selectedSlots)
+    }
+
+    private fun removeLeftStatusBarIconGroup(root: View, iconManagerClass: Class<*>) {
+        val manager = root.getTag(LEFT_STATUS_BAR_MANAGER_TAG)
+        if (manager != null) {
+            val controller = readInheritedField(manager, "mController")
+            runCatching {
+                controller?.javaClass?.getMethod("removeIconGroup", iconManagerClass)?.invoke(controller, manager)
+            }.onFailure { error ->
+                HookModuleLogger.log(module, Log.WARN, logTag, "Failed to remove left status bar icon group", error)
+                return
+            }
+            trackedLeftIconManagers.remove(manager)
+            root.setTag(LEFT_STATUS_BAR_MANAGER_TAG, null)
+        }
+        val group = root.findViewWithTag<LeftStatusIconsLinearLayout>(LEFT_STATUS_BAR_GROUP_TAG)
+        group?.updatePresentation = null
+        (group?.parent as? ViewGroup)?.removeView(group)
     }
 
     private fun positionStatusBarLeftIconGroup(root: View?) {
         val view = root ?: return
-        val group = view.findViewWithTag<View>("hyperChangerLeftIcons") ?: return
-        val clockId = view.resources.getIdentifier("clock", "id", "com.android.systemui")
+        val group = view.findViewWithTag<View>(LEFT_STATUS_BAR_GROUP_TAG) ?: return
+        val clockId = view.resources.getIdentifier("clock", "id", systemUiPackageName)
         val clock = if (clockId != 0) view.findViewById<View>(clockId) else null
-        val parent = clock?.parent as? ViewGroup ?: return
+        val leftContainer = runCatching {
+            readInheritedField(view, "mStatusBarLeftContainer") as? ViewGroup
+        }.getOrNull() ?: (clock?.parent as? ViewGroup) ?: return
+        val (parent, anchor) = resolveLeftClockHost(clock, leftContainer)
         if (group.parent !== parent) (group.parent as? ViewGroup)?.removeView(group)
-        val clockIndex = parent.indexOfChild(clock)
-        if (clockIndex < 0) return
+        val anchorIndex = anchor?.let { parent.indexOfChild(it) } ?: -1
+        if (anchorIndex < 0) return
         val currentIndex = parent.indexOfChild(group)
-        if (currentIndex != clockIndex + 1) {
+        val desiredIndex = if (currentIndex in 0 until anchorIndex) anchorIndex else anchorIndex + 1
+        if (currentIndex != desiredIndex) {
             if (currentIndex >= 0) parent.removeViewAt(currentIndex)
-            parent.addView(group, (clockIndex + 1).coerceAtMost(parent.childCount))
+            parent.addView(group, desiredIndex.coerceAtMost(parent.childCount))
         }
     }
 
@@ -2703,6 +3749,7 @@ private const val KEY_MOBILE_NETWORK_TYPE_DISPLAY_LOGIC = "mobile_network_type_d
         private const val KEY_MOBILE_NETWORK_TYPE_SHRINK_5GA_A = "mobile_network_type_shrink_5ga_a"
         private const val KEY_MOBILE_NETWORK_TYPE_BOLD = "mobile_network_type_bold"
         private const val INDEPENDENT_MOBILE_TYPE_TAG = "hyper_system_ui_hook.independent_mobile_type"
+        private const val LEFT_STATUS_BAR_GROUP_TAG = "hyperChangerLeftIcons"
         private const val LEFT_STATUS_BAR_MANAGER_TAG = 0x7f0f0ad0
         private const val BATTERY_METER_VIEW_CLASS =
             "com.android.systemui.statusbar.views.MiuiBatteryMeterView"
@@ -2729,7 +3776,19 @@ private const val KEY_MOBILE_NETWORK_TYPE_DISPLAY_LOGIC = "mobile_network_type_d
         private var stackedMobileSignalHookInstalled = false
         private var statusBarIconsLeftHookInstalled = false
         private var statusBarAdjustmentHooksInstalled = false
+        private var focusModeStatusBarIconHookInstalled = false
         private var importedIconHooksInstalled = false
+        private val focusModeStatusBarIcons = Collections.synchronizedMap(WeakHashMap<ImageView, Boolean>())
+        private var focusModeUpdateDrawableMethod: java.lang.reflect.Method? = null
+        private var focusModePreferenceListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+        private val trackedLeftIconsStatusBarViews = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+        private val leftIconHomeBinders = Collections.synchronizedMap(WeakHashMap<View, WeakReference<Any>>())
+        private val trackedControlCenterStatusBarMirrors = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+        private val trackedRightIconManagers = Collections.synchronizedMap(WeakHashMap<Any, RightStatusIconRouting>())
+        private val trackedRightIconContainers = Collections.synchronizedMap(WeakHashMap<Any, RightStatusIconRouting>())
+        private val trackedLeftIconManagers = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
+        private var leftIconsPreferenceListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+        private val applyingLeftIconsBlockList = ThreadLocal<Boolean>()
         private val importedIconLock = Any()
         private var importedIconRevision = Long.MIN_VALUE
         private var importedIcons: Map<String, ByteArray> = emptyMap()
@@ -2739,7 +3798,7 @@ private const val KEY_MOBILE_NETWORK_TYPE_DISPLAY_LOGIC = "mobile_network_type_d
         private val batteryStyleViews = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
         private var batteryStyleMethod: java.lang.reflect.Method? = null
         private var adjustmentPreferenceListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
-        private var statusBarDarkIconManagerFactory: Any? = null
+        private val statusBarDarkIconManagerFactories = Collections.synchronizedMap(WeakHashMap<Any, Any>())
         private var statusBarDarkIconManagerConstructor: java.lang.reflect.Constructor<*>? = null
         private var statusBarDarkIconManagerArgs: Array<Any?>? = null
         private val batteryDrawableHistory =

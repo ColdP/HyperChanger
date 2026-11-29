@@ -31,6 +31,9 @@ internal data class LockscreenShortcutBackgroundSettings(
     val glass: SoftGlassSettings,
 ) {
     val effectiveBackgroundMode: Int get() = if (enabled) backgroundMode else 0
+
+    fun activeGlass(preferences: SharedPreferences): SoftGlassSettings =
+        if (useGlobalGlass) readSoftGlassSettings(preferences) else glass
 }
 
 internal fun readLockscreenShortcutBackgroundSettings(preferences: SharedPreferences): LockscreenShortcutBackgroundSettings =

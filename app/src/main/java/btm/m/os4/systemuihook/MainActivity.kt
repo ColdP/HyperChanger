@@ -332,7 +332,7 @@ private enum class PageId {
     CAMERA_SHUTTER_SOUNDS,
     IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CONTROL_CENTER_FOCUS_MODE_EDITOR, CLASSIC_CONTROL_CENTER, CLASSIC_CONTROL_CENTER_PRESETS,
     GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_MATERIAL,
-    ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD, STATUS, STATUS_ADJUSTMENT, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL, LOCK, LOCKSCREEN_MUSIC, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER, SUPER_XIAOAI, CAMERA, CAMERA_PALETTE, SYSTEM_UPDATE, SYSTEM_SETTINGS, SYSTEM_FRAMEWORK, DEVICE_PROFILE,
+    ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD, STATUS, STATUS_ADJUSTMENT, STATUS_BAR_LEFT_ICONS, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL, LOCK, LOCKSCREEN_MUSIC, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER, SUPER_XIAOAI, CAMERA, CAMERA_PALETTE, SYSTEM_UPDATE, SYSTEM_SETTINGS, SYSTEM_FRAMEWORK, DEVICE_PROFILE,
     DEVICE_PROFILE_PRESETS, DEVICE_PROFILE_CLOUD_PRESETS, CUSTOM_DEPTH_WALLPAPER, LOCKSCREEN_CLOCK_FONT_LIBRARY,
     SETTINGS_FLOATING_SEARCH_PARAMETERS, SETTINGS_APPEARANCE_HOME, SETTINGS_APPEARANCE_DEVICE, SETTINGS_ENTRY_LABELS, SETTINGS_ENTRY_ICONS, SETTINGS_ENTRY_APPEARANCE, THEME_AND_COLOR, TUTORIAL_DEVICE_CARD, ABOUT, LICENSE, LANGUAGE, DONATE, OPEN, CONTRIBUTORS,
     LEGAL_DISCLAIMER, LEGAL_PRIVACY, LEGAL_USER_AGREEMENT,
@@ -388,6 +388,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.NOTIFICATION_MEDIA_CARD -> R.drawable.hc_home_island
     PageId.STATUS,
     PageId.STATUS_ADJUSTMENT,
+    PageId.STATUS_BAR_LEFT_ICONS,
     PageId.STATUS_SIGNAL_CUSTOMIZATION,
     PageId.STATUS_SIGNAL_TUNING,
     PageId.STATUS_MOBILE_NETWORK_TYPE_TUNING,
@@ -616,6 +617,12 @@ private fun categorySearchItems(): List<CategorySearchItem> = listOf(
         PageId.CONTROL_CENTER_FOCUS_MODE,
     ),
     CategorySearchItem(
+        tr("status_bar_left_icons_title", "状态栏图标左移"),
+        tr("category_search_status_bar_left_icons_description", "将专注/勿扰、闹钟、静音、网速、定位、蓝牙、热点、VPN、NFC 等状态栏图标移至时钟右侧。"),
+        setOf(ScopeApplication.SYSTEM_UI),
+        PageId.STATUS_BAR_LEFT_ICONS,
+    ),
+    CategorySearchItem(
         tr("controlCenterCarrierCustom", "自定义运营商文本"),
         tr("category_search_carrier_description", "自定义或隐藏状态栏中的运营商名称。"),
         setOf(ScopeApplication.SYSTEM_UI),
@@ -733,6 +740,7 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("通知限制去除", "通知限制去除", PageId.NOTIFICATION_RESTRICTIONS, ui),
         entry("notificationMediaCard", "媒体卡片", PageId.NOTIFICATION_MEDIA_CARD, ui),
         entry("状态栏调整", "状态栏调整", PageId.STATUS_ADJUSTMENT, ui),
+        entry("status_bar_left_icons_title", "状态栏图标左移", PageId.STATUS_BAR_LEFT_ICONS, ui),
         entry("状态栏信号自定义", "状态栏信号自定义", PageId.STATUS_SIGNAL_CUSTOMIZATION, ui),
         entry("控制中心顶部按钮", "控制中心顶部按钮", PageId.CONTROL_CENTER_TOP_BUTTONS, ui),
         entry("cc_layout_title", "控制中心磁贴布局自定义", PageId.CONTROL_CENTER_TILE_LAYOUT, ui),
@@ -822,7 +830,8 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.NOTIFICATION_RESTRICTIONS -> "通知 限制 黑名单 白名单 notification restrictions blacklist whitelist"
     PageId.NOTIFICATION_MEDIA_CARD -> "通知 音乐 媒体 封面 notification music media cover"
     PageId.STATUS -> "状态栏 控制中心 信号 电池 网速 运营商 status bar control center carrier battery"
-    PageId.STATUS_ADJUSTMENT -> "状态栏 布局 图标 秒数 status bar layout icons seconds"
+    PageId.STATUS_ADJUSTMENT -> "状态栏 布局 图标 秒数 左移 status bar layout icons seconds"
+    PageId.STATUS_BAR_LEFT_ICONS -> "状态栏 图标 左移 时钟 专注 勿扰 闹钟 静音 网速 定位 蓝牙 热点 vpn nfc status bar left icons clock zen alarm mute"
     PageId.STATUS_SIGNAL_CUSTOMIZATION -> "状态栏 信号 移动网络 双排 网络类型 status bar signal mobile network"
     PageId.CONTROL_CENTER_TOP_BUTTONS -> "控制中心 顶部按钮 玻璃 control center top buttons glass"
     PageId.CONTROL_CENTER_TILE_LAYOUT,
@@ -1412,6 +1421,7 @@ private fun Root(
                 LockscreenBottomSettingsStore(context).syncRemote(it)
                 LockscreenClockCustomSettingsStore(context).syncRemote(it)
                 LockscreenWidgetExtendedSettingsStore(context).syncRemote(it)
+                LockscreenWidgetGlassSettingsStore(context).syncRemote(it)
                 musicStore.syncRemote(it)
                 HomeGlassSettingsStore(context).syncRemote(it)
                 dockStore.syncRemote(it)
@@ -6361,7 +6371,8 @@ private fun Detail(
         PageId.CLASSIC_CONTROL_CENTER -> ClassicControlCenterPage({ openPage(PageId.CLASSIC_CONTROL_CENTER_PRESETS) }, back)
         PageId.CLASSIC_CONTROL_CENTER_PRESETS -> ClassicControlCenterPresetsPage(back)
         PageId.STATUS -> Status(settings, update, openPage, back)
-        PageId.STATUS_ADJUSTMENT -> StatusAdjustment(settings, update, back)
+        PageId.STATUS_ADJUSTMENT -> StatusAdjustment(settings, update, openPage, back)
+        PageId.STATUS_BAR_LEFT_ICONS -> StatusBarLeftIconsPage(back)
         PageId.STATUS_SIGNAL_CUSTOMIZATION -> StatusSignalCustomization(settings, update, openPage, back)
         PageId.STATUS_SIGNAL_TUNING -> StatusStackedSignalTuning(settings, update, back)
         PageId.STATUS_MOBILE_NETWORK_TYPE_TUNING -> StatusMobileNetworkTypeTuning(settings, update, back)
@@ -10011,6 +10022,30 @@ private fun Status(
                                 updateControlCenterTopContent { it.copy(signalIconStyle = style) }
                             },
                         )
+                        OverlayDropdownPreference(
+                            title = tr("controlCenterSignalSimBadgeStyle", "双卡文本显示样式"),
+                            items = listOf(
+                                tr("controlCenterSignalSimBadgeKnockout", "镂空"),
+                                tr("controlCenterSignalSimBadgeOutline", "描边"),
+                            ),
+                            selectedIndex = controlCenterTopContentSettings.simBadge.style,
+                            onSelectedIndexChange = { style ->
+                                updateControlCenterTopContent { it.copy(simBadge = it.simBadge.copy(style = style)) }
+                            },
+                        )
+                        AnimatedVisibility(
+                            visible = controlCenterTopContentSettings.simBadge.style == CONTROL_CENTER_SIM_BADGE_KNOCKOUT,
+                            enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
+                            exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
+                        ) {
+                            SwitchPreference(
+                                title = tr("controlCenterSignalSimBadgeKnockoutEmoji", "镂空显示 Emoji"),
+                                checked = controlCenterTopContentSettings.simBadge.knockoutEmoji,
+                                onCheckedChange = { enabled ->
+                                    updateControlCenterTopContent { it.copy(simBadge = it.simBadge.copy(knockoutEmoji = enabled)) }
+                                },
+                            )
+                        }
                         SharedViewArrowPreference(
                             title = tr("controlCenterSignalDualSimLabel", "双卡文本自定义"),
                             summary = "${controlCenterTopContentSettings.sim1Label.ifBlank { "1" }} / ${controlCenterTopContentSettings.sim2Label.ifBlank { "2" }}",
@@ -10158,7 +10193,7 @@ private fun ControlCenterDualSimLabelDialog(
             )
             TextField(
                 value = sim1,
-                onValueChange = { sim1 = it.take(8) },
+                onValueChange = { sim1 = limitControlCenterSimBadgeLabel(it) },
                 label = tr("controlCenterSignalSim1Label", "卡 1 文本（留空显示 1）"),
                 useLabelAsPlaceholder = true,
                 singleLine = true,
@@ -10167,7 +10202,7 @@ private fun ControlCenterDualSimLabelDialog(
             )
             TextField(
                 value = sim2,
-                onValueChange = { sim2 = it.take(8) },
+                onValueChange = { sim2 = limitControlCenterSimBadgeLabel(it) },
                 label = tr("controlCenterSignalSim2Label", "卡 2 文本（留空显示 2）"),
                 useLabelAsPlaceholder = true,
                 singleLine = true,
@@ -10610,6 +10645,7 @@ private fun batteryPercentageModeLabels() = listOf(
 private fun StatusAdjustment(
     s: HookSettings,
     update: ((HookSettings) -> HookSettings) -> Unit,
+    open: (PageId) -> Unit,
     back: () -> Unit,
 ) = AppPage(tr("状态栏调整", "状态栏调整"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI)) { p, scroll ->
     val context = LocalContext.current
@@ -10619,17 +10655,35 @@ private fun StatusAdjustment(
     val spacingStore = remember(context) { StatusBarIconSpacingSettingsStore(context) }
     var spacingPercent by remember { mutableIntStateOf(spacingStore.spacingPercent) }
     var spacingSlider by remember(spacingPercent) { mutableFloatStateOf(spacingPercent.toFloat()) }
+    val leftIconsStore = remember(context) { StatusBarLeftIconsSettingsStore(context) }
+    var leftIconsSettings by remember { mutableStateOf(leftIconsStore.settings) }
     LaunchedEffect(service) {
         service?.let(store::syncRemote)
         settings = store.settings
         service?.let(spacingStore::syncRemote)
         spacingPercent = spacingStore.spacingPercent
+        service?.let(leftIconsStore::syncRemote)
+        leftIconsSettings = leftIconsStore.settings
     }
     fun save(transform: (StatusBarAdjustmentSettings) -> StatusBarAdjustmentSettings) {
         store.update(service, transform)
         settings = store.settings
     }
     AppList(p, scroll, 28) {
+        item {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                SharedViewArrowPreference(
+                    title = tr("status_bar_left_icons_title", "状态栏图标左移"),
+                    summary = if (leftIconsSettings.enabled) {
+                        tr("status_bar_left_icons_summary_on", "已启用 · 已选 %d 项图标移至时钟右侧")
+                            .format(leftIconsSettings.slots.size)
+                    } else {
+                        tr("status_bar_left_icons_summary_off", "将选中的状态栏图标移至时钟右侧")
+                    },
+                    onClick = { open(PageId.STATUS_BAR_LEFT_ICONS) },
+                )
+            }
+        }
         item { Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
             Dim(tr("时钟大小", "时钟大小"), s.clockEnabled, { v -> update { it.copy(clockEnabled = v) } }, s.clockSize, 10f..24f, defaultValue = 14.8f) { v -> update { it.copy(clockSize = v) } }
             RelativePercentSlide(
@@ -12502,7 +12556,7 @@ private fun lockscreenWidgetBackgroundModeLabel(mode: Int): String = when (mode)
     LOCKSCREEN_WIDGET_BACKGROUND_PURE -> tr("纯色", "纯色")
     LOCKSCREEN_WIDGET_BACKGROUND_ADVANCED -> tr("高级材质", "高级材质")
     LOCKSCREEN_WIDGET_BACKGROUND_SOFT_GLASS -> tr("柔光玻璃", "柔光玻璃")
-    else -> tr("跟随快捷按钮背景", "跟随快捷按钮背景")
+    else -> tr("跟随快捷按钮背景", "跟随锁屏快捷功能背景")
 }
 
 private fun lockscreenWidgetItemsInOrder(
@@ -12648,6 +12702,20 @@ private fun LockscreenWidgetBackgroundSettings(
     back,
     restartScopes = setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.AOD),
 ) { padding, scroll ->
+    val changed = LocalNotificationSettingsChanged.current
+    val context = LocalContext.current
+    val store = remember(context) { LockscreenWidgetGlassSettingsStore(context) }
+    val service by HookApplication.service.collectAsStateWithLifecycle()
+    var glassState by remember(store) { mutableStateOf(store.read()) }
+    LaunchedEffect(store, service) {
+        service?.let(store::syncRemote)
+        glassState = store.read()
+    }
+    fun updateGlass(transform: (LockscreenWidgetGlassSettings) -> LockscreenWidgetGlassSettings) {
+        glassState = store.update(service, transform)
+        changed()
+    }
+
     val mode = settings.lockscreenWidgetBackgroundMode.coerceIn(
         LOCKSCREEN_WIDGET_BACKGROUND_FOLLOW_SHORTCUT,
         LOCKSCREEN_WIDGET_BACKGROUND_SOFT_GLASS,
@@ -12657,12 +12725,8 @@ private fun LockscreenWidgetBackgroundSettings(
             Card(Modifier.fillMaxWidth()) {
                 OverlayDropdownPreference(
                     title = tr("锁屏小组件背景类型", "锁屏小组件背景类型"),
-                    items = listOf(
-                        tr("跟随快捷按钮背景", "跟随快捷按钮背景"),
-                        tr("纯色", "纯色"),
-                        tr("高级材质", "高级材质"),
-                        tr("柔光玻璃", "柔光玻璃"),
-                    ),
+                    items = (LOCKSCREEN_WIDGET_BACKGROUND_FOLLOW_SHORTCUT..LOCKSCREEN_WIDGET_BACKGROUND_SOFT_GLASS)
+                        .map(::lockscreenWidgetBackgroundModeLabel),
                     selectedIndex = mode,
                     onSelectedIndexChange = { value ->
                         update {
@@ -12727,45 +12791,19 @@ private fun LockscreenWidgetBackgroundSettings(
                             )
                         }
                         LOCKSCREEN_WIDGET_BACKGROUND_SOFT_GLASS -> {
-                            ShortcutBackgroundColorPreference(
-                                title = tr("混色颜色", "混色颜色"),
-                                color = settings.lockscreenWidgetSoftGlassColor,
-                                onColorChange = { value ->
-                                    update { it.copy(lockscreenWidgetSoftGlassColor = value) }
-                                },
+                            SwitchPreference(
+                                title = tr("使用全局柔光玻璃参数", "使用全局柔光玻璃参数"),
+                                checked = glassState.useGlobal,
+                                onCheckedChange = { value -> updateGlass { it.copy(useGlobal = value) } },
                             )
-                            ParameterIntSlide(
-                                title = tr("不透明度", "不透明度"),
-                                value = settings.lockscreenWidgetSoftGlassOpacity,
-                                range = 0..100,
-                                suffix = "%",
-                                defaultValue = 10,
-                            ) { value ->
-                                update { it.copy(lockscreenWidgetSoftGlassOpacity = value) }
-                            }
-                            ParameterIntSlide(
-                                title = tr("背景模糊度", "背景模糊度"),
-                                value = settings.lockscreenWidgetSoftGlassBackdropBlurRadius,
-                                range = 0..40,
-                                defaultValue = 40,
-                            ) { value ->
-                                update { it.copy(lockscreenWidgetSoftGlassBackdropBlurRadius = value) }
-                            }
-                            ParameterIntSlide(
-                                title = tr("Glass 模糊度", "Glass 模糊度"),
-                                value = settings.lockscreenWidgetSoftGlassBlurRadius,
-                                range = 0..40,
-                                defaultValue = 36,
-                            ) { value ->
-                                update { it.copy(lockscreenWidgetSoftGlassBlurRadius = value) }
-                            }
-                            ParameterFloatSlide(
-                                title = tr("柔光强度", "柔光强度"),
-                                value = settings.lockscreenWidgetSoftGlassLuminance,
-                                range = 0f..0.4f,
-                                defaultValue = .14f,
-                            ) { value ->
-                                update { it.copy(lockscreenWidgetSoftGlassLuminance = value) }
+                            AnimatedVisibility(
+                                visible = !glassState.useGlobal,
+                                enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
+                                exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
+                            ) {
+                                SoftGlassMaterialSliders(glassState.glass, includeBackdrop = false) { transform ->
+                                    updateGlass { it.copy(glass = transform(it.glass)) }
+                                }
                             }
                         }
                     }
@@ -12773,7 +12811,6 @@ private fun LockscreenWidgetBackgroundSettings(
             }
         }
     }
-
 }
 
 @Composable

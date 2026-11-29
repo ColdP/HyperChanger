@@ -398,7 +398,8 @@ private class LockscreenWidgetView(
     private val onSoundModeClick: () -> Unit,
     private val onFlashlightClick: () -> Unit,
     private val applyBatteryTrackMaterial: (View) -> Unit,
-    private val applyShortcutSurfaceMaterial: (View) -> Unit,
+    private val applyShortcutSurfaceMaterial: (ImageView) -> Unit,
+    private val clearShortcutSurfaceMaterial: (ImageView) -> Unit,
     private val foregroundColorProvider: () -> Int,
     private val signatureType: Int,
     private val signatureColor: Int,
@@ -1183,6 +1184,15 @@ private class LockscreenWidgetView(
             }
         }
         surface.addView(layer, LayoutParams(dp(widthDp), dp(heightDp), Gravity.CENTER))
+        layer.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                applySurfaceMaterial(layer)
+            }
+        }
+        layer.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) = applySurfaceMaterial(layer)
+            override fun onViewDetachedFromWindow(view: View) = clearShortcutSurfaceMaterial(layer)
+        })
         shortcutSurfaceLayers += layer
         return surface
     }
@@ -1420,7 +1430,6 @@ private class LockscreenWidgetView(
             it.imageTintList = ColorStateList.valueOf(color)
         }
         batteryFill.background = rounded(color, dp(9).toFloat())
-        applySurfaceMaterialsAfterLayout()
     }
 
     private fun applyForegroundColor(color: Int) {
@@ -1435,7 +1444,6 @@ private class LockscreenWidgetView(
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
         super.onSizeChanged(width, height, oldWidth, oldHeight)
         if (!usesDetailedLayout) {
-            applySurfaceMaterialsAfterLayout()
             if (::batteryBar.isInitialized) updateBatteryFill()
             updateBluetoothBatteryFill()
         } else {
@@ -1452,15 +1460,14 @@ private class LockscreenWidgetView(
         }
     }
 
-    private fun applySurfaceMaterialsAfterLayout() {
-        shortcutSurfaceLayers.forEach { layer ->
-            runCatching { applyShortcutSurfaceMaterial(layer) }
-            layer.post {
-                runCatching { applyShortcutSurfaceMaterial(layer) }
-                layer.invalidateOutline()
-            }
+    private fun applySurfaceMaterial(layer: ImageView) {
+        if (layer.isAttachedToWindow && layer.width > 0 && layer.height > 0) {
+            applyShortcutSurfaceMaterial(layer)
+            layer.invalidateOutline()
         }
     }
+
+    fun refreshSurfaceMaterials() = shortcutSurfaceLayers.forEach(::applySurfaceMaterial)
 
     private fun updateBatteryFill() {
         if (!::batteryBar.isInitialized || batteryBar.width <= 0) return
@@ -1549,7 +1556,8 @@ internal class LockscreenWidgetController(
     private val preferences: android.content.SharedPreferences,
     private val classLoader: ClassLoader,
     private val applyBatteryTrackMaterial: (View) -> Unit,
-    private val applyShortcutSurfaceMaterial: (View) -> Unit,
+    private val applyShortcutSurfaceMaterial: (ImageView) -> Unit,
+    private val clearShortcutSurfaceMaterial: (ImageView) -> Unit,
 ) : LockscreenMediaPresentationListener {
     private val context = host.context
     private val handler = Handler(Looper.getMainLooper())
@@ -1586,8 +1594,13 @@ internal class LockscreenWidgetController(
     }
     private var lastLockscreenVisible: Boolean? = null
     private var notificationStack: WeakReference<View>? = null
+    private val refreshSurfaceMaterials = Runnable { view?.refreshSurfaceMaterials() }
     private val preferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key.startsWith("lockscreen_widget_")) {
+        if (key == null || isLockscreenWidgetSurfacePreference(key)) {
+            handler.removeCallbacks(refreshSurfaceMaterials)
+            handler.post(refreshSurfaceMaterials)
+        }
+        if (key == null || (key.startsWith("lockscreen_widget_") && !isLockscreenWidgetSurfacePreference(key))) {
             host.post(::refresh)
         }
     }
@@ -1612,7 +1625,12 @@ internal class LockscreenWidgetController(
     private val clockAvoidancePreDrawListener = ViewTreeObserver.OnPreDrawListener {
         val widget = view
         if (targetVisible && widget?.isAttachedToWindow == true && widget.visibility == View.VISIBLE) {
-            adjustClockForWidget(widget)
+            if (currentFollowClockBottom) {
+                position(fromPreDraw = true)
+            } else {
+                val widgetLocation = IntArray(2).also(widget::getLocationOnScreen)
+                adjustClockForWidget(widgetLocation[1].toFloat() - dp(NOTIFICATION_SAFE_GAP_DP))
+            }
         }
         true
     }
@@ -1620,7 +1638,7 @@ internal class LockscreenWidgetController(
         override fun run() {
             val widget = view
             if (targetVisible && widget?.visibility == View.VISIBLE) {
-                position()
+                if (!currentFollowClockBottom) position()
                 host.postOnAnimation(this)
             } else {
                 followerPosted = false
@@ -1772,7 +1790,7 @@ internal class LockscreenWidgetController(
         if (currentFollowClockBottom != extSettings.followClockBottom) {
             currentFollowClockBottom = extSettings.followClockBottom
             lastKnownClockBottomInHost = Float.NaN
-            if (currentFollowClockBottom) restoreClockPosition()
+            restoreClockPosition()
         }
         val requestedSignatureType = preferences.getInt(
             KEY_LOCKSCREEN_WIDGET_SIGNATURE_TYPE,
@@ -1806,6 +1824,7 @@ internal class LockscreenWidgetController(
             onFlashlightClick = ::toggleFlashlight,
             applyBatteryTrackMaterial = applyBatteryTrackMaterial,
             applyShortcutSurfaceMaterial = applyShortcutSurfaceMaterial,
+            clearShortcutSurfaceMaterial = clearShortcutSurfaceMaterial,
             foregroundColorProvider = ::resolveForegroundColor,
             signatureType = requestedSignatureType,
             signatureColor = requestedSignatureColor,
@@ -2321,9 +2340,13 @@ internal class LockscreenWidgetController(
         }
     }
 
-    private fun position() {
+    private fun position(fromPreDraw: Boolean = false) {
         val widget = view ?: return
         if (widget.visibility != View.VISIBLE || host.width <= 0 || host.height <= 0) return
+        if (currentFollowClockBottom && !fromPreDraw) {
+            host.invalidate()
+            return
+        }
         val hostLocation = IntArray(2).also(host::getLocationOnScreen)
         val leftLocation = IntArray(2).also(leftShortcut::getLocationOnScreen)
         val rightLocation = IntArray(2).also(rightShortcut::getLocationOnScreen)
@@ -2342,33 +2365,19 @@ internal class LockscreenWidgetController(
         val targetX = centerX - widget.width / 2f - widget.left
         val sunkenTargetY = centerY - widget.height / 2f - dp(WIDGET_VERTICAL_OFFSET_DP) +
             dp(currentVerticalOffsetDp.toFloat()) - widget.top
-        val targetY = if (currentFollowClockBottom) {
-            val clockBottomInHost = resolveClockBottomInHost(hostLocation[1])
-            if (clockBottomInHost != null) {
-                lastKnownClockBottomInHost = clockBottomInHost
-            }
-            val effectiveClockBottom = clockBottomInHost
-                ?: lastKnownClockBottomInHost.takeUnless(Float::isNaN)
-            if (effectiveClockBottom != null) {
-                val desiredY = effectiveClockBottom + dp(WIDGET_CLOCK_BOTTOM_GAP_DP) +
-                    dp(currentVerticalOffsetDp.toFloat()) - widget.top
-                val minY = dp(8f) - widget.top.toFloat()
-                val maxY = (centerY - widget.height / 2f - dp(16f) - widget.top).coerceAtLeast(minY)
-                desiredY.coerceIn(minY, maxY)
-            } else {
-                sunkenTargetY
-            }
+        val notificationTop = if (preferences.getBoolean(KEY_LOCKSCREEN_WIDGET_NOTIFICATION_AVOID, true)) {
+            firstVisibleNotificationTop()
         } else {
-            val notificationTargetY = if (preferences.getBoolean(KEY_LOCKSCREEN_WIDGET_NOTIFICATION_AVOID, true)) {
-                firstVisibleNotificationTop()?.let { notificationTop ->
-                    notificationTop - dp(NOTIFICATION_SAFE_GAP_DP) - widget.height - widget.top
-                }
-            } else {
-                null
-            }
-            notificationTargetY?.let { minOf(sunkenTargetY, it) } ?: sunkenTargetY
+            null
         }
-        if (presentationPositionAnimating) {
+        val targetY = if (currentFollowClockBottom) {
+            if (!appearanceAnimating) syncShortcutAppearance(widget)
+            positionBelowClock(widget, hostLocation[1], centerY, sunkenTargetY, notificationTop)
+        } else {
+            notificationTop?.let { minOf(sunkenTargetY, it - dp(NOTIFICATION_SAFE_GAP_DP) - widget.height - widget.top) }
+                ?: sunkenTargetY
+        }
+        if (presentationPositionAnimating && !currentFollowClockBottom) {
             val targetChanged = positionAnimationTargetX.isNaN() ||
                 kotlin.math.abs(positionAnimationTargetX - targetX) > 1f ||
                 kotlin.math.abs(positionAnimationTargetY - targetY) > 1f
@@ -2387,23 +2396,31 @@ internal class LockscreenWidgetController(
             widget.translationX = targetX
             widget.translationY = targetY
         }
-        if (!appearanceAnimating) syncShortcutAppearance(widget)
+        if (!appearanceAnimating && !currentFollowClockBottom) syncShortcutAppearance(widget)
     }
 
-    private fun resolveClockBottomInHost(hostTopOnScreen: Int): Float? {
-        val targets = findLockscreenClockTargets(host.rootView)
-            .filter { target ->
-                target.clock.isAttachedToWindow && isVisibleForNotificationAvoidance(target.clock)
-            }
-        val maxScreenBottom = targets.mapNotNull { target ->
-            target.clockBottomOnScreen() ?: target.timeContent
-                ?.takeIf { it.isAttachedToWindow && it.height > 0 }
-                ?.let { time ->
-                    val loc = IntArray(2).also(time::getLocationOnScreen)
-                    loc[1] + time.height * kotlin.math.abs(time.scaleY)
-                }
-        }.maxOrNull() ?: return null
-        return maxScreenBottom - hostTopOnScreen.toFloat()
+    private fun positionBelowClock(
+        widget: LockscreenWidgetView,
+        hostTopOnScreen: Int,
+        shortcutCenterY: Float,
+        sunkenTargetY: Float,
+        notificationTop: Float?,
+    ): Float {
+        val clockGap = dp(WIDGET_CLOCK_BOTTOM_GAP_DP) + dp(currentVerticalOffsetDp.toFloat())
+        val widgetHeight = widget.height * kotlin.math.abs(widget.scaleY)
+        val pivotOffset = widget.pivotY * (1f - widget.scaleY)
+        val latestWidgetTop = notificationTop?.minus(dp(NOTIFICATION_SAFE_GAP_DP) + widgetHeight)
+        val clockLimit = latestWidgetTop?.let { hostTopOnScreen + it - clockGap } ?: Float.POSITIVE_INFINITY
+        // Resolve the fitted clock and the widget's visual top in the same pre-draw pass.
+        adjustClockForWidget(clockLimit)?.let { lastKnownClockBottomInHost = it - hostTopOnScreen }
+        val minY = dp(8f).toFloat()
+        val maxY = (shortcutCenterY - widget.height / 2f - dp(16f)).coerceAtLeast(minY)
+        val desiredTop = if (lastKnownClockBottomInHost.isNaN()) {
+            sunkenTargetY + widget.top + pivotOffset
+        } else {
+            (lastKnownClockBottomInHost + clockGap).coerceIn(minY, maxY)
+        }
+        return minOf(desiredTop, latestWidgetTop ?: desiredTop) - widget.top - pivotOffset
     }
 
     /**
@@ -2411,27 +2428,33 @@ internal class LockscreenWidgetController(
      * foreground-clock copy. Keep every active time layer clear of the widget, while preserving
      * each layer's own gesture and AOD translation.
      */
-    private fun adjustClockForWidget(widget: LockscreenWidgetView) {
+    private fun adjustClockForWidget(desiredBottom: Float): Float? {
         // Read every frame from the OEM's unmodified geometry. This also restores clock layers
         // that disappeared during a template/depth transition before resolving the new ones.
         // Keep doing this during full-AOD transitions: SystemUI changes the underlying glyph
         // geometry every frame, and mapping that live geometry avoids fighting or stepping over
         // its own lockscreen/AOD interpolation.
         restoreClockPosition()
-        if (currentFollowClockBottom) return
         val targets = findLockscreenClockTargets(host.rootView)
             .filter { target ->
                 target.clock.isAttachedToWindow && isVisibleForNotificationAvoidance(target.clock)
             }
-        if (targets.isEmpty()) return
-        val widgetLocation = IntArray(2).also(widget::getLocationOnScreen)
-        val desiredBottom = widgetLocation[1] - dp(NOTIFICATION_SAFE_GAP_DP)
+        var lowestClockBottom: Float? = null
         var remainingTranslation = 0f
         val dateScaleOffsets = LinkedHashMap<View, Float>()
         targets.forEach { target ->
-            val clockBottom = target.clockBottomOnScreen() ?: return@forEach
+            val clockBottom = target.clockBottomOnScreen()
+                ?: target.timeContent?.takeIf { currentFollowClockBottom && it.isAttachedToWindow && it.height > 0 }
+                    ?.let { time ->
+                        val location = IntArray(2).also(time::getLocationOnScreen)
+                        location[1] + time.height * kotlin.math.abs(time.scaleY)
+                    }
+                ?: return@forEach
             val overlap = (clockBottom - desiredBottom).coerceAtLeast(0f)
-            if (overlap <= 0f) return@forEach
+            if (overlap <= 0f) {
+                lowestClockBottom = maxOf(lowestClockBottom ?: clockBottom, clockBottom)
+                return@forEach
+            }
 
             var compressedBy = 0f
             target.timeContent
@@ -2468,6 +2491,8 @@ internal class LockscreenWidgetController(
                     }
                 }
             remainingTranslation = minOf(remainingTranslation, -(overlap - compressedBy).coerceAtLeast(0f))
+            val fittedBottom = clockBottom - compressedBy
+            lowestClockBottom = maxOf(lowestClockBottom ?: fittedBottom, fittedBottom)
         }
         if (remainingTranslation != 0f || dateScaleOffsets.values.any { it != 0f }) {
             // clock_animation_container is also driven by the OEM's AOD/unlock animator. Apply
@@ -2486,17 +2511,19 @@ internal class LockscreenWidgetController(
                         applyClockTranslation(timeContent, remainingTranslation)
                     }
                 }
+                val moveRoot = timeContent == null && (currentFollowClockBottom || target.dateContent == null)
                 target.dateContent
-                    ?.takeUnless { it === timeContent }
+                    ?.takeUnless { it === timeContent || (moveRoot && it.isDescendantOf(target.movementRoot)) }
                     ?.let { date ->
                         val offset = (dateScaleOffsets[date] ?: 0f) + remainingTranslation
                         if (offset != 0f) applyClockTranslation(date, offset)
                     }
-                if (timeContent == null && target.dateContent == null) {
+                if (moveRoot) {
                     applyClockTranslation(target.movementRoot, remainingTranslation)
                 }
             }
         }
+        return lowestClockBottom?.plus(remainingTranslation)
     }
 
     private fun applyClockTranslation(view: View, offset: Float) {

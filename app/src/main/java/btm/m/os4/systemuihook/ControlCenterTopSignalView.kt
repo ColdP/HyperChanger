@@ -16,6 +16,9 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
+import android.icu.lang.UCharacter
+import android.icu.lang.UProperty
+import android.icu.text.BreakIterator
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
@@ -23,7 +26,13 @@ import android.provider.Settings
 import android.telephony.ServiceState
 import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
+import android.text.Layout
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
 import android.util.SparseArray
 import android.util.TypedValue
 import android.view.Gravity
@@ -69,9 +78,7 @@ internal class ControlCenterTopSignalView(context: Context) : LinearLayout(conte
     private val row1 = SimRow(context)
     private val row2 = SimRow(context)
     private var lastSnapshot: ControlCenterSignalSnapshot? = null
-    private var lastIconStyle: Int = -1
-    private var lastSim1Label: String? = null
-    private var lastSim2Label: String? = null
+    private var lastOptions: ControlCenterTopContentSettings? = null
     private var lastColor: Int = Color.WHITE
     private var lastTypeface: Typeface? = null
     private var lastMaxRow1Width: Int = -1
@@ -135,21 +142,11 @@ internal class ControlCenterTopSignalView(context: Context) : LinearLayout(conte
     }
 
     fun bind(snapshot: ControlCenterSignalSnapshot, options: ControlCenterTopContentSettings) {
-        val iconStyle = options.signalIconStyle
-        val sim1Custom = options.sim1Label
-        val sim2Custom = options.sim2Label
-        if (lastSnapshot == snapshot &&
-            lastIconStyle == iconStyle &&
-            lastSim1Label == sim1Custom &&
-            lastSim2Label == sim2Custom
-        ) {
-            return
-        }
+        if (lastSnapshot == snapshot && lastOptions == options) return
         lastSnapshot = snapshot
-        lastIconStyle = iconStyle
-        lastSim1Label = sim1Custom
-        lastSim2Label = sim2Custom
+        lastOptions = options
 
+        val iconStyle = options.signalIconStyle
         val showWifi = snapshot.wifiConnected && (snapshot.wifiIsDefault || snapshot.sims.none { it.dataConnected })
 
         if (snapshot.airplaneMode) {
@@ -182,6 +179,7 @@ internal class ControlCenterTopSignalView(context: Context) : LinearLayout(conte
                 iconStyle = iconStyle,
                 sim = sim,
                 badgeLabel = null,
+                badgeSettings = options.simBadge,
                 networkType = netType,
                 showWifi = showWifi,
                 wifiLevel = snapshot.wifiLevel,
@@ -195,13 +193,14 @@ internal class ControlCenterTopSignalView(context: Context) : LinearLayout(conte
         val second = snapshot.sims[1]
         val firstNet = if (!showWifi && first.dataConnected) first.networkType else ""
         val secondNet = if (!showWifi && second.dataConnected) second.networkType else ""
-        val firstBadge = resolveDualSimBadge(first.slot, sim1Custom, sim2Custom)
-        val secondBadge = resolveDualSimBadge(second.slot, sim1Custom, sim2Custom)
+        val firstBadge = resolveDualSimBadge(first.slot, options.sim1Label, options.sim2Label)
+        val secondBadge = resolveDualSimBadge(second.slot, options.sim1Label, options.sim2Label)
         // In iOS dual-SIM mode, show Wi-Fi on the top row (or data row if Wi-Fi is off).
         row1.bindSim(
             iconStyle = iconStyle,
             sim = first,
             badgeLabel = firstBadge,
+            badgeSettings = options.simBadge,
             networkType = firstNet,
             showWifi = showWifi,
             wifiLevel = snapshot.wifiLevel,
@@ -210,6 +209,7 @@ internal class ControlCenterTopSignalView(context: Context) : LinearLayout(conte
             iconStyle = iconStyle,
             sim = second,
             badgeLabel = secondBadge,
+            badgeSettings = options.simBadge,
             networkType = secondNet,
             showWifi = false,
             wifiLevel = snapshot.wifiLevel,
@@ -334,6 +334,7 @@ internal class ControlCenterTopSignalView(context: Context) : LinearLayout(conte
             iconStyle: Int,
             sim: ControlCenterSignalSim,
             badgeLabel: String?,
+            badgeSettings: ControlCenterDualSimBadgeSettings,
             networkType: String,
             showWifi: Boolean,
             wifiLevel: Int,
@@ -342,7 +343,7 @@ internal class ControlCenterTopSignalView(context: Context) : LinearLayout(conte
             signalIcon.visibility = View.VISIBLE
 
             if (badgeLabel != null) {
-                badgeDrawable.setLabel(badgeLabel)
+                badgeDrawable.bind(badgeLabel, badgeSettings)
                 val badgeH = (measureCarrierCapHeightPx() * 1.32f).roundToInt().coerceIn(dp(12f), dp(17f))
                 val badgeW = badgeDrawable.measureWidthPx(badgeH, density)
                 setViewSize(badgeIcon, badgeW, badgeH)
@@ -862,19 +863,23 @@ private class IosDotsSignalDrawable : Drawable() {
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
 
-/** Filled rounded pill/square badge with transparent knockout SIM label (`1` / `2` or custom text). */
 private class IosSimBadgeDrawable : Drawable() {
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    private val cutPaint = Paint().apply {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
-        color = Color.BLACK
     }
     private val rect = RectF()
     private var tintColor = Color.WHITE
     private var drawableAlpha = 255
     private var label = "1"
+    private var settings = ControlCenterDualSimBadgeSettings()
+    private var layoutHeightPx = 0
+    private var labelWidth = 0f
+    private var labelLayout: StaticLayout? = null
+    private var emojiLayout: StaticLayout? = null
 
     fun setTintColor(color: Int) {
         if (tintColor != color) {
@@ -883,19 +888,89 @@ private class IosSimBadgeDrawable : Drawable() {
         }
     }
 
-    fun setLabel(text: String) {
-        if (label != text) {
+    fun bind(text: String, badgeSettings: ControlCenterDualSimBadgeSettings) {
+        if (label != text || settings != badgeSettings) {
             label = text
+            settings = badgeSettings
+            layoutHeightPx = 0
             invalidateSelf()
         }
     }
 
     fun measureWidthPx(heightPx: Int, density: Float): Int {
-        if (label.length <= 1) return heightPx
-        cutPaint.textSize = heightPx * 0.68f
-        val textWidth = cutPaint.measureText(label)
-        val horizontalPadding = 5.5f * density
-        return maxOf(heightPx, ceil((textWidth + horizontalPadding).toDouble()).toInt())
+        updateTextLayouts(heightPx)
+        val padding = (if (label.length == 1) 3.5f else 5.5f) * density
+        return maxOf(heightPx, ceil(labelWidth + padding).toInt())
+    }
+
+    private fun updateTextLayouts(heightPx: Int) {
+        if (layoutHeightPx == heightPx) return
+        layoutHeightPx = heightPx
+        val clusters = controlCenterSimBadgeGraphemes(label)
+        val firstEnd = clusters.next()
+        textPaint.textSize = heightPx * if (firstEnd == label.length) 0.72f else 0.66f
+        labelWidth = Layout.getDesiredWidth(label, textPaint)
+        val width = ceil(labelWidth).toInt().coerceAtLeast(1) + 2
+        val outline = settings.style == CONTROL_CENTER_SIM_BADGE_OUTLINE
+
+        if (outline || settings.knockoutEmoji) {
+            labelLayout = newLayout(label, width)
+            emojiLayout = null
+            return
+        }
+
+        val cutText = SpannableString(label)
+        val emojiText = SpannableString(label)
+        var start = 0
+        var end = firstEnd
+        var hasEmoji = false
+        while (end != BreakIterator.DONE) {
+            if (isEmojiCluster(start, end)) {
+                hideText(cutText, start, end)
+                hasEmoji = true
+            } else {
+                hideText(emojiText, start, end)
+            }
+            start = end
+            end = clusters.next()
+        }
+        labelLayout = newLayout(if (hasEmoji) cutText else label, width)
+        emojiLayout = if (hasEmoji) newLayout(emojiText, width) else null
+    }
+
+    private fun isEmojiCluster(start: Int, end: Int): Boolean {
+        var hasEmoji = false
+        var index = start
+        while (index < end) {
+            val codePoint = label.codePointAt(index)
+            when (codePoint) {
+                0xFE0E -> return false // Explicit text presentation.
+                0xFE0F, 0x20E3 -> hasEmoji = true // Emoji presentation and keycap sequences.
+                else -> hasEmoji = hasEmoji || UCharacter.hasBinaryProperty(codePoint, UProperty.EMOJI_PRESENTATION)
+            }
+            index += Character.charCount(codePoint)
+        }
+        return hasEmoji
+    }
+
+    private fun hideText(text: SpannableString, start: Int, end: Int) {
+        text.setSpan(ForegroundColorSpan(Color.TRANSPARENT), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+
+    private fun newLayout(text: CharSequence, width: Int): StaticLayout =
+        StaticLayout.Builder.obtain(text, 0, text.length, textPaint, width)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setIncludePad(false)
+            .setMaxLines(1)
+            .build()
+
+    private fun drawText(canvas: Canvas, layout: StaticLayout?, color: Int) {
+        if (layout == null) return
+        textPaint.color = color
+        val save = canvas.save()
+        canvas.translate(rect.centerX() - layout.width / 2f, rect.centerY() - layout.height / 2f)
+        layout.draw(canvas)
+        canvas.restoreToCount(save)
     }
 
     override fun draw(canvas: Canvas) {
@@ -903,17 +978,33 @@ private class IosSimBadgeDrawable : Drawable() {
         val h = bounds.height().toFloat()
         if (w <= 0f || h <= 0f) return
 
-        val finalAlpha = ((Color.alpha(tintColor) * drawableAlpha * 0.88f) / 255f).roundToInt().coerceIn(0, 255)
-        bgPaint.color = (tintColor and 0x00FFFFFF) or (finalAlpha shl 24)
+        updateTextLayouts(bounds.height())
+        val alpha = (Color.alpha(tintColor) * drawableAlpha / 255f).roundToInt()
+        val rgb = tintColor and 0x00FFFFFF
+        val textColor = rgb or (alpha shl 24)
         rect.set(bounds)
         val radius = minOf(w, h) * 0.24f
 
+        if (settings.style == CONTROL_CENTER_SIM_BADGE_OUTLINE) {
+            val stroke = (h * 0.085f).coerceAtLeast(1f)
+            bgPaint.style = Paint.Style.STROKE
+            bgPaint.strokeWidth = stroke
+            bgPaint.color = textColor
+            rect.inset(stroke / 2f, stroke / 2f)
+            canvas.drawRoundRect(rect, radius - stroke / 2f, radius - stroke / 2f, bgPaint)
+            drawText(canvas, labelLayout, textColor)
+            return
+        }
+
+        bgPaint.style = Paint.Style.FILL
+        bgPaint.color = rgb or ((alpha * 0.88f).roundToInt() shl 24)
         val save = canvas.saveLayer(rect, null)
         canvas.drawRoundRect(rect, radius, radius, bgPaint)
-        cutPaint.textSize = h * (if (label.length <= 1) 0.72f else 0.66f)
-        val fm = cutPaint.fontMetrics
-        val baseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
-        canvas.drawText(label, rect.centerX(), baseline, cutPaint)
+        // Composite the rendered glyph alpha so bitmap emoji can punch through the badge too.
+        val cut = canvas.saveLayer(rect, cutPaint)
+        drawText(canvas, labelLayout, Color.BLACK)
+        canvas.restoreToCount(cut)
+        drawText(canvas, emojiLayout, textColor)
         canvas.restoreToCount(save)
     }
 

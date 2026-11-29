@@ -4171,8 +4171,7 @@ class HyperSystemUiModule : XposedModule() {
             isNotificationRowBackground(view) ||
             isMediaNotificationView(view) ||
             isVolumePanelSurface(view) ||
-            view.tag == SHORTCUT_GLASS_TAG ||
-            view.tag == LOCKSCREEN_CAPSULE_MATERIAL_TAG
+            isOwnedLockscreenMaterial(view)
         ) return false
         if (classicCcShadeSurfaces.contains(view)) return true
         if (isShadeBackgroundView(view)) {
@@ -4228,7 +4227,7 @@ class HyperSystemUiModule : XposedModule() {
         if (isClassicCcManagedSurface(view)) return false
         if (lockscreenBackdropContainers.contains(view)) return false
         if (isControlCenterTopButtonBackground(view) || expandedIslandMaterialApplying.get() == true || expandedIslandGlassSurfaces.contains(view)) return false
-        if (view.tag == SHORTCUT_GLASS_TAG || view.tag == LOCKSCREEN_CAPSULE_MATERIAL_TAG) return false
+        if (isOwnedLockscreenMaterial(view)) return false
         if (isVolumePanelSurface(view)) {
             volumePanelSurfaceRoots.add(view)
             return volumeGlobalGlassSelected()
@@ -4260,7 +4259,7 @@ class HyperSystemUiModule : XposedModule() {
     private fun isSoftGlassPanelLayer(view: View): Boolean {
         if (isClassicCcManagedSurface(view) || lockscreenBackdropContainers.contains(view) || isControlCenterTopButtonBackground(view) ||
             expandedIslandMaterialApplying.get() == true || expandedIslandGlassSurfaces.contains(view) ||
-            view.tag == SHORTCUT_GLASS_TAG || view.tag == LOCKSCREEN_CAPSULE_MATERIAL_TAG
+            isOwnedLockscreenMaterial(view)
         ) return false
         val volumeGlobal = volumeGlobalGlassSelected()
         if ((volumeGlobal && isVolumePanelSurface(view)) || isShadeBackgroundView(view)) return true
@@ -4281,7 +4280,7 @@ class HyperSystemUiModule : XposedModule() {
         if (isClassicCcManagedSurface(view)) return false
         if (lockscreenBackdropContainers.contains(view)) return false
         if (isControlCenterTopButtonBackground(view) || expandedIslandMaterialApplying.get() == true || expandedIslandGlassSurfaces.contains(view)) return false
-        if (view.tag == SHORTCUT_GLASS_TAG || view.tag == LOCKSCREEN_CAPSULE_MATERIAL_TAG) return false
+        if (isOwnedLockscreenMaterial(view)) return false
         if (isVolumePanelSurface(view)) return volumeGlobalGlassSelected()
         return (isNotificationRowBackground(view) && isHeadsUpNotificationSurface(view)) ||
             isSoftGlassPanelLayer(view) || softGlassRefreshing.get() == true
@@ -4323,8 +4322,7 @@ class HyperSystemUiModule : XposedModule() {
                     isControlCenterTopButtonBackground(view) ||
                     expandedIslandMaterialApplying.get() == true ||
                     expandedIslandGlassSurfaces.contains(view) ||
-                    view.tag == SHORTCUT_GLASS_TAG ||
-                    view.tag == LOCKSCREEN_CAPSULE_MATERIAL_TAG ||
+                    isOwnedLockscreenMaterial(view) ||
                     classicCcShadeOverride(view) != null
             },
             isShadeBackgroundView = ::isShadeBackgroundView,
@@ -7081,6 +7079,7 @@ class HyperSystemUiModule : XposedModule() {
                             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not initialize lockscreen widget surface material", error)
                         }
                     },
+                    clearShortcutSurfaceMaterial = ::clearLockscreenWidgetSurfaceMaterial,
                 )
             }
         }
@@ -7476,9 +7475,7 @@ class HyperSystemUiModule : XposedModule() {
                             classLoader = classLoader,
                         )
                         SHORTCUT_BACKGROUND_SOFT_GLASS -> {
-                            val activeGlass = if (shortcutSettings.useGlobalGlass) readSoftGlassSettings(preferences)
-                                else shortcutSettings.glass
-                            applyLockscreenSoftGlassMaterial(glassBackground, classLoader, activeGlass)
+                            applyLockscreenSoftGlassMaterial(glassBackground, classLoader, shortcutSettings.activeGlass(preferences))
                         }
                     }
                 }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not initialize shortcut material", it) }
@@ -7677,150 +7674,81 @@ class HyperSystemUiModule : XposedModule() {
      * background, while the widget background page can provide an independent material set.
      */
     private fun applyLockscreenWidgetShortcutSurfaceMaterial(
-        view: View,
+        view: ImageView,
         preferences: SharedPreferences,
         classLoader: ClassLoader,
     ) {
-        val widgetBackgroundMode = preferences.getInt(
+        val widgetMode = preferences.getInt(
             KEY_LOCKSCREEN_WIDGET_BACKGROUND_MODE,
             LOCKSCREEN_WIDGET_BACKGROUND_FOLLOW_SHORTCUT,
-        ).coerceIn(
-            LOCKSCREEN_WIDGET_BACKGROUND_FOLLOW_SHORTCUT,
-            LOCKSCREEN_WIDGET_BACKGROUND_SOFT_GLASS,
-        )
-        val followsShortcutBackground =
-            widgetBackgroundMode == LOCKSCREEN_WIDGET_BACKGROUND_FOLLOW_SHORTCUT
-        val mode = if (followsShortcutBackground) {
-            shortcutBackgroundMode(preferences)
-        } else {
-            when (widgetBackgroundMode) {
-                LOCKSCREEN_WIDGET_BACKGROUND_PURE -> SHORTCUT_BACKGROUND_PURE_COLOR
-                LOCKSCREEN_WIDGET_BACKGROUND_ADVANCED -> SHORTCUT_BACKGROUND_ADVANCED_MATERIAL
-                else -> SHORTCUT_BACKGROUND_SOFT_GLASS
-            }
+        ).coerceIn(LOCKSCREEN_WIDGET_BACKGROUND_FOLLOW_SHORTCUT, LOCKSCREEN_WIDGET_BACKGROUND_SOFT_GLASS)
+        val shortcut = if (widgetMode == LOCKSCREEN_WIDGET_BACKGROUND_FOLLOW_SHORTCUT) {
+            readLockscreenShortcutBackgroundSettings(preferences)
+        } else null
+        val mode = shortcut?.effectiveBackgroundMode ?: when (widgetMode) {
+            LOCKSCREEN_WIDGET_BACKGROUND_PURE -> SHORTCUT_BACKGROUND_PURE_COLOR
+            LOCKSCREEN_WIDGET_BACKGROUND_ADVANCED -> SHORTCUT_BACKGROUND_ADVANCED_MATERIAL
+            else -> SHORTCUT_BACKGROUND_SOFT_GLASS
         }
-        val viewClass = View::class.java
-        runCatching { viewClass.getMethod("clearMiBackgroundBlendColor").invoke(view) }
-        runCatching {
-            viewClass.getMethod("setPassWindowBlurEnabled", Boolean::class.javaPrimitiveType)
-                .invoke(view, false)
-        }
+
+        view.tag = LOCKSCREEN_WIDGET_MATERIAL_TAG
+        clearLockscreenWidgetSurfaceMaterial(view)
+        view.background = null
+        view.setImageDrawable(GradientDrawable().apply {
+            setColor(when (mode) {
+                SHORTCUT_BACKGROUND_NONE -> Color.TRANSPARENT
+                SHORTCUT_BACKGROUND_PURE_COLOR -> shortcut?.pureColor
+                    ?: preferences.getInt(KEY_LOCKSCREEN_WIDGET_PURE_COLOR, 0x73000000)
+                else -> Color.argb(1, 255, 255, 255)
+            })
+        })
         when (mode) {
-            SHORTCUT_BACKGROUND_NONE -> {
-                (view as? ImageView)?.apply {
-                    background = null
-                    setImageDrawable(GradientDrawable().apply { setColor(Color.TRANSPARENT) })
-                } ?: run { view.background = GradientDrawable().apply { setColor(Color.TRANSPARENT) } }
+            SHORTCUT_BACKGROUND_ADVANCED_MATERIAL -> applyLegacyBackdropMaterial(
+                view = view,
+                opacity = shortcut?.advancedOpacity ?: preferences.getInt(
+                    KEY_LOCKSCREEN_WIDGET_ADVANCED_MATERIAL_OPACITY, DEFAULT_ADVANCED_MATERIAL_OPACITY,
+                ).coerceIn(0, 100),
+                blurRadius = shortcut?.advancedBlur ?: preferences.getInt(
+                    KEY_LOCKSCREEN_WIDGET_ADVANCED_MATERIAL_BLUR_RADIUS, DEFAULT_ADVANCED_MATERIAL_BLUR_RADIUS,
+                ).coerceIn(0, 40),
+                color = shortcut?.advancedColor ?: preferences.getInt(
+                    KEY_LOCKSCREEN_WIDGET_ADVANCED_MATERIAL_COLOR, DEFAULT_ADVANCED_MATERIAL_COLOR,
+                ),
+                showHighlight = shortcut?.advancedHighlight
+                    ?: preferences.getBoolean(KEY_LOCKSCREEN_WIDGET_ADVANCED_MATERIAL_HIGHLIGHT, false),
+                classLoader = classLoader.takeIf { shortcut != null },
+            )
+            SHORTCUT_BACKGROUND_SOFT_GLASS -> {
+                val glass = shortcut?.activeGlass(preferences) ?: readLockscreenWidgetGlassSettings(preferences).let {
+                    if (it.useGlobal) readSoftGlassSettings(preferences) else it.glass
+                }
+                applyLockscreenSoftGlassMaterial(
+                    view, classLoader, glass, includeBackdrop = shortcut != null,
+                )
             }
-            SHORTCUT_BACKGROUND_PURE_COLOR -> {
-                (view as? ImageView)?.setImageDrawable(null)
-                view.background = GradientDrawable().apply {
-                    setColor(
-                        if (followsShortcutBackground) {
-                            preferences.getInt(KEY_SHORTCUT_PURE_COLOR, SHORTCUT_PURE_COLOR)
-                        } else {
-                            preferences.getInt(KEY_LOCKSCREEN_WIDGET_PURE_COLOR, 0x73000000)
-                        },
-                    )
-                    cornerRadius = view.height / 2f
-                }
+        }
+    }
+
+    private fun clearLockscreenWidgetSurfaceMaterial(view: ImageView) {
+        if (view.tag != LOCKSCREEN_WIDGET_MATERIAL_TAG) return
+        HyperOsBackdropMaterial.clear(view)
+        val backdrop = (view.parent as? View)?.takeIf { lockscreenBackdropContainers.remove(it) }
+        val viewClass = View::class.java
+        if (backdrop != null) {
+            runCatching {
+                viewClass.getMethod("setPassWindowBlurEnabled", Boolean::class.javaPrimitiveType).invoke(backdrop, false)
             }
-            SHORTCUT_BACKGROUND_ADVANCED_MATERIAL,
-            SHORTCUT_BACKGROUND_SOFT_GLASS
-            -> {
-                val source = GradientDrawable().apply { setColor(Color.argb(1, 255, 255, 255)) }
-                if (view is ImageView) {
-                    view.background = null
-                    view.setImageDrawable(source)
-                } else {
-                    view.background = source
-                }
-                if (mode == SHORTCUT_BACKGROUND_ADVANCED_MATERIAL) {
-                    applyLegacyBackdropMaterial(
-                        view = view,
-                        opacity = preferences.getInt(
-                            if (followsShortcutBackground) {
-                                KEY_SHORTCUT_ADVANCED_MATERIAL_OPACITY
-                            } else {
-                                KEY_LOCKSCREEN_WIDGET_ADVANCED_MATERIAL_OPACITY
-                            },
-                            DEFAULT_ADVANCED_MATERIAL_OPACITY,
-                        ).coerceIn(0, 100),
-                        blurRadius = preferences.getInt(
-                            if (followsShortcutBackground) {
-                                KEY_SHORTCUT_ADVANCED_MATERIAL_BLUR_RADIUS
-                            } else {
-                                KEY_LOCKSCREEN_WIDGET_ADVANCED_MATERIAL_BLUR_RADIUS
-                            },
-                            DEFAULT_ADVANCED_MATERIAL_BLUR_RADIUS,
-                        ).coerceIn(0, 40),
-                        color = preferences.getInt(
-                            if (followsShortcutBackground) {
-                                KEY_SHORTCUT_ADVANCED_MATERIAL_COLOR
-                            } else {
-                                KEY_LOCKSCREEN_WIDGET_ADVANCED_MATERIAL_COLOR
-                            },
-                            DEFAULT_ADVANCED_MATERIAL_COLOR,
-                        ),
-                        showHighlight = preferences.getBoolean(
-                            if (followsShortcutBackground) {
-                                KEY_SHORTCUT_ADVANCED_MATERIAL_HIGHLIGHT
-                            } else {
-                                KEY_LOCKSCREEN_WIDGET_ADVANCED_MATERIAL_HIGHLIGHT
-                            },
-                            false,
-                        ),
-                    )
-                } else {
-                    applyLegacyBackdropMaterial(
-                        view = view,
-                        opacity = preferences.getInt(
-                            if (followsShortcutBackground) {
-                                KEY_SHORTCUT_SOFT_GLASS_OPACITY
-                            } else {
-                                KEY_LOCKSCREEN_WIDGET_SOFT_GLASS_OPACITY
-                            },
-                            DEFAULT_SOFT_GLASS_OPACITY,
-                        ).coerceIn(0, 100),
-                        blurRadius = preferences.getInt(
-                            if (followsShortcutBackground) {
-                                KEY_SHORTCUT_SOFT_GLASS_BACKDROP_BLUR_RADIUS
-                            } else {
-                                KEY_LOCKSCREEN_WIDGET_SOFT_GLASS_BACKDROP_BLUR_RADIUS
-                            },
-                            DEFAULT_SOFT_GLASS_BACKDROP_BLUR_RADIUS,
-                        ).coerceIn(0, 40),
-                        color = preferences.getInt(
-                            if (followsShortcutBackground) {
-                                KEY_SHORTCUT_SOFT_GLASS_COLOR
-                            } else {
-                                KEY_LOCKSCREEN_WIDGET_SOFT_GLASS_COLOR
-                            },
-                            DEFAULT_SOFT_GLASS_COLOR,
-                        ),
-                        showHighlight = false,
-                    )
-                    applySystemGlassMaterial(
-                        view = view,
-                        classLoader = classLoader,
-                        blurRadius = preferences.getInt(
-                            if (followsShortcutBackground) {
-                                KEY_SHORTCUT_SOFT_GLASS_BLUR_RADIUS
-                            } else {
-                                KEY_LOCKSCREEN_WIDGET_SOFT_GLASS_BLUR_RADIUS
-                            },
-                            DEFAULT_SOFT_GLASS_BLUR_RADIUS,
-                        ).coerceIn(0, 40),
-                        luminance = preferences.getFloat(
-                            if (followsShortcutBackground) {
-                                KEY_SHORTCUT_SOFT_GLASS_LUMINANCE
-                            } else {
-                                KEY_LOCKSCREEN_WIDGET_SOFT_GLASS_LUMINANCE
-                            },
-                            DEFAULT_SOFT_GLASS_LUMINANCE,
-                        ).coerceIn(0f, MAX_SHORTCUT_GLASS_LUMINANCE),
-                    )
-                }
+            runCatching {
+                viewClass.getMethod("setMiBackgroundBlurMode", Int::class.javaPrimitiveType).invoke(backdrop, 0)
+            }
+        }
+        for (target in listOfNotNull(view, backdrop)) {
+            runCatching {
+                viewClass.getMethod("setMiGlassBlurRadius", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                    .invoke(target, 0, 0)
+            }
+            runCatching {
+                viewClass.getMethod("setMiBackgroundBlurScaleRatio", Float::class.javaPrimitiveType).invoke(target, 0f)
             }
         }
     }
@@ -7828,6 +7756,10 @@ class HyperSystemUiModule : XposedModule() {
     private fun View.idName(): String? = runCatching {
         resources.getResourceEntryName(id)
     }.getOrNull()
+
+    private fun isOwnedLockscreenMaterial(view: View): Boolean =
+        view.tag == SHORTCUT_GLASS_TAG || view.tag == LOCKSCREEN_CAPSULE_MATERIAL_TAG ||
+            view.tag == LOCKSCREEN_WIDGET_MATERIAL_TAG
 
     /**
      * This is the platform backdrop path used by HyperCeiler for lockscreen shortcuts.
@@ -7843,7 +7775,7 @@ class HyperSystemUiModule : XposedModule() {
         classLoader: ClassLoader? = null,
     ) {
         val viewClass = View::class.java
-        if (classLoader != null && (view.tag == SHORTCUT_GLASS_TAG || view.tag == LOCKSCREEN_CAPSULE_MATERIAL_TAG)) {
+        if (classLoader != null && isOwnedLockscreenMaterial(view)) {
             // Match HyperMusicCover: the parent provides the wallpaper backdrop;
             // this child carries only the glass shape and blend colors.
             val container = view.parent as? View
@@ -7926,7 +7858,7 @@ class HyperSystemUiModule : XposedModule() {
     }
 
     private fun setOwnedBackdropScale(view: View, scale: Float) {
-        val target = if (view.tag == SHORTCUT_GLASS_TAG || view.tag == LOCKSCREEN_CAPSULE_MATERIAL_TAG) {
+        val target = if (isOwnedLockscreenMaterial(view)) {
             (view.parent as? View)?.takeIf { lockscreenBackdropContainers.contains(it) } ?: view
         } else view
         // This API is an extra background zoom amount, not a texture resolution
@@ -7935,12 +7867,17 @@ class HyperSystemUiModule : XposedModule() {
             .invoke(target, scale)
     }
 
-    private fun applyLockscreenSoftGlassMaterial(view: ImageView, classLoader: ClassLoader, settings: SoftGlassSettings) {
+    private fun applyLockscreenSoftGlassMaterial(
+        view: ImageView,
+        classLoader: ClassLoader,
+        settings: SoftGlassSettings,
+        includeBackdrop: Boolean = true,
+    ) {
         val glass = settings.copy(enabled = true).normalized()
         applyLegacyBackdropMaterial(
             view = view,
-            opacity = softGlassBlur(10, glass.backgroundOpacity),
-            blurRadius = softGlassBlur(40, glass.backgroundBlur),
+            opacity = softGlassBlur(10, if (includeBackdrop) glass.backgroundOpacity else 100),
+            blurRadius = softGlassBlur(40, if (includeBackdrop) glass.backgroundBlur else 100),
             color = Color.WHITE,
             showHighlight = false,
             classLoader = classLoader,
@@ -7952,7 +7889,7 @@ class HyperSystemUiModule : XposedModule() {
                 .invoke(backdrop, softGlassBlur(smallRadius, glass.refractionBlur), softGlassBlur(bigRadius, glass.refractionBlur))
         }
         // Scale the native zoom amount, rather than using a full-unit texture scale.
-        setOwnedBackdropScale(view, softGlassScale(0.075f, glass.backgroundScale))
+        setOwnedBackdropScale(view, softGlassScale(0.075f, if (includeBackdrop) glass.backgroundScale else 100))
         applySystemGlassMaterial(
             view = view,
             classLoader = classLoader,
@@ -12581,6 +12518,7 @@ class HyperSystemUiModule : XposedModule() {
         private const val SHORTCUT_ICON_COLOR_LIGHT = 1
         private const val SHORTCUT_ICON_COLOR_DARK = 2
         private const val SHORTCUT_GLASS_TAG = "hyperchanger.lockscreen.shortcut.glass"
+        private const val LOCKSCREEN_WIDGET_MATERIAL_TAG = "hyperchanger.lockscreen.widget.material"
         private const val LOCKSCREEN_SHORTCUT_RETRY_DELAY_MS = 250L
         private val LOCKSCREEN_SHORTCUT_CONTAINER_IDS = setOf(
             "shortcut_view_left_layout",

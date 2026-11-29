@@ -106,13 +106,15 @@ internal class LockscreenClockCustomHooks(
     @Volatile private var paintVariationOverrideMethodResolved = false
     @Volatile private var paintVariationOverrideMethod: Method? = null
     private val reenteringCustomRectLayout = ThreadLocal<Boolean>()
+    private val customTimeViewScaleY = Collections.synchronizedMap(WeakHashMap<View, Float>())
+    private var themeManagerClockClassLoader: ClassLoader? = null
 
     // --- Public entry points ---
 
     fun installSystemUi(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
         if (!systemUiInstalled.compareAndSet(false, true)) return
-        installFontResolutionHooks(classLoader, preferences, isEditor = false)
+        installFontResolutionHooks(classLoader, preferences, "systemui")
         installTimeViewAvoidanceHook(classLoader, preferences, isEditor = false)
         installSystemUiDepthConflictHooks(classLoader, preferences)
         HookModuleLogger.log(module, Log.INFO, logTag, "Installed SystemUI clock avoidance & custom font hooks")
@@ -121,7 +123,7 @@ internal class LockscreenClockCustomHooks(
     fun installAod(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
         if (!aodInstalled.compareAndSet(false, true)) return
-        installFontResolutionHooks(classLoader, preferences, isEditor = true)
+        installFontResolutionHooks(classLoader, preferences, "aod")
         installAodFontSelectorInjectionHooks(classLoader, preferences)
         installTimeViewAvoidanceHook(classLoader, preferences, isEditor = true)
         installAodFontTabSwitchHooks(classLoader, preferences, "aod")
@@ -132,6 +134,15 @@ internal class LockscreenClockCustomHooks(
     fun installThemeManager(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
         if (!themeManagerInstalled.compareAndSet(false, true)) return
+        val base = runCatching { classLoader.loadClass("com.miui.clock.allInOne.AllInOneBase") }.getOrNull()
+        if (base?.declaredMethods?.any {
+                it.name == "wlev" && it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType))
+            } == true
+        ) {
+            themeManagerClockClassLoader = base.classLoader
+        }
+        installFontResolutionHooks(classLoader, preferences, "thememanager")
+        installTimeViewAvoidanceHook(classLoader, preferences, isEditor = true, renderOnly = true)
         installAodFontSelectorInjectionHooks(classLoader, preferences)
         installAodFontTabSwitchHooks(classLoader, preferences, "thememanager")
     }
@@ -210,16 +221,13 @@ internal class LockscreenClockCustomHooks(
     private fun installFontResolutionHooks(
         classLoader: ClassLoader,
         preferences: SharedPreferences,
-        isEditor: Boolean,
+        scope: String,
     ) {
-        val scope = if (isEditor) "aod" else "systemui"
 
         // 1. AOD's AllInOneBase.updateFontType(int)
         runCatching {
             val allInOneClass = classLoader.loadClass("com.miui.clock.allInOne.AllInOneBase")
-            allInOneClass.declaredMethods
-                .firstOrNull { it.name == "updateFontType" && it.parameterCount == 1 && it.parameterTypes[0] == Int::class.javaPrimitiveType }
-                ?.apply { isAccessible = true }
+            findClockMethod(allInOneClass, "updateFontType", Int::class.javaPrimitiveType!!)
                 ?.let { method ->
                     module.hookDeoptimized(method)
                         .setExceptionMode(ExceptionMode.PROTECTIVE)
@@ -252,14 +260,17 @@ internal class LockscreenClockCustomHooks(
                         .setExceptionMode(ExceptionMode.PROTECTIVE)
                         .setId("lockscreen-clock-font-style-info:$scope:$idx")
                         .intercept { chain ->
-                            val result = chain.proceed()
                             val base = chain.thisObject
+                            val wasCustom = readAllInOneCurrentFontStyle(base) >= LOCKSCREEN_CLOCK_FONT_STYLE_ID_BASE
+                            val result = chain.proceed()
                             val styleId = readAllInOneInfoFontStyle(base)
                             if (styleId >= LOCKSCREEN_CLOCK_FONT_STYLE_ID_BASE) {
                                 resolveCustomFontByStyleId(styleId, preferences)?.let { custom ->
                                     applyTypefaceToAllInOneBase(base, custom.first, custom.second, styleId)
                                     relayoutAllInOneForCustomFontIfReady(base, custom.first, custom.second, styleId)
                                 }
+                            } else if (wasCustom && scope == "systemui") {
+                                restoreBuiltInAllInOneAfterCustomFont(base)
                             }
                             result
                         }
@@ -314,7 +325,8 @@ internal class LockscreenClockCustomHooks(
             classicUtils.declaredMethods
                 .filter {
                     it.returnType == Typeface::class.java &&
-                        (it.name == "getClassicMaxTypeface" || it.name == "getBigFontTypeface")
+                        (it.name == "getClassicMaxTypeface" || it.name == "getBigFontTypeface" ||
+                            (it.declaringClass.classLoader == themeManagerClockClassLoader && it.name in setOf("fn3e", "n")))
                 }
                 .forEachIndexed { idx, method ->
                     method.isAccessible = true
@@ -323,8 +335,8 @@ internal class LockscreenClockCustomHooks(
                         .setId("lockscreen-clock-classic-custom-font:$scope:${method.name}:$idx")
                         .intercept { chain ->
                             val styleId = when (method.name) {
-                                "getClassicMaxTypeface" -> chain.args.getOrNull(1) as? Int ?: 0
-                                "getBigFontTypeface" -> chain.args.getOrNull(0) as? Int ?: 0
+                                "getClassicMaxTypeface", "fn3e" -> chain.args.getOrNull(1) as? Int ?: 0
+                                "getBigFontTypeface", "n" -> chain.args.getOrNull(0) as? Int ?: 0
                                 else -> 0
                             }
                             if (styleId >= LOCKSCREEN_CLOCK_FONT_STYLE_ID_BASE) {
@@ -430,6 +442,7 @@ internal class LockscreenClockCustomHooks(
         }.getOrDefault(false)
         listOf("mHourView", "mMinuteView", "mColonView").forEach { fieldName ->
             val tv = runCatching { findField(base.javaClass, fieldName)?.get(base) as? View }.getOrNull() ?: return@forEach
+            customTimeViewScaleY.remove(tv)
             runCatching {
                 val paint = findField(tv.javaClass, "textPaint")?.get(tv) as? Paint
                 if (paint != null) {
@@ -506,31 +519,33 @@ internal class LockscreenClockCustomHooks(
                 this.fontFeatureSettings = featureSettings
             }
 
-            val chosenHeight = axes?.heightDefault ?: 28f
+            var chosenHeight = axes?.heightDefault ?: 28f
             var chosenWidth = axes?.widthDefault ?: 100f
             val probeSize = 200f
-            val probePath = Path()
-            val probeBounds = RectF()
+            val reference = if (isDoubleRow) "00" else if (showColon) "00:00" else "0000"
+            val availW = rectW * if (isDoubleRow) 0.90f else 0.95f
+            val availH = rectH * if (isDoubleRow) 0.465f else 0.94f
+            val targetAspect = availW / availH
+            measurePaint.textSize = probeSize
 
-            // For standard variable fonts with a 'wdth' axis, adapt width smoothly to the box aspect ratio
-            if (axes?.hasWidthAxis == true && axes.widthMax > axes.widthMin + 1f) {
-                measurePaint.textSize = probeSize
-                applyCustomFontVariation(measurePaint, axes, effectiveWeight, axes.widthDefault, chosenHeight)
-                val probeStr = if (isDoubleRow) "00" else if (showColon) "00:00" else "0000"
-                measurePaint.getTextPath(probeStr, 0, probeStr.length, 0f, 0f, probePath)
-                probePath.computeBounds(probeBounds, true)
-                if (!probeBounds.isEmpty && probeBounds.width() > 1f && probeBounds.height() > 1f) {
-                    val glyphAspect = probeBounds.width() / probeBounds.height()
-                    val targetAspect = if (isDoubleRow) {
-                        (rectW * 0.90f) / (rectH * 0.45f)
-                    } else {
-                        (rectW * 0.94f) / (rectH * 0.90f)
-                    }
-                    val factor = (targetAspect / glyphAspect).coerceIn(0.55f, 1.45f)
-                    chosenWidth = (axes.widthDefault * factor).coerceIn(axes.widthMin, axes.widthMax)
-                }
+            fun measureAspect(width: Float, height: Float): Float {
+                applyCustomFontVariation(measurePaint, axes, effectiveWeight, width, height)
+                val bounds = measureTextInkBounds(measurePaint, reference)
+                return bounds.width().coerceAtLeast(1f) / bounds.height().coerceAtLeast(1f)
             }
 
+            var aspect = measureAspect(chosenWidth, chosenHeight)
+            if (axes?.hasWidthAxis == true && aspect > targetAspect) {
+                chosenWidth = (chosenWidth * (targetAspect / aspect)).coerceIn(axes.widthMin, axes.widthMax)
+                aspect = measureAspect(chosenWidth, chosenHeight)
+            }
+            if (axes?.hasHeightAxis == true && aspect > targetAspect) {
+                val tallAspect = measureAspect(chosenWidth, axes.heightMax)
+                if (tallAspect < aspect) {
+                    val fraction = ((aspect - targetAspect) / (aspect - tallAspect)).coerceIn(0f, 1f)
+                    chosenHeight += (axes.heightMax - chosenHeight) * fraction
+                }
+            }
             applyCustomFontVariation(measurePaint, axes, effectiveWeight, chosenWidth, chosenHeight)
 
             if (!isDoubleRow) {
@@ -540,15 +555,13 @@ internal class LockscreenClockCustomHooks(
                 val refProbeBounds = measureTextInkBounds(measurePaint, refStr)
                 val fitW = max(fullProbeBounds.width(), refProbeBounds.width() * 0.92f).coerceAtLeast(1f)
                 val fitH = max(fullProbeBounds.height(), refProbeBounds.height()).coerceAtLeast(1f)
-                val availW = rectW * 0.95f
-                val availH = rectH * 0.94f
                 var textSizePx = min(probeSize * (availW / fitW), probeSize * (availH / fitH))
-                    .coerceIn(16f, 2000f)
+                    .coerceIn(2f, 2000f)
 
                 measurePaint.textSize = textSizePx
                 var actualInk = measureTextInkBounds(measurePaint, fullText)
                 if (actualInk.width() > rectW * 0.97f && actualInk.width() > 1f) {
-                    textSizePx = (textSizePx * (rectW * 0.96f / actualInk.width())).coerceAtLeast(16f)
+                    textSizePx = (textSizePx * (rectW * 0.96f / actualInk.width())).coerceAtLeast(2f)
                     measurePaint.textSize = textSizePx
                     actualInk = measureTextInkBounds(measurePaint, fullText)
                 }
@@ -567,9 +580,10 @@ internal class LockscreenClockCustomHooks(
                 for (i in minStart until charWidths.size) minuteAdv += charWidths[i]
 
                 val drawX = rect.left + (rectW - actualInk.width()) * 0.5f - actualInk.left
-                val extraH = (rectH - refH).coerceAtLeast(0f)
+                val scaleY = (availH / refH).coerceIn(1f, 2.2f)
+                val extraH = (rectH - refH * scaleY).coerceAtLeast(0f)
                 val topOffset = min(extraH * 0.44f, max(extraH * 0.14f, 28f * density))
-                val drawY = rect.top + topOffset - refTop
+                val drawY = rect.top + topOffset - refTop * scaleY
 
                 if (hourView != null && hourView.visibility != View.GONE) {
                     updateTimeViewCustomMetrics(
@@ -581,6 +595,7 @@ internal class LockscreenClockCustomHooks(
                         weight = effectiveWeight,
                         width = chosenWidth,
                         height = chosenHeight,
+                        scaleY = scaleY,
                         textSizePx = textSizePx,
                         advanceWidth = hourAdv,
                         colonAdvanceWidth = null,
@@ -598,6 +613,7 @@ internal class LockscreenClockCustomHooks(
                         weight = effectiveWeight,
                         width = chosenWidth,
                         height = chosenHeight,
+                        scaleY = scaleY,
                         textSizePx = textSizePx,
                         advanceWidth = if (showColon) colonAdv + minuteAdv else minuteAdv,
                         colonAdvanceWidth = if (showColon) colonAdv else 0f,
@@ -615,6 +631,7 @@ internal class LockscreenClockCustomHooks(
                         weight = effectiveWeight,
                         width = chosenWidth,
                         height = chosenHeight,
+                        scaleY = scaleY,
                         textSizePx = textSizePx,
                         advanceWidth = colonAdv,
                         colonAdvanceWidth = null,
@@ -630,17 +647,15 @@ internal class LockscreenClockCustomHooks(
                 val refProbe = measureTextInkBounds(measurePaint, "00")
                 val fitW = max(max(hourProbe.width(), minProbe.width()), refProbe.width() * 0.92f).coerceAtLeast(1f)
                 val fitH = max(max(hourProbe.height(), minProbe.height()), refProbe.height()).coerceAtLeast(1f)
-                val availW = rectW * 0.90f
-                val maxRowH = rectH * 0.465f
-                var textSizePx = min(probeSize * (availW / fitW), probeSize * (maxRowH / fitH))
-                    .coerceIn(16f, 2000f)
+                var textSizePx = min(probeSize * (availW / fitW), probeSize * (availH / fitH))
+                    .coerceIn(2f, 2000f)
 
                 measurePaint.textSize = textSizePx
                 var hourInk = measureTextInkBounds(measurePaint, hourText)
                 var minInk = measureTextInkBounds(measurePaint, minuteDigits)
                 val maxInkW = max(hourInk.width(), minInk.width())
                 if (maxInkW > rectW * 0.94f && maxInkW > 1f) {
-                    textSizePx = (textSizePx * (rectW * 0.92f / maxInkW)).coerceAtLeast(16f)
+                    textSizePx = (textSizePx * (rectW * 0.92f / maxInkW)).coerceAtLeast(2f)
                     measurePaint.textSize = textSizePx
                     hourInk = measureTextInkBounds(measurePaint, hourText)
                     minInk = measureTextInkBounds(measurePaint, minuteDigits)
@@ -649,15 +664,16 @@ internal class LockscreenClockCustomHooks(
                 val hourAdv = measurePaint.measureText(hourText)
                 val minAdv = measurePaint.measureText(minuteDigits)
                 val rowH = max(hourInk.height(), minInk.height()).coerceAtLeast(1f)
-                val gap = min(rectH * 0.06f, rowH * 0.16f).coerceAtLeast(4f * density)
-                val totalH = hourInk.height() + gap + minInk.height()
+                val gap = min(rectH * 0.10f, max(rectH * 0.06f, 4f * density))
+                val scaleY = (min(availH, (rectH - gap) * 0.5f) / rowH).coerceIn(1f, 2.2f)
+                val totalH = (hourInk.height() + minInk.height()) * scaleY + gap
                 val extraH = (rectH - totalH).coerceAtLeast(0f)
                 val blockTop = rect.top + min(extraH * 0.45f, max(extraH * 0.15f, 24f * density))
 
                 val hourX = rect.left + (rectW - hourInk.width()) * 0.5f - hourInk.left
-                val hourY = blockTop - hourInk.top
+                val hourY = blockTop - hourInk.top * scaleY
                 val minX = rect.left + (rectW - minInk.width()) * 0.5f - minInk.left
-                val minY = blockTop + hourInk.height() + gap - minInk.top
+                val minY = blockTop + hourInk.height() * scaleY + gap - minInk.top * scaleY
 
                 if (hourView != null && hourView.visibility != View.GONE) {
                     updateTimeViewCustomMetrics(
@@ -669,6 +685,7 @@ internal class LockscreenClockCustomHooks(
                         weight = effectiveWeight,
                         width = chosenWidth,
                         height = chosenHeight,
+                        scaleY = scaleY,
                         textSizePx = textSizePx,
                         advanceWidth = hourAdv,
                         colonAdvanceWidth = null,
@@ -686,6 +703,7 @@ internal class LockscreenClockCustomHooks(
                         weight = effectiveWeight,
                         width = chosenWidth,
                         height = chosenHeight,
+                        scaleY = scaleY,
                         textSizePx = textSizePx,
                         advanceWidth = minAdv,
                         colonAdvanceWidth = 0f,
@@ -718,6 +736,7 @@ internal class LockscreenClockCustomHooks(
         weight: Float,
         width: Float,
         height: Float,
+        scaleY: Float,
         textSizePx: Float,
         advanceWidth: Float,
         colonAdvanceWidth: Float?,
@@ -755,6 +774,7 @@ internal class LockscreenClockCustomHooks(
         }
         runCatching { findField(cls, "mDrawTextX")?.setFloat(tv, drawX) }
         runCatching { findField(cls, "mDrawTextY")?.setFloat(tv, drawY) }
+        customTimeViewScaleY[tv] = scaleY
         tv.invalidate()
     }
 
@@ -781,9 +801,7 @@ internal class LockscreenClockCustomHooks(
                     }
             }
             // Hook isFontStyleSupportHollow so custom fonts gracefully disable hollow instead of breaking
-            editorClass.declaredMethods
-                .firstOrNull { it.name == "isFontStyleSupportHollow" && it.parameterCount == 0 }
-                ?.apply { isAccessible = true }
+            findClockMethod(editorClass, "isFontStyleSupportHollow")
                 ?.let { method ->
                     module.hookDeoptimized(method)
                         .setExceptionMode(ExceptionMode.PROTECTIVE)
@@ -827,6 +845,7 @@ internal class LockscreenClockCustomHooks(
         runCatching {
             val adapter = findField(editor.javaClass, "fontAdapter")?.get(editor) ?: return
             val data = findField(adapter.javaClass, "data")?.get(adapter) as? MutableList<Int> ?: return
+            if (editor in editorFontMap) return
             val baseCount = data.size
             editorFontMap[editor] = customFonts
             editorBaseCountMap[editor] = baseCount
@@ -841,8 +860,7 @@ internal class LockscreenClockCustomHooks(
             val customIdx = customFonts.indexOfFirst { it.styleId == selectedFontStyle }
             if (customIdx >= 0) {
                 val targetIndex = baseCount + customIdx
-                adapter.javaClass.methods
-                    .firstOrNull { it.name == "setSelectedIndex" && it.parameterCount == 1 }
+                findClockMethod(adapter.javaClass, "setSelectedIndex", Int::class.javaPrimitiveType!!)
                     ?.invoke(adapter, targetIndex)
             }
             adapter.javaClass.methods
@@ -871,6 +889,7 @@ internal class LockscreenClockCustomHooks(
         runCatching {
             val adapter = findField(editor.javaClass, "adapter")?.get(editor) ?: return
             val data = findField(adapter.javaClass, "data")?.get(adapter) as? MutableList<Int> ?: return
+            if (editor in editorFontMap) return
             val baseCount = data.size
             editorFontMap[editor] = customFonts
             editorBaseCountMap[editor] = baseCount
@@ -884,8 +903,7 @@ internal class LockscreenClockCustomHooks(
             val customIdx = customFonts.indexOfFirst { it.styleId == selectedStyle }
             if (customIdx >= 0) {
                 val targetIndex = baseCount + customIdx
-                adapter.javaClass.methods
-                    .firstOrNull { it.name == "setSelectedIndex" && it.parameterCount == 1 }
+                findClockMethod(adapter.javaClass, "setSelectedIndex", Int::class.javaPrimitiveType!!)
                     ?.invoke(adapter, targetIndex)
             }
             adapter.javaClass.methods
@@ -903,10 +921,9 @@ internal class LockscreenClockCustomHooks(
     ) {
         if (!hookedAdapterClasses.add(adapterClass.name)) return
 
-        // Hook onBind(View, int)
-        adapterClass.declaredMethods
-            .firstOrNull { it.name == "onBind" && it.parameterCount == 2 }
-            ?.apply { isAccessible = true }
+        val themeManager = adapterClass.classLoader == themeManagerClockClassLoader
+        val indexType = Int::class.javaPrimitiveType!!
+        findClockMethod(adapterClass, if (themeManager) "c" else "onBind", View::class.java, indexType)
             ?.let { onBindMethod ->
                 module.hookDeoptimized(onBindMethod)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
@@ -929,10 +946,7 @@ internal class LockscreenClockCustomHooks(
                     }
             }
 
-        // Hook onItemSelect(View, int)
-        adapterClass.declaredMethods
-            .firstOrNull { it.name == "onItemSelect" && it.parameterCount == 2 }
-            ?.apply { isAccessible = true }
+        findClockMethod(adapterClass, if (themeManager) "hb" else "onItemSelect", View::class.java, indexType)
             ?.let { onSelectMethod ->
                 module.hookDeoptimized(onSelectMethod)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
@@ -1109,9 +1123,7 @@ internal class LockscreenClockCustomHooks(
         runCatching { findField(adapter.javaClass, "selectedIndex")?.setInt(adapter, index) }
 
         val editCallback = runCatching {
-            editor.javaClass.methods
-                .firstOrNull { it.name == "getEditCallback" && it.parameterCount == 0 }
-                ?.invoke(editor)
+            findClockMethod(editor.javaClass, "getEditCallback")?.invoke(editor)
         }.getOrNull() ?: return
 
         if (isAllInOne) {
@@ -1119,26 +1131,27 @@ internal class LockscreenClockCustomHooks(
             runCatching {
                 editCallback.javaClass.methods
                     .firstOrNull { it.name == "onEdited" && it.parameterCount == 2 }
-                    ?.invoke(editCallback, 232, entry.styleId)
+                    ?.apply { isAccessible = true }?.invoke(editCallback, 232, entry.styleId)
             }
             runCatching {
-                editor.javaClass.methods
-                    .firstOrNull { it.name == "updateHollowStyleAvailability" && it.parameterCount == 0 }
-                    ?.invoke(editor)
+                findClockMethod(editor.javaClass, "updateHollowStyleAvailability")?.invoke(editor)
             }
             // Reset hollow to 0 (none) cleanly for custom font
             runCatching {
                 val hollowAdapter = findField(editor.javaClass, "hollowAdapter")?.get(editor)
-                val hollowIdx = hollowAdapter?.javaClass?.methods
-                    ?.firstOrNull { it.name == "getSelectedIndex" && it.parameterCount == 0 }
-                    ?.invoke(hollowAdapter) as? Int ?: 0
+                val hollowIdx = hollowAdapter?.let {
+                    findClockMethod(it.javaClass, "getSelectedIndex")?.invoke(it) as? Int
+                } ?: 0
                 if (hollowIdx > 0) {
                     findField(editor.javaClass, "restoreHollowIndexAfterFontBack")?.setInt(editor, hollowIdx)
                     editCallback.javaClass.methods
                         .firstOrNull { it.name == "onEdited" && it.parameterCount == 2 }
-                        ?.invoke(editCallback, 231, 1)
+                        ?.apply { isAccessible = true }?.invoke(editCallback, 231, 1)
                     editor.javaClass.methods
-                        .firstOrNull { it.name == "select" && it.parameterCount == 2 }
+                        .firstOrNull {
+                            it.parameterCount == 2 && (it.name == "select" ||
+                                (editor.javaClass.classLoader == themeManagerClockClassLoader && it.name == "c"))
+                        }
                         ?.invoke(editor, hollowAdapter, 0)
                 }
             }
@@ -1146,7 +1159,7 @@ internal class LockscreenClockCustomHooks(
             runCatching {
                 editCallback.javaClass.methods
                     .firstOrNull { it.name == "onEdited" && it.parameterCount == 2 }
-                    ?.invoke(editCallback, 20, entry.styleId)
+                    ?.apply { isAccessible = true }?.invoke(editCallback, 20, entry.styleId)
             }
         }
     }
@@ -1159,6 +1172,7 @@ internal class LockscreenClockCustomHooks(
         classLoader: ClassLoader,
         preferences: SharedPreferences,
         isEditor: Boolean,
+        renderOnly: Boolean = false,
     ) {
         runCatching {
             val timeViewClass = classLoader.loadClass(TIME_VIEW_CLASS)
@@ -1174,26 +1188,29 @@ internal class LockscreenClockCustomHooks(
             }?.apply { isAccessible = true }
             val paintFirstInVariation = applyVariationMethod?.parameterTypes?.getOrNull(0) == Paint::class.java
 
-            val simplifyPathMethod = miuiBlurClass?.declaredMethods?.firstOrNull {
-                it.name == "simplifyPath" && it.parameterCount == 2
-            }?.apply { isAccessible = true }
+            val simplifyPathMethod = miuiBlurClass?.let { cls ->
+                cls.declaredMethods.firstOrNull { it.name == "simplifyPath" && it.parameterCount == 2 }
+                    ?.apply { isAccessible = true }
+                    ?: findClockMethod(cls, "simplifyPath", Paint::class.java, Path::class.java)
+            }
             val paintFirstInSimplify = simplifyPathMethod?.parameterTypes?.getOrNull(0) == Paint::class.java
 
-            val setGlassEffectMethod = miuiBlurClass?.declaredMethods?.firstOrNull {
-                it.name == "setPaintGlassEffect" && it.parameterCount == 2
-            }?.apply { isAccessible = true }
+            val setGlassEffectMethod = miuiBlurClass?.let { cls ->
+                findClockMethod(cls, "setPaintGlassEffect", Paint::class.java, Boolean::class.javaPrimitiveType!!)
+            }
             val glassEffectField = miuiBlurClass?.let { findField(it, "M_SET_GLASS_EFFECT") }
             val glassClipField = miuiBlurClass?.let { findField(it, "M_SET_MI_GLASS_CLIP") }
-            val setMiGlassClipMethod = miuiBlurClass?.declaredMethods?.firstOrNull {
-                it.name == "setMiGlassClip" && it.parameterCount == 5
-            }?.apply { isAccessible = true }
-            val setMiGlassMethod = miuiBlurClass?.declaredMethods?.firstOrNull {
-                it.name == "setMiGlass" && it.parameterCount == 2
-            }?.apply { isAccessible = true }
+            val floatType = Float::class.javaPrimitiveType!!
+            val setMiGlassClipMethod = miuiBlurClass?.let { cls ->
+                findClockMethod(cls, "setMiGlassClip", View::class.java, floatType, floatType, floatType, floatType)
+            }
+            val setMiGlassMethod = miuiBlurClass?.let { cls ->
+                findClockMethod(cls, "setMiGlass", View::class.java, FloatArray::class.java)
+            }
 
             val onDraw = timeViewClass.getDeclaredMethod("onDraw", Canvas::class.java)
                 .apply { isAccessible = true }
-            val scope = if (isEditor) "aod" else "systemui"
+            val scope = if (renderOnly) "thememanager" else if (isEditor) "aod" else "systemui"
 
             module.hookDeoptimized(onDraw)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
@@ -1201,9 +1218,9 @@ internal class LockscreenClockCustomHooks(
                 .intercept { chain ->
                     val view = chain.thisObject as? View ?: return@intercept chain.proceed()
                     val canvas = chain.getArg(0) as? Canvas ?: return@intercept chain.proceed()
-                    if (isEditor) {
+                    if (isEditor && !renderOnly) {
                         activeAodTimeViews.add(view)
-                    } else {
+                    } else if (!isEditor) {
                         activeSystemUiTimeViews.add(view)
                         ensureSystemUiObserverRegistered(view.context, preferences)
                     }
@@ -1218,7 +1235,7 @@ internal class LockscreenClockCustomHooks(
                         paint.typeface = customFont.first
                     }
 
-                    val avoidEnabled = readLockscreenClockAvoidanceEnabled(view.context, preferences)
+                    val avoidEnabled = !renderOnly && readLockscreenClockAvoidanceEnabled(view.context, preferences)
                     val contour = if (avoidEnabled && isEligibleForAvoidance(view, isEditor)) {
                         if (isEditor) resolveEditorContour(view) else resolveSystemUiContour(view.context)
                     } else null
@@ -1441,6 +1458,16 @@ internal class LockscreenClockCustomHooks(
             }
         }
 
+        val scaleY = customTimeViewScaleY[view] ?: 1f
+        if (scaleY != 1f) {
+            val stretch = Matrix().apply { setScale(1f, scaleY) }
+            textPath.transform(stretch)
+            if (splitActive) {
+                colonPath.transform(stretch)
+                minuteOnlyPath.transform(stretch)
+            }
+        }
+
         if (isGlass && simplifyPathMethod != null) {
             invokeSimplifyPath(simplifyPathMethod, paintFirstInSimplify, paint, textPath)
             if (splitActive) {
@@ -1575,8 +1602,9 @@ internal class LockscreenClockCustomHooks(
         val refBounds = RectF()
         paint.getTextPath("0", 0, 1, 0f, 0f, refPath)
         refPath.computeBounds(refBounds, true)
-        val refTop = refBounds.top
-        val baseDigitHeight = refBounds.height().coerceAtLeast(24f)
+        val customScaleY = if (isCustomFont) customTimeViewScaleY[view] ?: 1f else 1f
+        val refTop = refBounds.top * customScaleY
+        val baseDigitHeight = (refBounds.height() * customScaleY).coerceAtLeast(24f)
 
         val clockTopInCanvas = drawTextY + refTop
         // STRICT ceiling: never stretch below the user's dragged clock box bottom!
@@ -1592,7 +1620,7 @@ internal class LockscreenClockCustomHooks(
             refPath.reset()
             paint.getTextPath("0", 0, 1, 0f, 0f, refPath)
             refPath.computeBounds(refBounds, true)
-            val h = refBounds.height().coerceAtLeast(16f)
+            val h = (refBounds.height() * customScaleY).coerceAtLeast(16f)
             if (isCustomFont) {
                 applyCustomFontVariation(paint, customFontAxes, weight, width, baseHght)
             } else {
@@ -1707,9 +1735,9 @@ internal class LockscreenClockCustomHooks(
 
                 // Single refinement pass if font curve is non-linear (e.g. piecewise slope at HGHT=50)
                 if (ch != ':' && !charBounds.isEmpty && charBounds.height() > 1f &&
-                    targetH >= minAxisHeight && abs(charBounds.height() - targetH) > 4f
+                    targetH >= minAxisHeight && abs(charBounds.height() * customScaleY - targetH) > 4f
                 ) {
-                    val errRatio = targetH / charBounds.height()
+                    val errRatio = targetH / (charBounds.height() * customScaleY)
                     val refined = (chosenHght * errRatio).coerceIn(hghtMin, baseHght)
                     if (abs(refined - chosenHght) > 0.3f) {
                         chosenHght = refined
@@ -1725,6 +1753,12 @@ internal class LockscreenClockCustomHooks(
                 }
             } else {
                 paint.getTextPath(text, idx, idx + 1, 0f, 0f, charPath)
+                charPath.computeBounds(charBounds, true)
+            }
+
+            if (customScaleY != 1f) {
+                transformMatrix.setScale(1f, customScaleY)
+                charPath.transform(transformMatrix)
                 charPath.computeBounds(charBounds, true)
             }
 
@@ -2779,9 +2813,7 @@ internal class LockscreenClockCustomHooks(
             findField(target.javaClass, fieldName)?.let { return it.getInt(target) }
         }
         return runCatching {
-            target.javaClass.methods
-                .firstOrNull { it.name == getterName && it.parameterCount == 0 }
-                ?.invoke(target) as? Int ?: 0
+            findClockMethod(target.javaClass, getterName)?.invoke(target) as? Int ?: 0
         }.getOrDefault(0)
     }
 
@@ -2800,11 +2832,65 @@ internal class LockscreenClockCustomHooks(
 
     private fun dp(view: View, value: Float): Float = value * view.resources.displayMetrics.density
 
+    // ThemeManager 11.5.2.0 ships a separately obfuscated copy of the clock and editor.
+    private val themeClockFields = mapOf(
+        "com.miui.clock.allInOne.AllInOneBase" to mapOf(
+            "mClockStyleInfo" to "ac", "mClockViewRect" to "as", "mTextMeasurePaint" to "uj84",
+            "mHourView" to "bv", "mMinuteView" to "an", "mColonView" to "id",
+            "mAllInOneWeight" to "ax", "m24HourFormat" to "bq",
+            "mDoubleRow" to "bg", "mColonShow" to "az", "mInNotificationState" to "ba",
+        ),
+        TIME_VIEW_CLASS to mapOf(
+            "textPaint" to "u", "mFontStyle" to "v", "mText" to "z", "weight" to "q",
+            "width" to "n", "height" to "g", "textSizePx" to "s",
+            "mTextPath" to "i", "mColonPath" to "e", "mMinuteOnlyPath" to "j", "mTextBounds" to "h",
+            "mDrawTextX" to "t", "mDrawTextY" to "r", "textTop" to "a", "fontAlpha" to "p",
+            "mColonAlpha" to "m", "mColonSplitIndex" to "o", "mColonAdvanceWidth" to "b",
+            "isMiGlassEffectEnable" to "d", "glassData" to "w",
+        ),
+        "com.miui.keyguard.editor.edit.allinone.AllInOneFontEditor" to mapOf(
+            "fontAdapter" to "b", "hollowAdapter" to "a", "selectorView" to "t",
+            "selectedFontStyle" to "p", "restoreHollowIndexAfterFontBack" to "o",
+        ),
+        "com.miui.keyguard.editor.edit.base.FontEditor" to mapOf("adapter" to "l"),
+        "com.miui.keyguard.editor.edit.view.StyleSelectorAdapter" to mapOf(
+            "data" to "k", "selectedIndex" to "n", "selectedItemView" to "q",
+        ),
+    )
+
+    private val themeClockMethods = mapOf(
+        "com.miui.clock.allInOne.AllInOneBase" to mapOf("updateFontType" to "wlev"),
+        "com.miui.clock.module.ClockStyleInfo" to mapOf("getFontStyle" to "t"),
+        "com.miui.clock.utils.MiuiBlurUtils" to mapOf(
+            "simplifyPath" to "o", "setPaintGlassEffect" to "nn86", "setMiGlassClip" to "lrht", "setMiGlass" to "f",
+        ),
+        "com.miui.keyguard.editor.edit.base.AbstractEditor" to mapOf("getEditCallback" to "zy"),
+        "com.miui.keyguard.editor.edit.allinone.AllInOneFontEditor" to mapOf(
+            "isFontStyleSupportHollow" to "l", "updateHollowStyleAvailability" to "uv6",
+        ),
+        "com.miui.keyguard.editor.edit.view.StyleSelectorAdapter" to mapOf(
+            "getSelectedIndex" to "hyr", "setSelectedIndex" to "j",
+        ),
+    )
+
+    private fun findClockMethod(type: Class<*>, name: String, vararg parameters: Class<*>): Method? {
+        var current: Class<*>? = type
+        while (current != null && current != Any::class.java) {
+            val owner = current
+            val alias = if (owner.classLoader == themeManagerClockClassLoader) themeClockMethods[owner.name]?.get(name) else null
+            val method = runCatching { owner.getDeclaredMethod(alias ?: name, *parameters) }.getOrNull()
+            if (method != null) return method.apply { isAccessible = true }
+            current = owner.superclass
+        }
+        return null
+    }
+
     private fun findField(type: Class<*>, name: String): Field? {
         var current: Class<*>? = type
         while (current != null && current != Any::class.java) {
             runCatching {
-                return current.getDeclaredField(name).apply { isAccessible = true }
+                val alias = if (current.classLoader == themeManagerClockClassLoader) themeClockFields[current.name]?.get(name) else null
+                return current.getDeclaredField(alias ?: name).apply { isAccessible = true }
             }
             current = current.superclass
         }

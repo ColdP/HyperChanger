@@ -99,12 +99,14 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
         if (localActiveModeId == null || nextFocus.modes.none { it.id == localActiveModeId }) {
             localActiveModeId = nextFocus.activeId
         }
+        ControlCenterFocusModeRuntime.updateActiveModeId(localActiveModeId)
         dndWideEnabled = readIsDndWide(preferences)
         if (preferenceListener != null) return
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (
                 key == null ||
                 key == KEY_CC_FOCUS_MODE_ENABLED ||
+                key == KEY_CC_FOCUS_MODE_STATUS_BAR_ICON ||
                 key == KEY_CC_FOCUS_MODE_LIST ||
                 key == KEY_CC_FOCUS_MODE_ACTIVE_ID ||
                 key == KEY_CC_TILE_LAYOUT_ENABLED ||
@@ -117,6 +119,7 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
                 if (key == KEY_CC_FOCUS_MODE_ACTIVE_ID || updated.modes.none { it.id == localActiveModeId }) {
                     localActiveModeId = updated.activeId
                 }
+                ControlCenterFocusModeRuntime.updateActiveModeId(localActiveModeId)
                 dndWideEnabled = readIsDndWide(preferences)
                 mainHandler.post { refreshTrackedCards() }
             }
@@ -693,6 +696,13 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
 
         val overlayRecord = ActiveFocusOverlay(host, overlayRoot, stack, hiddenPanelTarget, initialDeltaY)
         activeOverlay = overlayRecord
+        ControlCenterOverlayBackRouter.setActiveOverlay(
+            module = module,
+            classLoader = card.javaClass.classLoader,
+            token = overlayRecord,
+            onBackDismiss = { dismissFocusPicker(immediate = false) },
+            onForceClose = { dismissFocusPicker(immediate = true) },
+        )
 
         // Match HyperOS MainPanelAnimController hide animation: alpha -> 0f, scale -> 0.95f.
         hiddenPanelTarget?.let { target ->
@@ -901,6 +911,7 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
             invokeFunction1(cardState.nativeClickAction, card)
         } else {
             localActiveModeId = picked.id
+            ControlCenterFocusModeRuntime.updateActiveModeId(picked.id)
             if (!wasActive) {
                 // Turning DND ON with the newly selected Focus mode.
                 invokeFunction1(cardState.nativeClickAction, card)
@@ -919,6 +930,7 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
     private fun dismissFocusPicker(immediate: Boolean) {
         val current = activeOverlay ?: return
         activeOverlay = null
+        ControlCenterOverlayBackRouter.clearActiveOverlay(current)
         current.overlayRoot.animate().cancel()
         current.stack.animate().cancel()
         current.hiddenPanelTarget?.let { target ->

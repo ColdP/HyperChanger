@@ -1,0 +1,90 @@
+name: HyperChanger - Android Release
+
+'on':
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: gradle
+
+      - name: Set up Android SDK 37 and native build tools
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '16111833'
+          packages: 'platform-tools platforms;android-37.0 ndk;30.0.16248370 cmake;3.22.1'
+
+      - name: Configure project NDK path
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK path is not set}}"
+          NDK_DIR="$SDK_ROOT/ndk/30.0.16248370"
+          test -f "$NDK_DIR/source.properties"
+          mkdir -p .build-tmp
+          ln -s "$NDK_DIR" .build-tmp/android-ndk-r30
+
+      - name: Build signed Release APK
+        shell: bash
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+          ORG_GRADLE_PROJECT_releaseStorePassword: ${{ secrets.KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_releaseKeyAlias: ${{ secrets.KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_releaseKeyPassword: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${SIGNING_KEY_BASE64:?Missing SIGNING_KEY_BASE64 secret}"
+          : "${ORG_GRADLE_PROJECT_releaseStorePassword:?Missing KEYSTORE_PASSWORD secret}"
+          : "${ORG_GRADLE_PROJECT_releaseKeyAlias:?Missing KEY_ALIAS secret}"
+          : "${ORG_GRADLE_PROJECT_releaseKeyPassword:?Missing KEY_PASSWORD secret}"
+
+          export ORG_GRADLE_PROJECT_releaseStoreFile="$RUNNER_TEMP/hyperchanger-release.jks"
+          umask 077
+          trap 'rm -f -- "$ORG_GRADLE_PROJECT_releaseStoreFile"' EXIT
+          printf '%s' "$SIGNING_KEY_BASE64" | tr -d '\r\n' | base64 --decode > "$ORG_GRADLE_PROJECT_releaseStoreFile"
+          test -s "$ORG_GRADLE_PROJECT_releaseStoreFile"
+          unset SIGNING_KEY_BASE64
+
+          bash ./gradlew --no-daemon --stacktrace :app:assembleRelease
+
+      - name: Name Release APK
+        id: apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_DIR="app/build/outputs/apk/release"
+          VERSION_NAME=$(jq -er '.elements[] | select(.outputFile == "app-release.apk") | .versionName | select(type == "string" and length > 0)' "$APK_DIR/output-metadata.json")
+          APK_PATH="$APK_DIR/HyperChanger-v${VERSION_NAME// /-}.apk"
+          mv "$APK_DIR/app-release.apk" "$APK_PATH"
+          printf 'path=%s\n' "$APK_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Signed Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: HyperChanger-release
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+          retention-days: 14

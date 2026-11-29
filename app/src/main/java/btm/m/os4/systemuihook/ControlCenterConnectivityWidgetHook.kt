@@ -1185,6 +1185,41 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
 
     // --- Expanded Connectivity Overlay (mirrors Focus Mode / Brightness-Volume Secondary Panel) ---
 
+    private fun resolveMainGridTopMarginPx(
+        card: ViewGroup,
+        host: ViewGroup,
+        hostScreenTop: Int,
+        fallbackMinPx: Int,
+    ): Int {
+        val parentGrid = card.parent as? ViewGroup
+        if (parentGrid != null) {
+            val childLoc = IntArray(2)
+            var minTopOnScreen = Int.MAX_VALUE
+            for (i in 0 until parentGrid.childCount) {
+                val child = parentGrid.getChildAt(i)
+                if (child.visibility == View.VISIBLE && child.height > 0) {
+                    child.getLocationOnScreen(childLoc)
+                    if (childLoc[1] < minTopOnScreen) {
+                        minTopOnScreen = childLoc[1]
+                    }
+                }
+            }
+            if (minTopOnScreen != Int.MAX_VALUE) {
+                val relativeTop = minTopOnScreen - hostScreenTop
+                if (relativeTop in fallbackMinPx..(host.height / 2)) {
+                    return relativeTop
+                }
+            }
+            val gridLoc = IntArray(2)
+            parentGrid.getLocationOnScreen(gridLoc)
+            val gridTop = gridLoc[1] + parentGrid.paddingTop - hostScreenTop
+            if (gridTop in fallbackMinPx..(host.height / 2)) {
+                return gridTop
+            }
+        }
+        return fallbackMinPx
+    }
+
     private fun resolveOverlayHostAndPanelTarget(card: ViewGroup): Pair<ViewGroup, View?>? {
         val rootView = card.rootView as? ViewGroup ?: return null
         var cursor: View? = card
@@ -1228,8 +1263,9 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         val hostLoc = IntArray(2)
         card.getLocationOnScreen(cardLoc)
         host.getLocationOnScreen(hostLoc)
+        val topMarginPx = resolveMainGridTopMarginPx(card, host, hostLoc[1], dp(84))
         val hostCenterX = hostLoc[0] + host.width / 2f
-        val hostCenterY = hostLoc[1] + host.height / 2f
+        val hostCenterY = hostLoc[1] + topMarginPx + (host.height - topMarginPx) / 2f
         val cardCenterX = cardLoc[0] + card.width / 2f
         val cardCenterY = cardLoc[1] + card.height / 2f
         val initialDeltaX = ((cardCenterX - hostCenterX) * 0.20f).coerceIn(-84f * d, 84f * d)
@@ -1267,15 +1303,15 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         val rowGap = dp(12)
         val colGap = dp(12)
         val halfWidth = (totalWidth - colGap) / 2
-        val squareHeight = minOf(dp(146), (halfWidth * 0.88f).roundToInt().coerceAtLeast(dp(124)))
-        val pillHeight = dp(74)
+        val squareHeight = halfWidth
+        val pillHeight = dp(72)
         val useNativeMaterial = isNativeTileMaterialEnabled(pluginLoader, context)
         val expandedSlots = HashMap<SlotKind, ExpandedSlotViews>()
 
         val stack = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, dp(24), 0, dp(24))
+            setPadding(0, 0, 0, dp(24))
             clipChildren = false
             clipToPadding = false
         }
@@ -1387,8 +1423,10 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER,
-            ),
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+            ).apply {
+                topMargin = topMarginPx
+            },
         )
 
         updateBlurEnhanceClip(pluginLoader, overlayRoot, false)
@@ -1414,6 +1452,13 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             expandedSlots = expandedSlots,
         )
         activeOverlay = overlayRecord
+        ControlCenterOverlayBackRouter.setActiveOverlay(
+            module = module,
+            classLoader = card.javaClass.classLoader,
+            token = overlayRecord,
+            onBackDismiss = { dismissExpandedOverlay(immediate = false) },
+            onForceClose = { dismissExpandedOverlay(immediate = true) },
+        )
         refreshAllSlots(card, cardState)
 
         // Match HyperOS MainPanelAnimController hide animation: alpha -> 0f, scale -> 0.95f.
@@ -1568,7 +1613,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             },
         )
 
-        val circleSize = dp(48)
+        val circleSize = dp(52)
         val circle = FrameLayout(context).apply {
             clipToOutline = true
             outlineProvider = OVAL_OUTLINE_PROVIDER
@@ -1580,12 +1625,12 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         val icon = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
-        circle.addView(icon, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+        circle.addView(icon, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
         square.addView(
             circle,
             FrameLayout.LayoutParams(circleSize, circleSize, Gravity.START or Gravity.TOP).apply {
-                marginStart = dp(16)
-                topMargin = dp(16)
+                marginStart = dp(18)
+                topMargin = dp(18)
             },
         )
 
@@ -1639,9 +1684,9 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.START or Gravity.BOTTOM,
             ).apply {
-                marginStart = dp(16)
-                marginEnd = dp(14)
-                bottomMargin = dp(16)
+                marginStart = dp(18)
+                marginEnd = dp(16)
+                bottomMargin = dp(18)
             },
         )
 
@@ -1747,6 +1792,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
     private fun dismissExpandedOverlay(immediate: Boolean) {
         val current = activeOverlay ?: return
         activeOverlay = null
+        ControlCenterOverlayBackRouter.clearActiveOverlay(current)
         current.overlayRoot.animate().cancel()
         current.stack.animate().cancel()
         current.hiddenPanelTarget?.let { target ->
