@@ -23,6 +23,9 @@ internal const val LOCKSCREEN_CLOCK_FONT_MAX_BYTES = 32 * 1024 * 1024
 internal const val LOCKSCREEN_CLOCK_FONT_MAX_COUNT = 64
 internal const val LOCKSCREEN_CLOCK_FONT_REMOTE_INDEX = "lockscreen_clock_font_catalog.json"
 internal const val LOCKSCREEN_CLOCK_FONT_STYLE_ID_BASE = 10000
+private val clockFontIdPattern = Regex("[a-f0-9]{64}")
+private val clockFontSubsetFilePattern = Regex("digits-([a-f0-9]{64})\\.(ttf|otf)")
+private val clockFontLibraryLock = Any()
 
 internal fun lockscreenClockFontHash(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
@@ -40,6 +43,7 @@ internal fun lockscreenClockFontRemoteFile(id: String): String {
 
 internal data class RemoteClockFontEntry(
     val id: String,
+    val fileId: String,
     val styleId: Int,
     val name: String,
     val format: String,
@@ -62,6 +66,7 @@ internal fun decodeLockscreenClockFontCatalog(bytes: ByteArray): List<RemoteCloc
         result.add(
             RemoteClockFontEntry(
                 id = id,
+                fileId = obj.optString("fileId").takeIf(clockFontIdPattern::matches) ?: id,
                 styleId = styleId,
                 name = obj.optString("name").trim().ifBlank { id.take(8) },
                 format = obj.optString("format", "TTF"),
@@ -93,6 +98,7 @@ internal data class FontVariableAxesInfo(
 
 internal data class LockscreenClockFontEntry(
     val id: String,
+    val fileId: String,
     val name: String,
     val fileName: String,
     val format: String,
@@ -101,6 +107,7 @@ internal data class LockscreenClockFontEntry(
     val hasHeightAxis: Boolean,
     val addedAt: Long,
     val file: File,
+    val digitsOnly: Boolean,
 )
 
 internal object ClockFontParser {
@@ -270,34 +277,41 @@ internal object ClockFontParser {
 internal class LockscreenClockFontLibrary(private val context: Context) {
     private val root = File(context.filesDir, LOCKSCREEN_CLOCK_FONT_DIRECTORY)
 
-    fun list(): List<LockscreenClockFontEntry> = root.listFiles().orEmpty()
-        .filter { it.isDirectory && it.name.matches(Regex("[a-f0-9]{64}")) }
-        .mapNotNull { dir ->
-            runCatching {
-                val meta = JSONObject(File(dir, "entry.json").readText())
-                val file = File(dir, "font.bin")
-                if (!file.isFile || file.length() <= 0L) return@mapNotNull null
-                LockscreenClockFontEntry(
-                    id = dir.name,
-                    name = meta.optString("name").trim().take(80).ifBlank { dir.name.take(8) },
-                    fileName = meta.optString("fileName").trim().take(120),
-                    format = meta.optString("format", "TTF").take(8),
-                    sizeBytes = file.length(),
-                    isVariable = meta.optBoolean("isVariable", false),
-                    hasHeightAxis = meta.optBoolean("hasHeightAxis", false),
-                    addedAt = meta.optLong("addedAt", file.lastModified()),
-                    file = file,
-                )
-            }.getOrNull()
-        }
-        .sortedByDescending { it.addedAt }
-
-    fun find(id: String): LockscreenClockFontEntry? {
-        if (!id.matches(Regex("[a-f0-9]{64}"))) return null
-        return list().firstOrNull { it.id == id }
+    fun list(): List<LockscreenClockFontEntry> = synchronized(clockFontLibraryLock) {
+        root.listFiles().orEmpty()
+            .filter { it.isDirectory && clockFontIdPattern.matches(it.name) }
+            .mapNotNull(::readEntry)
+            .sortedByDescending { it.addedAt }
     }
 
-    @Synchronized
+    fun find(id: String): LockscreenClockFontEntry? {
+        if (!clockFontIdPattern.matches(id)) return null
+        return synchronized(clockFontLibraryLock) { readEntry(File(root, id)) }
+    }
+
+    private fun readEntry(dir: File): LockscreenClockFontEntry? = runCatching {
+        val meta = JSONObject(File(dir, "entry.json").readText())
+        val subset = dir.listFiles().orEmpty().firstOrNull {
+            it.isFile && it.length() > 0L && clockFontSubsetFilePattern.matches(it.name)
+        }
+        val subsetName = subset?.let { clockFontSubsetFilePattern.matchEntire(it.name) }
+        val file = subset ?: File(dir, "font.bin")
+        if (!file.isFile || file.length() <= 0L) return null
+        LockscreenClockFontEntry(
+            id = dir.name,
+            fileId = subsetName?.groupValues?.get(1) ?: dir.name,
+            name = meta.optString("name").trim().take(80).ifBlank { dir.name.take(8) },
+            fileName = meta.optString("fileName").trim().take(120),
+            format = subsetName?.groupValues?.get(2)?.uppercase() ?: meta.optString("format", "TTF").take(8),
+            sizeBytes = file.length(),
+            isVariable = meta.optBoolean("isVariable", false),
+            hasHeightAxis = meta.optBoolean("hasHeightAxis", false),
+            addedAt = meta.optLong("addedAt", file.lastModified()),
+            file = file,
+            digitsOnly = subset != null,
+        )
+    }.getOrNull()
+
     fun importFromUri(uri: Uri, customName: String): LockscreenClockFontEntry {
         val bytes = context.contentResolver.openInputStream(uri)?.use {
             ClockFontParser.readBounded(it)
@@ -306,56 +320,72 @@ internal class LockscreenClockFontLibrary(private val context: Context) {
         val resolvedName = customName.trim().take(80)
             .ifBlank { originalName.substringBeforeLast('.').trim().take(80) }
             .ifBlank { "Custom Font" }
-        return save(resolvedName, originalName, bytes)
+        return synchronized(clockFontLibraryLock) {
+            val id = lockscreenClockFontHash(bytes)
+            val existing = find(id)
+            if (existing != null) {
+                convertToDigits(id)
+                return@synchronized rename(id, resolvedName)
+            }
+            saveNew(resolvedName, originalName, id, ClockFontSubset.create(bytes))
+        }
     }
 
-    @Synchronized
-    fun save(name: String, fileName: String, bytes: ByteArray): LockscreenClockFontEntry {
+    private fun saveNew(name: String, fileName: String, id: String, bytes: ByteArray): LockscreenClockFontEntry {
         val info = ClockFontParser.inspect(bytes)
-        val id = lockscreenClockFontHash(bytes)
-        val cleanName = name.trim().take(80)
-        require(cleanName.isNotBlank()) { "empty font name" }
         val target = File(root, id)
-        require(target.exists() || list().size < LOCKSCREEN_CLOCK_FONT_MAX_COUNT) { "font library full" }
+        require(list().size < LOCKSCREEN_CLOCK_FONT_MAX_COUNT) { "font library full" }
         check(root.isDirectory || root.mkdirs())
-        val stage = File(root, ".$id.pending")
-        if (stage.exists()) check(stage.deleteRecursively())
-        check(stage.mkdirs())
-        try {
-            val stagedFont = File(stage, "font.bin")
-            stagedFont.writeBytes(bytes)
-            // Validate that Android's font engine can actually parse this font before persisting.
-            requireNotNull(ClockFontParser.buildTypeface(stagedFont)) { "unreadable font" }
-            val now = System.currentTimeMillis()
+        withStagedSubset(id, bytes, info) { stage, _ ->
             val meta = JSONObject()
-                .put("name", cleanName)
+                .put("name", name)
                 .put("fileName", fileName.trim().take(120))
                 .put("format", info.format)
                 .put("isVariable", info.isVariable)
                 .put("hasHeightAxis", info.hasHeightAxis)
-                .put("addedAt", now)
+                .put("addedAt", System.currentTimeMillis())
             File(stage, "entry.json").writeText(meta.toString())
-            if (target.exists()) check(target.deleteRecursively())
             check(stage.renameTo(target))
-            return LockscreenClockFontEntry(
-                id = id,
-                name = cleanName,
-                fileName = fileName.trim().take(120),
-                format = info.format,
-                sizeBytes = bytes.size.toLong(),
-                isVariable = info.isVariable,
-                hasHeightAxis = info.hasHeightAxis,
-                addedAt = now,
-                file = File(target, "font.bin"),
-            )
+        }
+        return requireNotNull(readEntry(target))
+    }
+
+    fun convertToDigits(id: String): LockscreenClockFontEntry = synchronized(clockFontLibraryLock) {
+        val entry = requireNotNull(find(id))
+        if (entry.digitsOnly) return@synchronized entry
+        val source = entry.file.inputStream().use { ClockFontParser.readBounded(it) }
+        val bytes = ClockFontSubset.create(source)
+        val dir = requireNotNull(entry.file.parentFile)
+        withStagedSubset(id, bytes, ClockFontParser.inspect(bytes)) { _, stagedFont ->
+            // The subset file becomes visible in one rename. Keep the existing style ID.
+            check(stagedFont.renameTo(File(dir, stagedFont.name)))
+        }
+        val converted = requireNotNull(readEntry(dir))
+        entry.file.delete()
+        converted
+    }
+
+    private fun withStagedSubset(
+        id: String,
+        bytes: ByteArray,
+        info: FontVariableAxesInfo,
+        commit: (File, File) -> Unit,
+    ) {
+        val stage = File(root, ".$id.pending")
+        if (stage.exists()) check(stage.deleteRecursively())
+        check(stage.mkdirs())
+        try {
+            val stagedFont = File(stage, "digits-${lockscreenClockFontHash(bytes)}.${info.format.lowercase()}")
+            stagedFont.writeBytes(bytes)
+            requireNotNull(ClockFontParser.buildTypeface(stagedFont)) { "unreadable font" }
+            commit(stage, stagedFont)
         } finally {
             stage.deleteRecursively()
         }
     }
 
-    @Synchronized
-    fun rename(id: String, newName: String): LockscreenClockFontEntry {
-        require(id.matches(Regex("[a-f0-9]{64}")))
+    fun rename(id: String, newName: String): LockscreenClockFontEntry = synchronized(clockFontLibraryLock) {
+        require(clockFontIdPattern.matches(id))
         val cleanName = newName.trim().take(80)
         require(cleanName.isNotBlank())
         val dir = File(root, id)
@@ -364,34 +394,31 @@ internal class LockscreenClockFontLibrary(private val context: Context) {
         val meta = JSONObject(metaFile.readText())
         meta.put("name", cleanName)
         metaFile.writeText(meta.toString())
-        return requireNotNull(find(id))
+        requireNotNull(find(id))
     }
 
-    @Synchronized
-    fun delete(id: String) {
-        require(id.matches(Regex("[a-f0-9]{64}")))
+    fun delete(id: String) = synchronized(clockFontLibraryLock) {
+        require(clockFontIdPattern.matches(id))
         val dir = File(root, id)
         if (dir.exists()) check(dir.deleteRecursively())
     }
 }
 
 internal object LockscreenClockFontRemote {
-    private val lock = Any()
-
-    fun publish(context: Context, service: XposedService) = synchronized(lock) {
+    fun publish(context: Context, service: XposedService) = synchronized(clockFontLibraryLock) {
         val entries = LockscreenClockFontLibrary(context).list()
         val existing = runCatching { service.listRemoteFiles().toSet() }.getOrDefault(emptySet())
         val desired = mutableSetOf(LOCKSCREEN_CLOCK_FONT_REMOTE_INDEX)
         val index = JSONArray()
         for (entry in entries) {
-            val remoteName = lockscreenClockFontRemoteFile(entry.id)
-            desired.add(remoteName)
-            if (remoteName !in existing) {
+            val remoteName = lockscreenClockFontRemoteFile(entry.fileId)
+            if (desired.add(remoteName) && remoteName !in existing) {
                 write(service, remoteName, entry.file.readBytes())
             }
             index.put(
                 JSONObject()
                     .put("id", entry.id)
+                    .put("fileId", entry.fileId)
                     .put("styleId", lockscreenClockFontStyleId(entry.id))
                     .put("name", entry.name)
                     .put("format", entry.format)

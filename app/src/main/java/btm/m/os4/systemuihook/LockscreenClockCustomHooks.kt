@@ -190,7 +190,7 @@ internal class LockscreenClockCustomHooks(
         } ?: return null
 
         val loaded = runCatching {
-            val remoteName = lockscreenClockFontRemoteFile(entry.id)
+            val remoteName = lockscreenClockFontRemoteFile(entry.fileId)
             var rawBytes: ByteArray? = null
             module.openRemoteFile(remoteName).use { pfd ->
                 rawBytes = ParcelFileDescriptor.AutoCloseInputStream(

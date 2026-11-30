@@ -26,3 +26,17 @@ target_compile_features(hyperchanger_folder PRIVATE cxx_std_20)
 target_compile_options(hyperchanger_folder PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
 target_link_options(hyperchanger_folder PRIVATE -Wl,-z,max-page-size=16384)
 target_link_libraries(hyperchanger_folder PRIVATE android log dl)
+
+include(FetchContent)
+# Unmodified src/ and COPYING from the HarfBuzz 12.3.2 upstream tag.
+FetchContent_Declare(clock_font_harfbuzz
+    URL "${CMAKE_CURRENT_SOURCE_DIR}/third_party/harfbuzz-12.3.2-source.tar.xz"
+    URL_HASH SHA256=2304a80ed7b1d348b6d2731229c75e37f927f2e84e7e414a6f7fa3b091e74ba8)
+FetchContent_MakeAvailable(clock_font_harfbuzz)
+add_library(hyperchanger_clockfont SHARED
+    clock_font_subset.cpp
+    "${clock_font_harfbuzz_SOURCE_DIR}/src/harfbuzz-subset.cc")
+target_include_directories(hyperchanger_clockfont PRIVATE "${clock_font_harfbuzz_SOURCE_DIR}/src")
+target_compile_features(hyperchanger_clockfont PRIVATE cxx_std_17)
+target_compile_options(hyperchanger_clockfont PRIVATE -fvisibility=hidden -ffunction-sections -fdata-sections)
+target_link_options(hyperchanger_clockfont PRIVATE -Wl,-z,max-page-size=16384 -Wl,--gc-sections)

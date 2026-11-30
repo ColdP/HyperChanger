@@ -283,13 +283,13 @@ internal fun LockscreenClockFontLibraryPage(back: () -> Unit) {
                 GlassDialogButton(
                     onClick = {
                         val chosen = preview ?: return@GlassDialogButton
-                        perform(tr("导入失败", "导入失败")) {
+                        perform(tr("lockscreen_clock_font_subset_failed", "无法生成纯数字字体，请确认字体包含 0–9 和冒号")) {
                             withContext(Dispatchers.IO) {
                                 library.importFromUri(chosen.uri, pendingDisplayName)
+                                service?.let { LockscreenClockFontRemote.publish(context, it) }
                                 store.update(service) {
                                     it.copy(fontVersion = System.currentTimeMillis())
                                 }
-                                service?.let { LockscreenClockFontRemote.publish(context, it) }
                             }
                             entries = withContext(Dispatchers.IO) { library.list() }
                             pendingFont = null
@@ -351,6 +351,25 @@ internal fun LockscreenClockFontLibraryPage(back: () -> Unit) {
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
+                if (!entry.digitsOnly) {
+                    GlassDialogButton(
+                        onClick = {
+                            perform(tr("lockscreen_clock_font_subset_failed", "无法生成纯数字字体，请确认字体包含 0–9 和冒号")) {
+                                val converted = withContext(Dispatchers.IO) {
+                                    library.convertToDigits(entry.id).also {
+                                        service?.let { svc -> LockscreenClockFontRemote.publish(context, svc) }
+                                        store.update(service) { s -> s.copy(fontVersion = System.currentTimeMillis()) }
+                                    }
+                                }
+                                entries = withContext(Dispatchers.IO) { library.list() }
+                                selectedEntry = converted
+                                changed()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy,
+                    ) { Text(tr("lockscreen_clock_font_convert_digits", "转换为纯数字字体")) }
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassDialogButton(
                         onClick = {

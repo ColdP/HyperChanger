@@ -3139,6 +3139,8 @@
   "lockscreen_clock_font_variable": "Variable Font",
   "lockscreen_clock_font_editor_hint": "Imported fonts are automatically appended to the Lockscreen Clock Editor -> Font selector list alongside built-in system fonts so you can choose freely per lockscreen style.",
   "lockscreen_clock_font_dialog_usage": "This font is synced to the Lockscreen Clock Editor's Font list and can be selected directly inside AOD & Lockscreen Editor.",
+  "lockscreen_clock_font_convert_digits": "Convert to digits-only font",
+  "lockscreen_clock_font_subset_failed": "Could not create a digits-only font. Check that the font includes digits 0–9 and a colon.",
   "lockscreen_clock_font_count": "%d imported fonts",
   "cc_focus_mode_status_bar_icon": "Show Focus Mode Icon in Status Bar",
   "cc_focus_mode_status_bar_icon_desc": "When Focus Mode is active, replace the status bar Do Not Disturb icon with the active Focus Mode icon. Pair with Status Bar Adjustment -> Move Status Bar Icons Left to place it beside the clock.",

@@ -3139,6 +3139,8 @@
   "lockscreen_clock_font_variable": "バリアブルフォント",
   "lockscreen_clock_font_editor_hint": "インポートしたフォントは「AODとロック画面編集 → 時計編集 → フォント」のリストに自動で追加され、システム内蔵フォントと共存して自由に選択できます。",
   "lockscreen_clock_font_dialog_usage": "このフォントはロック画面時計編集のフォント一覧に同期されており、編集画面から直接切り替えられます。",
+  "lockscreen_clock_font_convert_digits": "数字専用フォントに変換",
+  "lockscreen_clock_font_subset_failed": "数字専用フォントを作成できませんでした。フォントに数字の 0〜9 とコロンが含まれていることを確認してください。",
   "lockscreen_clock_font_count": "%d 個のフォントをインポート済み",
   "cc_focus_mode_status_bar_icon": "ステータスバーに集中モードアイコンを表示",
   "cc_focus_mode_status_bar_icon_desc": "集中モードがオンのとき、ステータスバーのおやすみアイコンを現在の集中モードアイコンに置き換えます。「ステータスバー調整 → ステータスバーアイコン左寄せ」と併用すると時計の右隣に表示できます。",

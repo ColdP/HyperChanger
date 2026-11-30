@@ -3088,6 +3088,8 @@
   "lockscreen_clock_font_variable": "可变字体",
   "lockscreen_clock_font_editor_hint": "导入的字体会自动追加到“息屏与锁屏编辑 → 时钟编辑 → 字体”选择列表中，与系统内置字体共存，可按锁屏样式自由切换。",
   "lockscreen_clock_font_dialog_usage": "此字体已同步到锁屏时钟编辑的“字体”列表中，可直接在息屏与锁屏编辑中切换使用。",
+  "lockscreen_clock_font_convert_digits": "转换为纯数字字体",
+  "lockscreen_clock_font_subset_failed": "无法生成纯数字字体，请确认字体包含 0–9 和冒号",
   "lockscreen_clock_font_count": "已导入 %d 个字体",
   "cc_focus_mode_status_bar_icon": "状态栏显示专注模式图标",
   "cc_focus_mode_status_bar_icon_desc": "开启专注模式时，将状态栏勿扰图标同步替换为当前专注模式的图标；可配合「状态栏调整 → 状态栏图标左移」移至时钟右侧。",
