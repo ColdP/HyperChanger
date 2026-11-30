@@ -19,6 +19,7 @@ add_library(hyperchanger_folder SHARED
     targets/home/widgets/widget_support_arm64.S
     targets/home/folder_spacing.cpp
     targets/home/folder_spacing_arm64.S
+    targets/home/folder_pagination_arm64.S
     targets/home/folder_background_arm64.S)
 target_include_directories(hyperchanger_folder PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(hyperchanger_folder PRIVATE cxx_std_20)

@@ -25,6 +25,9 @@ struct LauncherConfigTail {
     uint32_t widgets = 0;
     bool folder_background = false;
     int32_t folder_background_radius = 0;
+    int32_t folder_background_scale = 0;
+    int32_t folder_fullscreen_blur = 0;
+    uint32_t folder_viewport = 0;
 };
 
 inline LauncherConfigTail read_launcher_config_tail(std::span<const std::byte> bytes) {
@@ -37,7 +40,43 @@ inline LauncherConfigTail read_launcher_config_tail(std::span<const std::byte> b
     if (word(bytes, widget) != 0x47444957 || word(bytes, widget + 4) != 1
         || word(bytes, widget + 8) > 7) return tail;
     tail.widgets = word(bytes, widget + 8);
-    const size_t background = widget - 12;
+    size_t background_end = widget;
+    const size_t viewport = widget - 12;
+    if (viewport >= core && word(bytes, viewport) == 0x50564648
+        && word(bytes, viewport + 4) == 1 && word(bytes, viewport + 8) <= 3) {
+        tail.folder_viewport = word(bytes, viewport + 8);
+        background_end = viewport;
+    }
+    const size_t fullscreen = background_end - 24;
+    if ((fullscreen == core || fullscreen == core + 136)
+        && word(bytes, fullscreen) == 0x47424648 && word(bytes, fullscreen + 4) == 4) {
+        const uint32_t enabled = word(bytes, fullscreen + 8);
+        const int32_t radius = static_cast<int32_t>(word(bytes, fullscreen + 12));
+        const int32_t scale = static_cast<int32_t>(word(bytes, fullscreen + 16));
+        const int32_t blur = static_cast<int32_t>(word(bytes, fullscreen + 20));
+        tail.core_size = fullscreen;
+        if (enabled <= 1 && radius >= -64 && radius <= 96 && scale >= -100 && scale <= 200
+            && blur >= -96 && blur <= 64) {
+            tail.folder_background = enabled == 1;
+            tail.folder_background_radius = radius;
+            tail.folder_background_scale = scale;
+            tail.folder_fullscreen_blur = blur;
+        }
+        return tail;
+    }
+    const size_t scaled_background = background_end - 16;
+    const int32_t radius = static_cast<int32_t>(word(bytes, scaled_background + 8));
+    const int32_t scale = static_cast<int32_t>(word(bytes, scaled_background + 12));
+    if ((scaled_background == core || scaled_background == core + 136)
+        && word(bytes, scaled_background) == 0x47424648 && word(bytes, scaled_background + 4) == 3
+        && radius >= -64 && radius <= 96 && scale >= -100 && scale <= 200) {
+        tail.core_size = scaled_background;
+        tail.folder_background = true;
+        tail.folder_background_radius = radius;
+        tail.folder_background_scale = scale;
+        return tail;
+    }
+    const size_t background = background_end - 12;
     const uint32_t version = word(bytes, background + 4);
     const int32_t value = static_cast<int32_t>(word(bytes, background + 8));
     if ((background == core || background == core + 136) && word(bytes, background) == 0x47424648
@@ -46,7 +85,7 @@ inline LauncherConfigTail read_launcher_config_tail(std::span<const std::byte> b
         tail.folder_background = true;
         tail.folder_background_radius = version == 2 ? value : 0;
     } else {
-        tail.core_size = widget;
+        tail.core_size = background_end;
     }
     return tail;
 }

@@ -57,6 +57,7 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     readHomeDockIconSettings(p)
     readHomeFolderSettings(p)
     readHomeFolderBackground(p)
+    readHomeFolderViewport(p)
     readHomeMaterialSettings(p)
     readHomeGlassSurface(p, false)
     readHomeGlassSurface(p, true)

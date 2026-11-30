@@ -1143,6 +1143,7 @@ class HyperSystemUiModule : XposedModule() {
                 syncHomeRecentsNativeConfig(
                     param, readHomeRecentsSettings(preferences), readHomeFolderSettings(preferences), readHomeMaterialSettings(preferences), readHomeNativeDockSettings(preferences), readHomeMultiSplitSettings(preferences), resolveHomeGlassNativeSettings(preferences), readWidgetSettings(preferences),
                     folderBackground = readHomeFolderBackground(preferences),
+                    folderViewport = readHomeFolderViewport(preferences),
                 )
             }.onFailure { error ->
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not sync native desktop recents config", error)

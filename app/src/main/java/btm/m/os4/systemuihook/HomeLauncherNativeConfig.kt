@@ -17,11 +17,16 @@ internal fun buildHomeLauncherBlob(
     widgets: WidgetSettings = WidgetSettings(),
     folderBackgroundEnabled: Boolean = false,
     folderBackgroundRadius: Int = 0,
+    folderBackgroundScale: Int = 0,
+    folderFullscreenBlur: Int = 0,
+    folderViewport: HomeFolderViewportSettings = HomeFolderViewportSettings(),
 ): ByteArray {
     require(clearMode in 0..2)
     require(folderColumns in 0..15)
     require(folderRowSpacing in -20..80)
     require(folderBackgroundRadius in -64..96)
+    require(folderBackgroundScale in -100..200)
+    require(folderFullscreenBlur in homeFolderFullscreenBlurRange)
     val features = buildList {
         if (clearMode != 0) add(if (clearMode == 1) 18 else 9)
         if (folderColumns != 0) add(16)
@@ -85,10 +90,23 @@ internal fun buildHomeLauncherBlob(
             record.values.forEach(::u32)
         }
     }
-    if (folderBackgroundEnabled) {
+    if (folderFullscreenBlur != 0) {
         u32(0x47424648) // HFBG
-        u32(2)
+        u32(4)
+        u32(if (folderBackgroundEnabled) 1 else 0)
         u32(folderBackgroundRadius)
+        u32(folderBackgroundScale)
+        u32(folderFullscreenBlur)
+    } else if (folderBackgroundEnabled) {
+        u32(0x47424648) // HFBG
+        u32(3)
+        u32(folderBackgroundRadius)
+        u32(folderBackgroundScale)
+    }
+    if (folderViewport.paging || folderViewport.edgeBlur) {
+        u32(0x50564648) // HFVP
+        u32(1)
+        u32((if (folderViewport.paging) 1 else 0) or (if (folderViewport.edgeBlur) 2 else 0))
     }
     u32(0x47444957) // WIDG: independent widget capabilities.
     u32(1)

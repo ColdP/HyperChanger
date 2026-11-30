@@ -17,12 +17,20 @@ import org.json.JSONObject
 
 private const val KEY_HOME_FOLDER_BACKGROUND = "home_folder_ios_background"
 private const val KEY_HOME_FOLDER_BACKGROUND_RADIUS = "home_folder_ios_background_radius"
+private const val KEY_HOME_FOLDER_BACKGROUND_SCALE = "home_folder_ios_background_scale"
 
-internal data class HomeFolderBackgroundSettings(val enabled: Boolean, val radius: Int)
+internal data class HomeFolderBackgroundSettings(
+    val enabled: Boolean,
+    val radius: Int,
+    val scale: Int = 0,
+    val fullscreenBlur: Int = 0,
+)
 
 internal fun readHomeFolderBackground(preferences: SharedPreferences) = HomeFolderBackgroundSettings(
     enabled = preferences.getBoolean(KEY_HOME_FOLDER_BACKGROUND, false),
     radius = preferences.getInt(KEY_HOME_FOLDER_BACKGROUND_RADIUS, 0).coerceIn(-64, 96),
+    scale = preferences.getInt(KEY_HOME_FOLDER_BACKGROUND_SCALE, 0).coerceIn(-100, 200),
+    fullscreenBlur = readHomeFolderFullscreenBlur(preferences),
 )
 
 internal class HomeFolderBackgroundSettingsStore(private val context: Context) {
@@ -31,7 +39,9 @@ internal class HomeFolderBackgroundSettingsStore(private val context: Context) {
 
     fun observe(onChanged: (HomeFolderBackgroundSettings) -> Unit): () -> Unit {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == KEY_HOME_FOLDER_BACKGROUND || key == KEY_HOME_FOLDER_BACKGROUND_RADIUS) {
+            if (key == null || key == KEY_HOME_FOLDER_BACKGROUND || key == KEY_HOME_FOLDER_BACKGROUND_RADIUS ||
+                key == KEY_HOME_FOLDER_BACKGROUND_SCALE || key == KEY_HOME_FOLDER_FULLSCREEN_BLUR
+            ) {
                 onChanged(settings)
             }
         }
@@ -54,16 +64,22 @@ internal class HomeFolderBackgroundSettingsStore(private val context: Context) {
         preferences.edit()
             .putBoolean(KEY_HOME_FOLDER_BACKGROUND, value.enabled)
             .putInt(KEY_HOME_FOLDER_BACKGROUND_RADIUS, value.radius)
+            .putInt(KEY_HOME_FOLDER_BACKGROUND_SCALE, value.scale)
+            .putHomeFolderFullscreenBlur(value.fullscreenBlur)
             .apply()
     }
 }
 
 internal fun completeHomeFolderBackgroundPreset(values: JSONObject) {
+    completeHomeFolderFullscreenBlurPreset(values)
     if (!values.has(KEY_HOME_FOLDER_BACKGROUND)) {
         values.put(KEY_HOME_FOLDER_BACKGROUND, JSONObject().put("type", "boolean").put("value", false))
     }
     if (!values.has(KEY_HOME_FOLDER_BACKGROUND_RADIUS)) {
         values.put(KEY_HOME_FOLDER_BACKGROUND_RADIUS, JSONObject().put("type", "int").put("value", 0))
+    }
+    if (!values.has(KEY_HOME_FOLDER_BACKGROUND_SCALE)) {
+        values.put(KEY_HOME_FOLDER_BACKGROUND_SCALE, JSONObject().put("type", "int").put("value", 0))
     }
 }
 
@@ -84,8 +100,8 @@ internal fun HomeFolderBackgroundPreference(onChanged: () -> Unit) {
     }
     InterfaceSwitchPreference(
         title = tr("iOS 风格文件夹背景", "iOS 风格文件夹背景"),
-        summary = tr("为展开的文件夹添加圆角半透明背景。目前支持桌面 8.01.02.9239。",
-            "为展开的文件夹添加圆角半透明背景。目前支持桌面 8.01.02.9239。"),
+        summary = tr("文件夹背景跟随桌面材质。适用于桌面 8.01.02.9239。",
+            "文件夹背景跟随桌面材质。适用于桌面 8.01.02.9239。"),
         checked = settings.enabled,
         onCheckedChange = { update(settings.copy(enabled = it)) },
     )
@@ -93,5 +109,12 @@ internal fun HomeFolderBackgroundPreference(onChanged: () -> Unit) {
         ParameterIntSlide(
             tr("文件夹背景连续圆角", "文件夹背景连续圆角"), settings.radius, -64..96, defaultValue = 0,
         ) { update(settings.copy(radius = it)) }
+        ParameterIntSlide(
+            tr("文件夹背景缩放", "文件夹背景缩放"), settings.scale, -100..200, suffix = "%", defaultValue = 0,
+        ) { update(settings.copy(scale = it)) }
     }
+    ParameterIntSlide(
+        tr("文件夹全屏模糊", "文件夹全屏模糊"), settings.fullscreenBlur,
+        homeFolderFullscreenBlurRange, defaultValue = 0,
+    ) { update(settings.copy(fullscreenBlur = it)) }
 }

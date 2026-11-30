@@ -1222,6 +1222,7 @@ private fun Root(
         val previousHomeMultiSplitSettings = homeMultiSplitStore.settings
         val previousHomeFolderSettings = homeFolderStore.settings
         val previousHomeFolderBackground = HomeFolderBackgroundSettingsStore(context).settings
+        val previousHomeFolderViewport = HomeFolderViewportSettingsStore(context).settings
         val previousHomeMaterialSettings = homeMaterialStore.settings
         runCatching {
             ModulePresetCodec.importBytes(context, service, payload)
@@ -1276,7 +1277,9 @@ private fun Root(
                 markRestartTargets(setOf(ScopeApplication.SUBSCREEN_CENTER))
             }
             if (previousDockSettings != dockSettings) markRestartTargets(setOf(ScopeApplication.DESKTOP))
-            if (previousHomeFolderBackground != readHomeFolderBackground(preferences)) {
+            if (previousHomeFolderBackground != readHomeFolderBackground(preferences) ||
+                previousHomeFolderViewport != readHomeFolderViewport(preferences)
+            ) {
                 markRestartTargets(setOf(ScopeApplication.DESKTOP))
             }
             if (previousHomeRecentsSettings != homeRecentsSettings || previousHomeMultiSplitSettings != homeMultiSplitSettings || previousHomeFolderSettings != homeFolderSettings || previousHomeMaterialSettings != homeMaterialSettings) {
@@ -1432,6 +1435,7 @@ private fun Root(
                 LockscreenWidgetBackgroundShapeStore(context).syncRemote(it)
                 musicStore.syncRemote(it)
                 HomeFolderBackgroundSettingsStore(context).syncRemote(it)
+                HomeFolderViewportSettingsStore(context).syncRemote(it)
                 HomeGlassSettingsStore(context).syncRemote(it)
                 dockStore.syncRemote(it)
                 homeRecentsStore.syncRemote(it)
@@ -4665,6 +4669,7 @@ private fun Desktop(
         item {
             Group(tr("文件夹", "文件夹")) {
                 HomeFolderBackgroundPreference(LocalDesktopSettingsChanged.current)
+                HomeFolderViewportPreferences(LocalDesktopSettingsChanged.current)
                 val columns = listOf(0, 4, 5, 6, HOME_FOLDER_CUSTOM_COLUMNS)
                 OverlayDropdownPreference(
                     title = tr("自定义文件夹列数", "自定义文件夹列数"),

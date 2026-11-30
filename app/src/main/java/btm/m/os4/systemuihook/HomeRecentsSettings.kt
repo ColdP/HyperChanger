@@ -93,6 +93,7 @@ internal fun syncHomeRecentsNativeConfig(
     fullGlass: HomeGlassNativeSettings = HomeGlassNativeSettings(),
     widgets: WidgetSettings = WidgetSettings(),
     folderBackground: HomeFolderBackgroundSettings = HomeFolderBackgroundSettings(false, 0),
+    folderViewport: HomeFolderViewportSettings = HomeFolderViewportSettings(),
 ) {
     val dataDir = param.applicationInfo.dataDir ?: return
     val target = File(dataDir, "files/hyperpatch.bin")
@@ -100,7 +101,9 @@ internal fun syncHomeRecentsNativeConfig(
     val blob = buildHomeLauncherBlob(settings.clearMode.value, folderSettings.effectiveColumns, folderSettings.rowSpacing, folderSettings.rowSpacingEnabled,
         if (glassAllowed) materialSettings else HomeMaterialSettings(), nativeDock, multiSplitSettings.enabled,
         if (glassAllowed) fullGlass else HomeGlassNativeSettings(),
-        widgets.copy(androidGlass = glassAllowed && widgets.androidGlass), folderBackground.enabled, folderBackground.radius)
+        widgets.copy(androidGlass = glassAllowed && widgets.androidGlass),
+        folderBackground.enabled, folderBackground.radius, folderBackground.scale, folderBackground.fullscreenBlur,
+        folderViewport)
     runCatching {
         target.parentFile?.mkdirs()
         val temp = File(target.parentFile, "${target.name}.tmp")
@@ -140,7 +143,8 @@ internal fun stageHomeRecentsNativeConfig(
         if (glassAllowed) materialSettings else HomeMaterialSettings(), nativeDock, multiSplitSettings.enabled,
         if (glassAllowed) resolveHomeGlassNativeSettings(local) else HomeGlassNativeSettings(),
         readWidgetSettings(local).let { it.copy(androidGlass = glassAllowed && it.androidGlass) },
-        folderBackground.enabled, folderBackground.radius)
+        folderBackground.enabled, folderBackground.radius, folderBackground.scale, folderBackground.fullscreenBlur,
+        readHomeFolderViewport(local))
     // The Rust launcher cannot reliably read /data/adb, and its native startup
     // can precede Java package callbacks. Stage the complete config directly in
     // its own data directory with the launcher's UID and SELinux file context.

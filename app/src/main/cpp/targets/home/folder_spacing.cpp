@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "folder_spacing.h"
+#include "folder_pagination.h"
 #include "home_effects.h"
 #include "home_full_glass.h"
 #include "home_native_dock.h"
@@ -29,9 +30,28 @@
 extern "C" {
 alignas(4) std::atomic<int32_t> folder_spacing_value{folder_spacing::kDisabledValue};
 void folder_spacing_return();
-void folder_background_return();
-void folder_background_paint_bounds();
+void folder_background_children();
+void folder_background_progress();
+void folder_background_transform();
+void folder_background_size();
+void folder_background_glass_clip();
+void folder_background_frosted_clip();
+void folder_fullscreen_blur_style();
+void folder_fullscreen_blur_initial();
+void folder_fullscreen_blur_owner();
+void folder_fullscreen_blur_window();
+void folder_edge_blur_wrap();
+void folder_edge_blur_endpoints();
+void folder_edge_blur_filter();
+void folder_edge_blur_lines();
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> folder_background_enabled{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> folder_viewport_flags{0};
+[[gnu::visibility("hidden")]] std::atomic<uintptr_t> folder_pagination_image_base{0};
+[[gnu::visibility("hidden")]] std::atomic<uintptr_t> folder_edge_blur_image_base{0};
 [[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> folder_background_radius{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> folder_background_scale{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> folder_fullscreen_blur{0};
+[[gnu::visibility("hidden")]] alignas(4) uint32_t folder_owns_window_blur = 0; // Dart UI isolate.
 void multi_split_support_return();
 void widget_support_return();
 }
@@ -74,7 +94,10 @@ struct NativeGate {
 std::vector<NativeGate> native_gates;
 std::vector<NativeGate> widget_gates;
 std::vector<NativeGate> folder_background_gates;
-std::vector<NativeGate> folder_background_paint_gates;
+std::vector<NativeGate> folder_background_support_gates;
+std::vector<NativeGate> folder_pagination_gates;
+std::vector<NativeGate> folder_edge_blur_gates;
+std::vector<NativeGate> folder_fullscreen_blur_gates;
 std::vector<std::vector<nhk::ExecutableMapping>> widget_rejected_generations;
 std::mutex observer_mutex;
 std::map<std::string, std::optional<std::pair<uint64_t, uint64_t>>> zip_cache;
@@ -99,6 +122,9 @@ struct ConfigSnapshot {
     uint32_t widgets = 0;
     bool folder_background = false;
     int32_t folder_background_radius = 0;
+    int32_t folder_background_scale = 0;
+    int32_t folder_fullscreen_blur = 0;
+    uint32_t folder_viewport = 0;
 };
 
 ConfigSnapshot read_config() {
@@ -110,7 +136,7 @@ ConfigSnapshot read_config() {
     const auto core = blob->first(tail.core_size);
     return {folder_spacing::read_settings(core), folder_spacing::read_material_settings(core),
         folder_spacing::read_multi_split_settings(core), tail.widgets, tail.folder_background,
-        tail.folder_background_radius};
+        tail.folder_background_radius, tail.folder_background_scale, tail.folder_fullscreen_blur, tail.folder_viewport};
 }
 
 std::vector<nhk::ExecutableMapping> inventory() {
@@ -373,76 +399,127 @@ bool write_native_gate(NativeGate &gate, bool enabled) {
 }
 
 void update_folder_background(const std::vector<nhk::ExecutableMapping> &mappings, bool enabled,
-                              int32_t radius) {
+                              int32_t radius, int32_t scale, int32_t blur, uint32_t viewport) {
     folder_background_radius.store(radius, std::memory_order_release);
+    folder_background_scale.store(scale, std::memory_order_release);
+    folder_background_enabled.store(enabled, std::memory_order_release);
+    folder_fullscreen_blur.store(blur, std::memory_order_release);
+    folder_viewport_flags.store(viewport, std::memory_order_release);
     for (auto &gate : folder_background_gates) {
         if (!enabled && source_at(mappings, gate.address) == gate.source) write_native_gate(gate, false);
     }
-    if (!enabled || folder_background_gates.size() >= kMaxSlots) return;
+    if (!enabled && blur == 0 && viewport == 0) return;
 
     // The verified 9239 AOT text segment has p_offset == p_vaddr. The
     // executable inventory supplies offsets relative to libapp.so.
-    constexpr uintptr_t kReturn = 0x147cc74;
-    constexpr uintptr_t kPaint = 0x1749af4;
+    constexpr uintptr_t kChildren = 0x147cb98;
     constexpr uintptr_t kBuildId = 0x1d8;
     constexpr std::array<uint8_t, 16> build_id{
         0x4f, 0x1b, 0xda, 0xed, 0x01, 0x1b, 0xbe, 0x71,
         0x56, 0xbd, 0xe6, 0x44, 0x9a, 0x5e, 0xfb, 0x49,
     };
-    constexpr std::array<uint32_t, 8> epilogue{
-        0xaa0003e1, 0x91420364, 0xf9405484, 0x97ee7a90,
-        0xf85f03a0, 0xaa1d03ef, 0xa8c179fd, 0xd65f03c0,
+    constexpr std::array<uint32_t, 6> children_shape{
+        0xb800f020, 0xd2800080, 0xb800b020, 0x941565ad, 0xaa0003e1, 0x91409b60,
     };
-    constexpr std::array<uint32_t, 5> paint_shape{
-        0x97c6617b, 0xaa0003e4, 0xf85e83a0, 0xf81d83a4, 0xb8413005,
+    struct PatchSite {
+        uintptr_t offset;
+        std::array<uint32_t, 6> preimage;
+        void (*entry)();
+        const char *label;
+    };
+    constexpr PatchSite backdrop_sites[]{
+        {0x14772a0, {0x6b10003f, 0x54000520, 0xb848b020, 0x8b1c8000, 0xf9402370, 0x6b10001f},
+            folder_background_progress, "Folder native progress"},
+        {0x14772f0, {0x6b16001f, 0x54000360, 0xfc407020, 0xfc1f83a0, 0x94191643, 0xfc5f83a0},
+            folder_background_transform, "Folder background transform"},
+        {0x147730c, {0xf94ef761, 0xb8017001, 0x1e6e1000, 0xfc01b000, 0xf802b01f, 0x91402361},
+            folder_background_size, "Folder background fallback size"},
+        {0x124e784, {0xf9476484, 0x97fb03ad, 0xaa1d03ef, 0xa8c179fd, 0xd65f03c0, 0xf85f83a0},
+            folder_background_glass_clip, "Folder glass clip"},
+        {0x124e8e4, {0xd2802271, 0xb8316801, 0xaa1d03ef, 0xa8c179fd, 0xd65f03c0, 0xa9bf79fd},
+            folder_background_frosted_clip, "Folder frosted clip"},
+    };
+    constexpr PatchSite blur_sites[]{
+        {0x9a1a80, {0xaa0f03fd, 0xd100e1ef, 0xfc1d83a0, 0xb8413080, 0xb841f081, 0x8b1c8021},
+            folder_fullscreen_blur_owner, "Folder window blur owner"},
+        {0x9a1ed0, {0xfc407000, 0x9400008b, 0xaa0003e1, 0x9400000c, 0xaa1603e0, 0xaa1d03ef},
+            folder_fullscreen_blur_window, "Folder window blur radius"},
+        {0xa7fbdc, {0xf85f03a1, 0xb8017001, 0xaa1d03ef, 0xa8c179fd, 0xd65f03c0, 0x3c9f0de0},
+            folder_fullscreen_blur_style, "Folder full-screen blur radius"},
+        {0x1479890, {0xfc5e83a0, 0xf81f03a0, 0xfc007000, 0xfc00f000, 0x910082c1, 0xb801b001},
+            folder_fullscreen_blur_initial, "Folder initial blur radius"},
+    };
+    constexpr folder_pagination::PatchSite edge_sites[]{
+        {0x1505748, {0xfc5c03a0, 0xfc00f000, 0xf85f83a1, 0xfc42f020, 0xfc437021},
+            folder_edge_blur_endpoints, "Folder gradient start"},
+        {0x1505768, {0xf9406084, 0x97f5481e, 0xf81f83a0, 0x94174e89, 0xaa0003e1},
+            folder_edge_blur_filter, "Folder gradient child filter"},
+        {0x147cd24, {0x94156550, 0xf94c7f61, 0xb8013001, 0xb8017001, 0xb801b001},
+            folder_edge_blur_lines, "Folder gradient edge decoration"},
+        {0x147d8bc, {0xb8013060, 0xf85c03a0, 0xb800b060, 0x9143c361, 0xf9418421},
+            folder_edge_blur_wrap, "Folder gradient viewport"},
     };
     for (const auto &map : mappings) {
-        if (map.file_offset > kReturn - 20) continue;
+        if (map.file_offset > kChildren - 8) continue;
         const auto generation = nhk::generation_key(map);
         if (!generation) continue;
         const auto base = generation->load_bias;
-        if (base > UINTPTR_MAX - kPaint - 16) continue;
-        const auto address = static_cast<uintptr_t>(base + kReturn);
-        const auto code = map.source_at(address - 20, sizeof(epilogue));
+        if (base > UINTPTR_MAX - kChildren - 16) continue;
+        const auto address = static_cast<uintptr_t>(base + kChildren);
+        const auto code = map.source_at(address - 8, sizeof(children_shape));
         const auto source = map.source_at(address, sizeof(uint32_t));
         if (!code || !source) continue;
-        auto existing = std::ranges::find_if(folder_background_gates, [&](const NativeGate &gate) {
-            return gate.address == address && gate.source == *source;
-        });
-        const auto paint = static_cast<uintptr_t>(base + kPaint);
-        const auto paint_source = source_at(mappings, paint);
-        if (!paint_source || paint_source->inode != source->inode
-            || paint_source->device_major != source->device_major
-            || paint_source->device_minor != source->device_minor
-            || paint_source->file_offset != kPaint) continue;
-        auto paint_gate = std::ranges::find_if(folder_background_paint_gates, [&](const NativeGate &gate) {
-            return gate.address == paint && gate.source == *paint_source;
-        });
         std::array<uint8_t, build_id.size()> live_id{};
         if (!nhk::safe_read(base + kBuildId, std::as_writable_bytes(std::span(live_id))) || live_id != build_id) continue;
-        if (paint_gate == folder_background_paint_gates.end()) {
-            std::array<uint32_t, paint_shape.size()> live{};
-            if (folder_background_paint_gates.size() >= kMaxSlots
-                || !nhk::safe_read(paint - 4, std::as_writable_bytes(std::span(live))) || live != paint_shape) continue;
-            const auto branch = allocate_branch(paint, reinterpret_cast<uintptr_t>(folder_background_paint_bounds), paint + 4);
-            if (!branch || source_at(inventory(), paint) != paint_source) continue;
-            folder_background_paint_gates.push_back({paint, *paint_source, paint_shape[1], *branch, 0, "iOS folder paint bounds"});
-            paint_gate = std::prev(folder_background_paint_gates.end());
+        // A previously built panel can still receive a Folme callback after
+        // disabling insertion. Its scoped animation gates remain usable.
+        auto install_gate = [&](auto &gates, uintptr_t offset, const auto &shape,
+                                uintptr_t destination, const char *label) {
+            const auto site = static_cast<uintptr_t>(base + offset);
+            const auto site_source = source_at(mappings, site);
+            if (!site_source || site_source->inode != source->inode
+                || site_source->device_major != source->device_major
+                || site_source->device_minor != source->device_minor
+                || site_source->file_offset != offset) return false;
+            auto gate = std::ranges::find_if(gates, [&](const NativeGate &candidate) {
+                return candidate.address == site && candidate.source == *site_source;
+            });
+            if (gate != gates.end()) return write_native_gate(*gate, true);
+            auto live = shape;
+            if (!nhk::safe_read(site - 8, std::as_writable_bytes(std::span(live)))
+                || live != shape) return false;
+            const auto branch = allocate_branch(site, destination, site + 4);
+            if (!branch || source_at(inventory(), site) != site_source) return false;
+            return write_native_gate(gates.emplace_back(NativeGate{
+                site, *site_source, shape[2], *branch, 0, label,
+            }), true);
+        };
+        const auto install_sites = [&](auto &gates, const auto &sites) {
+            return std::ranges::all_of(sites, [&](const auto &site) {
+                return install_gate(gates, site.offset, site.preimage,
+                                    reinterpret_cast<uintptr_t>(site.entry), site.label);
+            });
+        };
+        if (blur != 0 && folder_fullscreen_blur_gates.size() < kMaxSlots * std::size(blur_sites)) {
+            install_sites(folder_fullscreen_blur_gates, blur_sites);
         }
-        if (!write_native_gate(*paint_gate, true)) continue;
-        if (existing != folder_background_gates.end()) {
-            write_native_gate(*existing, true);
-            continue;
+        if (enabled && folder_background_gates.size() < kMaxSlots
+            && folder_background_support_gates.size() < kMaxSlots * std::size(backdrop_sites)
+            && install_sites(folder_background_support_gates, backdrop_sites)) {
+            install_gate(folder_background_gates, kChildren, children_shape,
+                         reinterpret_cast<uintptr_t>(folder_background_children), "Folder native material");
         }
-        std::array<uint32_t, epilogue.size()> live_code{};
-        if (!nhk::safe_read(address - 20, std::as_writable_bytes(std::span(live_code))) || live_code != epilogue) continue;
-        const auto branch = allocate_branch(address, reinterpret_cast<uintptr_t>(folder_background_return));
-        if (!branch || source_at(inventory(), address) != source) continue;
-        auto &gate = folder_background_gates.emplace_back(NativeGate{
-            address, *source, epilogue[5], *branch, 0, "iOS folder background",
-        });
-        write_native_gate(gate, true);
-        if (folder_background_gates.size() >= kMaxSlots) break;
+        // Publish the image only after every support site is installed.
+        if ((viewport & 1) && folder_pagination_image_base.load(std::memory_order_relaxed) != base
+            && folder_pagination_gates.size() < kMaxSlots * std::size(folder_pagination::kSites)
+            && install_sites(folder_pagination_gates, folder_pagination::kSites)) {
+            folder_pagination_image_base.store(base, std::memory_order_release);
+        }
+        if ((viewport & 2) && folder_edge_blur_image_base.load(std::memory_order_relaxed) != base
+            && folder_edge_blur_gates.size() < kMaxSlots * std::size(edge_sites)
+            && install_sites(folder_edge_blur_gates, edge_sites)) {
+            folder_edge_blur_image_base.store(base, std::memory_order_release);
+        }
     }
 }
 
@@ -1229,6 +1306,8 @@ void *worker(void *) {
             || material.native_dock_enabled || snapshot.multi_split.enabled
             || snapshot.widgets || !widget_gates.empty()
             || snapshot.folder_background || !folder_background_gates.empty()
+            || snapshot.folder_fullscreen_blur != 0 || folder_fullscreen_blur.load(std::memory_order_relaxed) != 0
+            || snapshot.folder_viewport != 0 || folder_viewport_flags.load(std::memory_order_relaxed) != 0
             || !effect_slots.empty() || !native_gates.empty()) {
             const std::lock_guard lock(observer_mutex);
             const auto mappings = inventory();
@@ -1244,7 +1323,9 @@ void *worker(void *) {
                 __android_log_print(ANDROID_LOG_WARN, kTag,
                     "Folder resolver pending: mappings=%zu value=%d", mappings.size(), settings.value);
             update_widgets(mappings, snapshot.widgets, tick);
-            update_folder_background(mappings, snapshot.folder_background, snapshot.folder_background_radius);
+            update_folder_background(mappings, snapshot.folder_background, snapshot.folder_background_radius,
+                                     snapshot.folder_background_scale, snapshot.folder_fullscreen_blur,
+                                     snapshot.folder_viewport);
             update_effects(mappings, material, snapshot.multi_split, tick);
         }
         ++tick;
@@ -1259,10 +1340,13 @@ void refresh_home_effects_on_load() {
     const std::lock_guard lock(observer_mutex);
     const auto snapshot = read_config();
     if (snapshot.material.enabled || snapshot.material.dock_enabled || snapshot.material.native_dock_enabled
-        || snapshot.multi_split.enabled || snapshot.widgets || snapshot.folder_background) {
+        || snapshot.multi_split.enabled || snapshot.widgets || snapshot.folder_background
+        || snapshot.folder_fullscreen_blur != 0 || snapshot.folder_viewport != 0) {
         const auto mappings = inventory();
         update_widgets(mappings, snapshot.widgets, 0);
-        update_folder_background(mappings, snapshot.folder_background, snapshot.folder_background_radius);
+        update_folder_background(mappings, snapshot.folder_background, snapshot.folder_background_radius,
+                                 snapshot.folder_background_scale, snapshot.folder_fullscreen_blur,
+                                 snapshot.folder_viewport);
         update_effects(mappings, snapshot.material, snapshot.multi_split, 0);
     }
 }
