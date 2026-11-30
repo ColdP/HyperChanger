@@ -1012,7 +1012,8 @@ internal class StatusBarHooks(
 
     private fun captureBatteryDrawables(owner: Any?): List<Pair<ImageView, Drawable>> {
         val result = ArrayList<Pair<ImageView, Drawable>>()
-        val fieldNames = setOf("mBatteryIconView", "mBatteryChargingView", "mBatteryChargingInView")
+        // SystemUI selects the charging drawables from the current charge state.
+        val fieldNames = setOf("mBatteryIconView")
         var type: Class<*>? = owner?.javaClass
         while (type != null) {
             type.declaredFields.filter { it.name in fieldNames }.forEach { field ->

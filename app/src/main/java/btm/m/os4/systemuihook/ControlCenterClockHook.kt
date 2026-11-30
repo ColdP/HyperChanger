@@ -185,6 +185,10 @@ internal class ControlCenterClockHook(private val module: XposedModule) {
         val carrierLayout = field(controller, "controlCenterCarrierLayout") as? View
         val statusBar = field(controller, "controlCenterStatusBar") as? View
         val statusIcons = field(controller, "controlCenterStatusIcons") as? ViewGroup
+        val transitionStatusBar = field(controller, "controlCenterFakeStatusBar") as? View
+        val transitionStatusIcons = statusIcons?.let {
+            transitionStatusBar?.findViewById<ViewGroup>(it.id)
+        }
         val systemIcons = field(controller, "controlCenterSystemIcons") as? View
         val privacyContainer = field(controller, "controlCenterPrivacyContainer") as? View
         synchronized(bindings) {
@@ -196,6 +200,7 @@ internal class ControlCenterClockHook(private val module: XposedModule) {
                     carrierLayout = carrierLayout,
                     statusBar = statusBar,
                     statusIcons = statusIcons,
+                    transitionStatusIcons = transitionStatusIcons,
                     systemIcons = systemIcons,
                     privacyContainer = privacyContainer,
                     preferences = preferences,
@@ -213,6 +218,7 @@ internal class ControlCenterClockHook(private val module: XposedModule) {
         private val carrierLayout: View?,
         private val statusBar: View?,
         private val statusIcons: ViewGroup?,
+        transitionStatusIcons: ViewGroup?,
         private val systemIcons: View?,
         private val privacyContainer: View?,
         private val preferences: SharedPreferences,
@@ -241,7 +247,8 @@ internal class ControlCenterClockHook(private val module: XposedModule) {
         private var systemIconsShiftedBySignal = false
         private var statusIconsMovedToSecondRow = false
         private var privacyCenteredBySignal = false
-        private val addedIgnoredSlots = mutableListOf<String>()
+        private val statusIconFilter = statusIcons?.let(::SignalIconFilter)
+        private val transitionIconFilter = transitionStatusIcons?.let(::SignalIconFilter)
         private var scheduled = false
         private var observer: ViewTreeObserver? = null
         private val matrix = Matrix()
@@ -300,6 +307,7 @@ internal class ControlCenterClockHook(private val module: XposedModule) {
         override fun onViewDetachedFromWindow(view: View) {
             observer?.takeIf { it.isAlive }?.removeOnPreDrawListener(this)
             observer = null
+            transitionIconFilter?.restore()
             cancelTick()
         }
 
@@ -414,10 +422,12 @@ internal class ControlCenterClockHook(private val module: XposedModule) {
                 root.windowVisibility == View.VISIBLE && interactive && ancestor === root &&
                 alpha > 0f && visibilitySource.width > 0 && visibilitySource.height > 0
             if (!visible) {
+                transitionIconFilter?.restore()
                 signalView.visibility = View.GONE
                 cancelTick()
                 return
             }
+            transitionIconFilter?.apply()
 
             val now = System.currentTimeMillis()
             if (lastSignalSnapshot == null || now - lastSignalReadMs >= SIGNAL_REFRESH_INTERVAL_MS) {
@@ -646,18 +656,7 @@ internal class ControlCenterClockHook(private val module: XposedModule) {
                 carrierLayout.visibility = View.INVISIBLE
                 carrierHiddenBySignal = true
             }
-            val container = statusIcons ?: return
-            @Suppress("UNCHECKED_CAST")
-            val ignored = runCatching { field(container, "ignoredSlots") as? MutableList<String> }.getOrNull() ?: return
-            var changed = false
-            SIGNAL_HIDDEN_SLOTS.forEach { slot ->
-                if (slot !in ignored) {
-                    ignored.add(slot)
-                    if (slot !in addedIgnoredSlots) addedIgnoredSlots.add(slot)
-                    changed = true
-                }
-            }
-            if (changed) container.requestLayout()
+            statusIconFilter?.apply()
         }
 
         private fun restoreSignalOverrides() {
@@ -672,16 +671,55 @@ internal class ControlCenterClockHook(private val module: XposedModule) {
             resetSystemIconsShift()
             resetSecondRowStatusIcons()
             restorePrivacyPosition()
-            val container = statusIcons
-            if (container != null && addedIgnoredSlots.isNotEmpty()) {
-                @Suppress("UNCHECKED_CAST")
-                val ignored = runCatching { field(container, "ignoredSlots") as? MutableList<String> }.getOrNull()
-                if (ignored != null) {
-                    val removed = ignored.removeAll(addedIgnoredSlots.toSet())
-                    if (removed) container.requestLayout()
+            statusIconFilter?.restore()
+            transitionIconFilter?.restore()
+        }
+    }
+
+    private class SignalIconFilter(private val container: ViewGroup) {
+        @Suppress("UNCHECKED_CAST")
+        private val ignoredSlots = field(container, "ignoredSlots") as? MutableList<String>
+        private val addedIgnoredSlots = mutableSetOf<String>()
+        private val slots = WeakHashMap<View, String?>()
+        private val savedTransitionAlphas = WeakHashMap<View, Float>()
+
+        fun apply() {
+            var changed = false
+            ignoredSlots?.let { ignored ->
+                SIGNAL_HIDDEN_SLOTS.forEach { slot ->
+                    if (slot !in ignored) {
+                        ignored.add(slot)
+                        addedIgnoredSlots.add(slot)
+                        changed = true
+                    }
                 }
+            }
+            if (changed) container.requestLayout()
+
+            // SystemUI can keep drawing ignored icons during its disappearance animation.
+            // Suppress the complete icon while preserving the alpha used by that animation.
+            for (index in 0 until container.childCount) {
+                val icon = container.getChildAt(index)
+                val slot = slots.getOrPut(icon) {
+                    runCatching { icon.javaClass.getMethod("getSlot").invoke(icon) as? String }
+                        .getOrNull().orEmpty()
+                }
+                if (slot in SIGNAL_HIDDEN_SLOTS) {
+                    if (icon !in savedTransitionAlphas) savedTransitionAlphas[icon] = icon.transitionAlpha
+                    if (icon.transitionAlpha != 0f) icon.transitionAlpha = 0f
+                }
+            }
+        }
+
+        fun restore() {
+            if (addedIgnoredSlots.isNotEmpty()) {
+                if (ignoredSlots?.removeAll(addedIgnoredSlots) == true) container.requestLayout()
                 addedIgnoredSlots.clear()
             }
+            savedTransitionAlphas.forEach { (icon, alpha) ->
+                if (icon.transitionAlpha == 0f) icon.transitionAlpha = alpha
+            }
+            savedTransitionAlphas.clear()
         }
     }
 
