@@ -1,6 +1,8 @@
 // Imported from HyperMusicCover snapshot 2026-10-30; adapted for HyperChanger.
 // Original licenses/notices: see NOTICE and docs/hypermusiccover-source-manifest.json.
 package btm.m.os4.systemuihook.hypermusiccover.next;
+
+import btm.m.os4.systemuihook.LockscreenWidgetSceneState;
 import btm.m.os4.systemuihook.BuildConfig;
 import btm.m.os4.systemuihook.hypermusiccover.next.Gen;
 
@@ -2512,7 +2514,7 @@ public final class Main {
      * on - if the album cover is the wallpaper, the clock is small.
      */
     static void enterCoverMode(boolean animate) {
-        sCoverMode = true;
+        setCoverMode(true);
         // The clock's palette follows the picture behind it (PaletteThrottle.retriggerSoon).
         PaletteThrottle.INSTANCE.retriggerSoon(CoverPush.PALETTE_AFTER_PUSH_MS);
         // The cover is the media card's alone: the focus notifications stay out of the stack.
@@ -2573,7 +2575,7 @@ public final class Main {
      */
     private static void exitCoverMode(boolean animate) {
         CoverCardLayer.leaving();
-        sCoverMode = false;
+        setCoverMode(false);
         KeepWallpaper.sync(false);
         PaletteThrottle.INSTANCE.retriggerSoon(CoverPush.PALETTE_AFTER_PUSH_MS);
         ClockGlass.applyGlassBrightness();
@@ -2610,6 +2612,12 @@ public final class Main {
         // The lyrics fade out on their own and leave the keyguard once they have.
         LockLyrics.refresh();
         ModuleState.saveState();
+    }
+
+    private static void setCoverMode(boolean active) {
+        if (sCoverMode == active) return;
+        sCoverMode = active;
+        LockscreenWidgetSceneState.onMusicSceneChanged();
     }
 
     /** Whether cover mode has the lock screen's clock and cut-out right now. See syncCoverHold(). */

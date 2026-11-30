@@ -13,6 +13,8 @@ import android.graphics.Outline
 import android.graphics.PorterDuff
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
@@ -26,6 +28,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -35,6 +38,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import btm.m.os4.systemuihook.hypermusiccover.next.Main as MusicLockscreenRuntime
 import java.lang.ref.WeakReference
 import java.util.Calendar
 import java.util.Collections
@@ -185,6 +189,11 @@ internal object LockscreenWidgetSceneState {
     fun setKeyguardGoingAway(goingAway: Boolean) {
         if (keyguardGoingAway == goingAway) return
         keyguardGoingAway = goingAway
+        notifyControllers()
+    }
+
+    @JvmStatic
+    fun onMusicSceneChanged() {
         notifyControllers()
     }
 
@@ -1688,6 +1697,8 @@ internal class LockscreenWidgetController(
     private var targetVisible = false
     private var appearanceAnimating = false
     private var hideAnimationRunning = false
+    private var appearanceAnimator: ValueAnimator? = null
+    private var hiddenByMusicScene = false
     private var presentationPositionAnimating = false
     private var positionAnimationTargetX = Float.NaN
     private var positionAnimationTargetY = Float.NaN
@@ -1785,6 +1796,7 @@ internal class LockscreenWidgetController(
         runCatching { host.rootView.viewTreeObserver.removeOnGlobalLayoutListener(layoutListener) }
         runCatching { host.rootView.viewTreeObserver.removeOnPreDrawListener(clockAvoidancePreDrawListener) }
         restoreClockPosition()
+        view?.let(::cancelWidgetAppearance)
         runCatching { view?.let(host::removeView) }
         handler.removeCallbacksAndMessages(null)
         host.removeCallbacks(animationFollower)
@@ -1900,6 +1912,15 @@ internal class LockscreenWidgetController(
     }
 
     private fun refresh() {
+        val musicScene = !inNotificationCenter && (MusicLockscreenRuntime.coverModeOn() ||
+            when (LockscreenMediaPresentationBridge.presentation) {
+                LockscreenMediaPresentation.MUSIC_LOCKSCREEN,
+                LockscreenMediaPresentation.LYRICS_LOCKSCREEN,
+                LockscreenMediaPresentation.MUSIC_LOCKSCREEN_STYLE2 -> true
+                else -> false
+            })
+        val restoreFromMusicScene = hiddenByMusicScene && !musicScene
+        hiddenByMusicScene = musicScene
         val extSettings = readLockscreenWidgetExtendedSettings(preferences)
         val requestedWidgetIds = readEffectiveLockscreenWidgetIds(preferences)
         val requestedInteractive = extSettings.interactiveEnabled
@@ -1929,7 +1950,7 @@ internal class LockscreenWidgetController(
             )
         ) {
             restoreClockPosition()
-            view?.animate()?.cancel()
+            view?.let(::cancelWidgetAppearance)
             view?.let { old -> runCatching { (old.parent as? ViewGroup)?.removeView(old) } }
             view = null
             displayedWidgetIds = emptyList()
@@ -1958,8 +1979,9 @@ internal class LockscreenWidgetController(
             displayedSignatureColor = requestedSignatureColor
             displayedSignatureScale = requestedSignatureScale
             displayedSignatureBackground = requestedSignatureBackground
-            host.addView(it, ViewGroup.LayoutParams(dp(WIDGET_WIDTH_DP), dp(it.layoutHeightDp.toFloat())))
             if (inNotificationCenter) it.visibility = View.INVISIBLE
+            if (musicScene) it.visibility = View.GONE
+            host.addView(it, ViewGroup.LayoutParams(dp(WIDGET_WIDTH_DP), dp(it.layoutHeightDp.toFloat())))
         }
         updateTorchCallbackRegistration(LockscreenWidgetIds.FLASHLIGHT in displayedWidgetIds)
         // Recover if a vendor layout rebuild detached the widget from its stable root.
@@ -1974,9 +1996,7 @@ internal class LockscreenWidgetController(
         }
         val shouldShow = preferences.getBoolean(KEY_LOCKSCREEN_WIDGET_ENABLED, false) &&
             isLockscreenVisible() &&
-            LockscreenMediaPresentationBridge.presentation != LockscreenMediaPresentation.MUSIC_LOCKSCREEN &&
-            LockscreenMediaPresentationBridge.presentation != LockscreenMediaPresentation.LYRICS_LOCKSCREEN &&
-            LockscreenMediaPresentationBridge.presentation != LockscreenMediaPresentation.MUSIC_LOCKSCREEN_STYLE2 &&
+            !musicScene &&
             !(preferences.getBoolean(KEY_LOCKSCREEN_WIDGET_HIDE_ON_AOD, false) &&
                 LockscreenWidgetSceneState.aodActive)
         if (!shouldShow) {
@@ -1986,10 +2006,11 @@ internal class LockscreenWidgetController(
                     LockscreenWidgetSceneState.keyguardGoingAway ||
                     (LockscreenWidgetSceneState.aodActive &&
                         preferences.getBoolean(KEY_LOCKSCREEN_WIDGET_HIDE_ON_AOD, false)),
+                blur = musicScene,
             )
             return
         }
-        showWidget(widget)
+        showWidget(widget, blur = restoreFromMusicScene)
         widget.bind(readData(extSettings))
         schedulePosition()
     }
@@ -2005,39 +2026,21 @@ internal class LockscreenWidgetController(
         else -> wallpaperForegroundColor(context)
     }
 
-    private fun showWidget(widget: LockscreenWidgetView) {
+    private fun showWidget(widget: LockscreenWidgetView, blur: Boolean) {
         val wasTargetVisible = targetVisible
         targetVisible = true
         hideAnimationRunning = false
         val targetScale = currentScaleFactor
         if (widget.visibility != View.VISIBLE) {
-            widget.animate().cancel()
             widget.visibility = View.VISIBLE
             widget.alpha = 0f
             widget.scaleX = 0.92f * targetScale
             widget.scaleY = 0.92f * targetScale
-            appearanceAnimating = true
-            widget.animate().alpha(1f).scaleX(targetScale).scaleY(targetScale)
-                .setDuration(260L)
-                .setInterpolator(android.view.animation.DecelerateInterpolator())
-                .setListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) {
-                        if (targetVisible) appearanceAnimating = false
-                    }
-                }).start()
+            animateWidgetAppearance(widget, show = true, durationMs = 260L, blur = blur)
         } else if (!wasTargetVisible) {
             // Reverse an in-progress hide (for example when the bouncer closes)
             // from the current visual state instead of leaving the widget faded.
-            widget.animate().cancel()
-            appearanceAnimating = true
-            widget.animate().alpha(1f).scaleX(targetScale).scaleY(targetScale)
-                .setDuration(220L)
-                .setInterpolator(android.view.animation.DecelerateInterpolator())
-                .setListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) {
-                        if (targetVisible) appearanceAnimating = false
-                    }
-                }).start()
+            animateWidgetAppearance(widget, show = true, durationMs = 220L, blur = blur)
         } else if (!appearanceAnimating) {
             // Keep the widget visually coupled to the shortcut surfaces during
             // AOD/gesture transitions; position() updates this every frame.
@@ -2046,17 +2049,15 @@ internal class LockscreenWidgetController(
         startFollower()
     }
 
-    private fun hideWidget(widget: LockscreenWidgetView, immediately: Boolean = false) {
+    private fun hideWidget(widget: LockscreenWidgetView, immediately: Boolean = false, blur: Boolean = false) {
         targetVisible = false
         val targetScale = currentScaleFactor
         if (immediately) {
-            widget.animate().cancel()
+            cancelWidgetAppearance(widget)
             widget.visibility = View.GONE
             widget.alpha = 1f
             widget.scaleX = targetScale
             widget.scaleY = targetScale
-            appearanceAnimating = false
-            hideAnimationRunning = false
             restoreClockPosition()
             stopFollower()
             return
@@ -2068,23 +2069,64 @@ internal class LockscreenWidgetController(
             stopFollower()
             return
         }
+        if (blur) restoreClockPosition()
+        animateWidgetAppearance(widget, show = false, durationMs = 220L, blur = blur)
+    }
+
+    private fun cancelWidgetAppearance(widget: LockscreenWidgetView) {
+        appearanceAnimator?.removeAllListeners()
+        appearanceAnimator?.cancel()
+        appearanceAnimator = null
+        appearanceAnimating = false
+        hideAnimationRunning = false
         widget.animate().cancel()
+        widget.setRenderEffect(null)
+    }
+
+    private fun animateWidgetAppearance(widget: LockscreenWidgetView, show: Boolean, durationMs: Long, blur: Boolean) {
+        cancelWidgetAppearance(widget)
         appearanceAnimating = true
-        hideAnimationRunning = true
-        widget.animate().alpha(0f).scaleX(0.92f * targetScale).scaleY(0.92f * targetScale)
-            .setDuration(220L)
-            .setInterpolator(android.view.animation.DecelerateInterpolator())
-            .setListener(object : AnimatorListenerAdapter() {
+        hideAnimationRunning = !show
+        val startAlpha = widget.alpha
+        val startScaleX = widget.scaleX
+        val startScaleY = widget.scaleY
+        val endAlpha = if (show) 1f else 0f
+        val endScale = currentScaleFactor * if (show) 1f else 0.92f
+        val maxBlurRadius = if (blur && widget.isHardwareAccelerated) dp(10f).toFloat() else 0f
+        fun setBlur(alpha: Float) {
+            val radius = maxBlurRadius * (1f - alpha)
+            widget.setRenderEffect(
+                if (radius > 0.5f) RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.DECAL)
+                else null,
+            )
+        }
+        if (maxBlurRadius > 0f) setBlur(startAlpha)
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = durationMs
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener {
+                val progress = it.animatedFraction
+                widget.alpha = startAlpha + (endAlpha - startAlpha) * progress
+                widget.scaleX = startScaleX + (endScale - startScaleX) * progress
+                widget.scaleY = startScaleY + (endScale - startScaleY) * progress
+                if (maxBlurRadius > 0f) setBlur(widget.alpha)
+            }
+            addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
-                    if (!targetVisible) {
+                    appearanceAnimator = null
+                    appearanceAnimating = false
+                    hideAnimationRunning = false
+                    widget.setRenderEffect(null)
+                    if (!show) {
                         widget.visibility = View.GONE
                         restoreClockPosition()
-                        appearanceAnimating = false
-                        hideAnimationRunning = false
                         stopFollower()
                     }
                 }
-            }).start()
+            })
+        }
+        appearanceAnimator = animator
+        animator.start()
     }
 
     private fun startFollower() {
@@ -2474,7 +2516,7 @@ internal class LockscreenWidgetController(
         val left = leftShortcut ?: return
         val right = rightShortcut ?: return
         val widget = view ?: return
-        if (widget.visibility != View.VISIBLE || host.width <= 0 || host.height <= 0) return
+        if (!targetVisible || widget.visibility != View.VISIBLE || host.width <= 0 || host.height <= 0) return
         if (currentFollowClockBottom && !fromPreDraw) {
             host.invalidate()
             return
