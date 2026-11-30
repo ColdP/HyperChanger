@@ -92,6 +92,7 @@ internal fun syncHomeRecentsNativeConfig(
     multiSplitSettings: HomeMultiSplitSettings = HomeMultiSplitSettings(),
     fullGlass: HomeGlassNativeSettings = HomeGlassNativeSettings(),
     widgets: WidgetSettings = WidgetSettings(),
+    folderBackground: HomeFolderBackgroundSettings = HomeFolderBackgroundSettings(false, 0),
 ) {
     val dataDir = param.applicationInfo.dataDir ?: return
     val target = File(dataDir, "files/hyperpatch.bin")
@@ -99,7 +100,7 @@ internal fun syncHomeRecentsNativeConfig(
     val blob = buildHomeLauncherBlob(settings.clearMode.value, folderSettings.effectiveColumns, folderSettings.rowSpacing, folderSettings.rowSpacingEnabled,
         if (glassAllowed) materialSettings else HomeMaterialSettings(), nativeDock, multiSplitSettings.enabled,
         if (glassAllowed) fullGlass else HomeGlassNativeSettings(),
-        widgets.copy(androidGlass = glassAllowed && widgets.androidGlass))
+        widgets.copy(androidGlass = glassAllowed && widgets.androidGlass), folderBackground.enabled, folderBackground.radius)
     runCatching {
         target.parentFile?.mkdirs()
         val temp = File(target.parentFile, "${target.name}.tmp")
@@ -133,11 +134,13 @@ internal fun stageHomeRecentsNativeConfig(
     val safety = readModuleSafety(local)
     val desktopAllowed = safety.allows(SafetySection.DESKTOP)
     val glassAllowed = safety.allows(SafetySection.GLASS)
+    val folderBackground = readHomeFolderBackground(local)
     val blob = if (!desktopAllowed) buildHomeLauncherBlob(0, 0, fullGlass = HomeGlassNativeSettings())
     else buildHomeLauncherBlob(settings.clearMode.value, folderSettings.effectiveColumns, folderSettings.rowSpacing, folderSettings.rowSpacingEnabled,
         if (glassAllowed) materialSettings else HomeMaterialSettings(), nativeDock, multiSplitSettings.enabled,
         if (glassAllowed) resolveHomeGlassNativeSettings(local) else HomeGlassNativeSettings(),
-        readWidgetSettings(local).let { it.copy(androidGlass = glassAllowed && it.androidGlass) })
+        readWidgetSettings(local).let { it.copy(androidGlass = glassAllowed && it.androidGlass) },
+        folderBackground.enabled, folderBackground.radius)
     // The Rust launcher cannot reliably read /data/adb, and its native startup
     // can precede Java package callbacks. Stage the complete config directly in
     // its own data directory with the launcher's UID and SELinux file context.

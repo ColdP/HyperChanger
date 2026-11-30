@@ -4,6 +4,22 @@ package btm.m.os4.systemuihook
 import android.content.Context
 import android.content.SharedPreferences
 import io.github.libxposed.service.XposedService
+import org.json.JSONObject
+
+internal const val KEY_CC_RADIUS_ENABLED = "control_center_radius_enabled"
+internal const val KEY_CC_SMALL_TILE_RADIUS = "control_center_radius_small_buttons"
+internal val CC_SMALL_TILE_RADIUS_RANGE = -128..48
+
+internal fun readControlCenterSmallTileRadius(preferences: SharedPreferences): Int =
+    preferences.getInt(KEY_CC_SMALL_TILE_RADIUS, 0).coerceIn(CC_SMALL_TILE_RADIUS_RANGE)
+
+internal fun completeControlCenterSmallTileRadiusPreset(values: JSONObject) {
+    val value = values.optJSONObject(KEY_CC_SMALL_TILE_RADIUS)?.optInt("value", 0) ?: 0
+    values.put(
+        KEY_CC_SMALL_TILE_RADIUS,
+        JSONObject().put("type", "int").put("value", value.coerceIn(CC_SMALL_TILE_RADIUS_RANGE)),
+    )
+}
 
 internal data class ControlCenterRadiusSettings(
     val enabled: Boolean = false,
@@ -18,20 +34,20 @@ internal data class ControlCenterRadiusSettings(
 internal object ControlCenterRadiusPreferences {
     private const val PREFIX = "control_center_radius_"
     fun read(p: SharedPreferences) = ControlCenterRadiusSettings(
-        enabled = p.getBoolean(PREFIX + "enabled", false),
+        enabled = p.getBoolean(KEY_CC_RADIUS_ENABLED, false),
         topButtons = p.getInt(PREFIX + "top_buttons", 0).coerceIn(-40, 80),
         mediaCard = p.getInt(PREFIX + "media_card", 0).coerceIn(-40, 80),
         sliders = p.getInt(PREFIX + "sliders", 0).coerceIn(-40, 80),
-        smallButtons = p.getInt(PREFIX + "small_buttons", 0).coerceIn(-40, 80),
+        smallButtons = readControlCenterSmallTileRadius(p),
         deviceCenter = p.getInt(PREFIX + "device_center", 0).coerceIn(-40, 80),
         expandedPanel = p.getInt(PREFIX + "expanded_panel", 0).coerceIn(-40, 80),
     )
     fun write(p: SharedPreferences, s: ControlCenterRadiusSettings) {
-        p.edit().putBoolean(PREFIX + "enabled", s.enabled)
+        p.edit().putBoolean(KEY_CC_RADIUS_ENABLED, s.enabled)
             .putInt(PREFIX + "top_buttons", s.topButtons.coerceIn(-40, 80))
             .putInt(PREFIX + "media_card", s.mediaCard.coerceIn(-40, 80))
             .putInt(PREFIX + "sliders", s.sliders.coerceIn(-40, 80))
-            .putInt(PREFIX + "small_buttons", s.smallButtons.coerceIn(-40, 80))
+            .putInt(KEY_CC_SMALL_TILE_RADIUS, s.smallButtons.coerceIn(CC_SMALL_TILE_RADIUS_RANGE))
             .putInt(PREFIX + "device_center", s.deviceCenter.coerceIn(-40, 80))
             .putInt(PREFIX + "expanded_panel", s.expandedPanel.coerceIn(-40, 80)).apply()
     }

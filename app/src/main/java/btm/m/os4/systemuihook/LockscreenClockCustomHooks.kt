@@ -352,7 +352,7 @@ internal class LockscreenClockCustomHooks(
     }
 
     private fun isHyperOsStandardClockFont(axes: FontVariableAxesInfo?): Boolean {
-        if (axes == null || !axes.hasHeightAxis || !axes.hasWidthAxis) return false
+        if (axes == null || !axes.hasHeightAxis || axes.heightAxisTag != "HGHT" || !axes.hasWidthAxis) return false
         return axes.widthMin <= 20f && axes.widthMax >= 90f &&
             axes.heightMin <= 20f && axes.heightMax >= 90f
     }
@@ -528,22 +528,38 @@ internal class LockscreenClockCustomHooks(
             val targetAspect = availW / availH
             measurePaint.textSize = probeSize
 
-            fun measureAspect(width: Float, height: Float): Float {
+            fun measureVariation(width: Float, height: Float): RectF {
                 applyCustomFontVariation(measurePaint, axes, effectiveWeight, width, height)
-                val bounds = measureTextInkBounds(measurePaint, reference)
-                return bounds.width().coerceAtLeast(1f) / bounds.height().coerceAtLeast(1f)
+                return measureTextInkBounds(measurePaint, reference)
             }
 
-            var aspect = measureAspect(chosenWidth, chosenHeight)
-            if (axes?.hasWidthAxis == true && aspect > targetAspect) {
-                chosenWidth = (chosenWidth * (targetAspect / aspect)).coerceIn(axes.widthMin, axes.widthMax)
-                aspect = measureAspect(chosenWidth, chosenHeight)
+            fun RectF.aspect(): Float = width().coerceAtLeast(1f) / height().coerceAtLeast(1f)
+
+            val normal = measureVariation(chosenWidth, chosenHeight)
+            var nativeHeight = false
+            var tallestHeight = chosenHeight
+            if (axes?.hasHeightAxis == true) {
+                val atMin = measureVariation(chosenWidth, axes.heightMin)
+                val atMax = measureVariation(chosenWidth, axes.heightMax)
+                val tallest = if (atMax.height() >= atMin.height()) atMax else atMin
+                tallestHeight = if (tallest === atMax) axes.heightMax else axes.heightMin
+                nativeHeight = maxOf(normal.height(), atMin.height(), atMax.height()) -
+                    minOf(normal.height(), atMin.height(), atMax.height()) >= 1f
+                if (tallest.aspect() >= normal.aspect() || tallest.height() <= normal.height()) {
+                    tallestHeight = chosenHeight
+                }
             }
-            if (axes?.hasHeightAxis == true && aspect > targetAspect) {
-                val tallAspect = measureAspect(chosenWidth, axes.heightMax)
-                if (tallAspect < aspect) {
-                    val fraction = ((aspect - targetAspect) / (aspect - tallAspect)).coerceIn(0f, 1f)
-                    chosenHeight += (axes.heightMax - chosenHeight) * fraction
+            if (axes?.hasWidthAxis == true) {
+                val aspect = measureVariation(chosenWidth, tallestHeight).aspect()
+                if (aspect > targetAspect && measureVariation(axes.widthMin, tallestHeight).aspect() < aspect) {
+                    chosenWidth = fitVariationAxis(chosenWidth, axes.widthMin) { width ->
+                        measureVariation(width, tallestHeight).aspect() <= targetAspect
+                    }
+                }
+            }
+            if (nativeHeight && tallestHeight != chosenHeight) {
+                chosenHeight = fitVariationAxis(chosenHeight, tallestHeight) { height ->
+                    measureVariation(chosenWidth, height).aspect() <= targetAspect
                 }
             }
             applyCustomFontVariation(measurePaint, axes, effectiveWeight, chosenWidth, chosenHeight)
@@ -580,7 +596,7 @@ internal class LockscreenClockCustomHooks(
                 for (i in minStart until charWidths.size) minuteAdv += charWidths[i]
 
                 val drawX = rect.left + (rectW - actualInk.width()) * 0.5f - actualInk.left
-                val scaleY = (availH / refH).coerceIn(1f, 2.2f)
+                val scaleY = if (nativeHeight) 1f else (availH / refH).coerceIn(1f, 2.2f)
                 val extraH = (rectH - refH * scaleY).coerceAtLeast(0f)
                 val topOffset = min(extraH * 0.44f, max(extraH * 0.14f, 28f * density))
                 val drawY = rect.top + topOffset - refTop * scaleY
@@ -665,7 +681,8 @@ internal class LockscreenClockCustomHooks(
                 val minAdv = measurePaint.measureText(minuteDigits)
                 val rowH = max(hourInk.height(), minInk.height()).coerceAtLeast(1f)
                 val gap = min(rectH * 0.10f, max(rectH * 0.06f, 4f * density))
-                val scaleY = (min(availH, (rectH - gap) * 0.5f) / rowH).coerceIn(1f, 2.2f)
+                val scaleY = if (nativeHeight) 1f else
+                    (min(availH, (rectH - gap) * 0.5f) / rowH).coerceIn(1f, 2.2f)
                 val totalH = (hourInk.height() + minInk.height()) * scaleY + gap
                 val extraH = (rectH - totalH).coerceAtLeast(0f)
                 val blockTop = rect.top + min(extraH * 0.45f, max(extraH * 0.15f, 24f * density))
@@ -715,6 +732,19 @@ internal class LockscreenClockCustomHooks(
         }.onFailure { err ->
             HookModuleLogger.log(module, Log.DEBUG, logTag, "Custom font layout fallback", err)
         }
+    }
+
+    /** Find the nearest fitting coordinate along the measured direction of an axis. */
+    private inline fun fitVariationAxis(start: Float, end: Float, fits: (Float) -> Boolean): Float {
+        if (fits(start)) return start
+        if (!fits(end)) return end
+        var outside = start
+        var inside = end
+        repeat(8) {
+            val midpoint = (outside + inside) * 0.5f
+            if (fits(midpoint)) inside = midpoint else outside = midpoint
+        }
+        return inside
     }
 
     private fun measureTextInkBounds(paint: Paint, text: String): RectF {
@@ -1583,7 +1613,6 @@ internal class LockscreenClockCustomHooks(
         applyPaintGlassEffect(paint, isGlass, setGlassEffectMethod, glassEffectField)
         paint.textSize = textSizePx
         val supportsHghtAxis = !isCustomFont || (customFontAxes?.hasHeightAxis == true)
-        val hghtMin = if (isCustomFont && customFontAxes != null) customFontAxes.heightMin else 10f
 
         if (isCustomFont) {
             if (!isHyperOsStandardClockFont(customFontAxes)) {
@@ -1610,25 +1639,38 @@ internal class LockscreenClockCustomHooks(
         // STRICT ceiling: never stretch below the user's dragged clock box bottom!
         val userClockBottom = clockTopInCanvas + baseDigitHeight
 
-        // Measure minimum natural height achievable at hghtMin for calibrated interpolation
-        val minAxisHeight = if (supportsHghtAxis && baseHght > hghtMin + 0.5f) {
+        fun measureAxisHeight(coordinate: Float): Float {
             if (isCustomFont) {
-                applyCustomFontVariation(paint, customFontAxes, weight, width, hghtMin)
+                applyCustomFontVariation(paint, customFontAxes, weight, width, coordinate)
             } else {
-                invokeApplyFontVariation(applyVariationMethod, paintFirstInVariation, paint, weight, width, hghtMin)
+                invokeApplyFontVariation(applyVariationMethod, paintFirstInVariation, paint, weight, width, coordinate)
             }
             refPath.reset()
             paint.getTextPath("0", 0, 1, 0f, 0f, refPath)
             refPath.computeBounds(refBounds, true)
-            val h = (refBounds.height() * customScaleY).coerceAtLeast(16f)
+            return (refBounds.height() * customScaleY).coerceAtLeast(16f)
+        }
+        var shortestCoordinate = baseHght
+        var minAxisHeight = baseDigitHeight
+        if (supportsHghtAxis) {
+            val candidates = if (isCustomFont && customFontAxes != null) {
+                floatArrayOf(customFontAxes.heightMin, customFontAxes.heightMax)
+            } else {
+                floatArrayOf(10f)
+            }
+            for (coordinate in candidates) {
+                if (abs(coordinate - baseHght) <= 0.001f || (!isCustomFont && coordinate >= baseHght)) continue
+                val candidateHeight = measureAxisHeight(coordinate)
+                if (candidateHeight < minAxisHeight) {
+                    shortestCoordinate = coordinate
+                    minAxisHeight = candidateHeight
+                }
+            }
             if (isCustomFont) {
                 applyCustomFontVariation(paint, customFontAxes, weight, width, baseHght)
             } else {
                 invokeApplyFontVariation(applyVariationMethod, paintFirstInVariation, paint, weight, width, baseHght)
             }
-            h
-        } else {
-            baseDigitHeight
         }
 
         // Compute per-character advance widths at base variation
@@ -1720,16 +1762,23 @@ internal class LockscreenClockCustomHooks(
             val targetH = charTargets[idx]
             charPath.reset()
 
-            if (supportsHghtAxis && baseHght > hghtMin + 0.5f) {
-                // Calibrated linear solve between (hghtMin -> minAxisHeight) and (baseHght -> baseDigitHeight)
+            if (isCustomFont && shortestCoordinate != baseHght) {
+                val coordinate = if (ch == ':') baseHght else fitVariationAxis(baseHght, shortestCoordinate) { height ->
+                    applyCustomFontVariation(paint, customFontAxes, weight, width, height)
+                    charPath.reset()
+                    paint.getTextPath(text, idx, idx + 1, 0f, 0f, charPath)
+                    charPath.computeBounds(charBounds, true)
+                    charBounds.height() * customScaleY <= targetH
+                }
+                applyCustomFontVariation(paint, customFontAxes, weight, width, coordinate)
+                charPath.reset()
+                paint.getTextPath(text, idx, idx + 1, 0f, 0f, charPath)
+                charPath.computeBounds(charBounds, true)
+            } else if (!isCustomFont && shortestCoordinate != baseHght) {
                 val spanH = (baseDigitHeight - minAxisHeight).coerceAtLeast(1f)
                 val t = ((targetH - minAxisHeight) / spanH).coerceIn(0f, 1f)
-                var chosenHght = hghtMin + t * (baseHght - hghtMin)
-                if (isCustomFont) {
-                    applyCustomFontVariation(paint, customFontAxes, weight, width, chosenHght)
-                } else {
-                    invokeApplyFontVariation(applyVariationMethod, paintFirstInVariation, paint, weight, width, chosenHght)
-                }
+                val chosenHght = shortestCoordinate + t * (baseHght - shortestCoordinate)
+                invokeApplyFontVariation(applyVariationMethod, paintFirstInVariation, paint, weight, width, chosenHght)
                 paint.getTextPath(text, idx, idx + 1, 0f, 0f, charPath)
                 charPath.computeBounds(charBounds, true)
 
@@ -1738,14 +1787,9 @@ internal class LockscreenClockCustomHooks(
                     targetH >= minAxisHeight && abs(charBounds.height() * customScaleY - targetH) > 4f
                 ) {
                     val errRatio = targetH / (charBounds.height() * customScaleY)
-                    val refined = (chosenHght * errRatio).coerceIn(hghtMin, baseHght)
+                    val refined = (chosenHght * errRatio).coerceIn(shortestCoordinate, baseHght)
                     if (abs(refined - chosenHght) > 0.3f) {
-                        chosenHght = refined
-                        if (isCustomFont) {
-                            applyCustomFontVariation(paint, customFontAxes, weight, width, chosenHght)
-                        } else {
-                            invokeApplyFontVariation(applyVariationMethod, paintFirstInVariation, paint, weight, width, chosenHght)
-                        }
+                        invokeApplyFontVariation(applyVariationMethod, paintFirstInVariation, paint, weight, width, refined)
                         charPath.reset()
                         paint.getTextPath(text, idx, idx + 1, 0f, 0f, charPath)
                         charPath.computeBounds(charBounds, true)
@@ -1783,7 +1827,7 @@ internal class LockscreenClockCustomHooks(
                     // Only apply gentle corrective scaleY if targetH fell below hghtMin (or for static fonts)
                     val scaleY = if (supportsHghtAxis) {
                         if (ratio < 0.97f) ratio.coerceIn(0.72f, 1f)
-                        else if (ratio > 1.03f) ratio.coerceIn(1f, 1.06f)
+                        else if (!isCustomFont && ratio > 1.03f) ratio.coerceIn(1f, 1.06f)
                         else 1f
                     } else {
                         ratio.coerceIn(0.68f, 1f)
@@ -2724,7 +2768,7 @@ internal class LockscreenClockCustomHooks(
         }
         if (axes.hasHeightAxis) {
             val clamped = height.coerceIn(axes.heightMin, axes.heightMax)
-            parts.add(String.format(Locale.US, "'HGHT' %.2f", clamped))
+            parts.add(String.format(Locale.US, "'%s' %.2f", axes.heightAxisTag, clamped))
         }
         val setting = if (parts.isEmpty()) null else parts.joinToString(", ")
         applyVariationStringToPaint(paint, setting)

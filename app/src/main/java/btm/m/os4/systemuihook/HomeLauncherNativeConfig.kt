@@ -15,10 +15,13 @@ internal fun buildHomeLauncherBlob(
     multiSplitEnabled: Boolean = false,
     fullGlass: HomeGlassNativeSettings? = null,
     widgets: WidgetSettings = WidgetSettings(),
+    folderBackgroundEnabled: Boolean = false,
+    folderBackgroundRadius: Int = 0,
 ): ByteArray {
     require(clearMode in 0..2)
     require(folderColumns in 0..15)
     require(folderRowSpacing in -20..80)
+    require(folderBackgroundRadius in -64..96)
     val features = buildList {
         if (clearMode != 0) add(if (clearMode == 1) 18 else 9)
         if (folderColumns != 0) add(16)
@@ -81,6 +84,11 @@ internal fun buildHomeLauncherBlob(
             u32(if (record.enabled) 1 else 0)
             record.values.forEach(::u32)
         }
+    }
+    if (folderBackgroundEnabled) {
+        u32(0x47424648) // HFBG
+        u32(2)
+        u32(folderBackgroundRadius)
     }
     u32(0x47444957) // WIDG: independent widget capabilities.
     u32(1)

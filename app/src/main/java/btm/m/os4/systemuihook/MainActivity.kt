@@ -10,6 +10,7 @@ import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterSetting
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationExpansionSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationRefractionSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationShortcutsSettingsStore
+import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationWidgetSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationBottomOffsetSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettings
@@ -1220,6 +1221,7 @@ private fun Root(
         val previousHomeRecentsSettings = homeRecentsStore.settings
         val previousHomeMultiSplitSettings = homeMultiSplitStore.settings
         val previousHomeFolderSettings = homeFolderStore.settings
+        val previousHomeFolderBackground = HomeFolderBackgroundSettingsStore(context).settings
         val previousHomeMaterialSettings = homeMaterialStore.settings
         runCatching {
             ModulePresetCodec.importBytes(context, service, payload)
@@ -1274,6 +1276,9 @@ private fun Root(
                 markRestartTargets(setOf(ScopeApplication.SUBSCREEN_CENTER))
             }
             if (previousDockSettings != dockSettings) markRestartTargets(setOf(ScopeApplication.DESKTOP))
+            if (previousHomeFolderBackground != readHomeFolderBackground(preferences)) {
+                markRestartTargets(setOf(ScopeApplication.DESKTOP))
+            }
             if (previousHomeRecentsSettings != homeRecentsSettings || previousHomeMultiSplitSettings != homeMultiSplitSettings || previousHomeFolderSettings != homeFolderSettings || previousHomeMaterialSettings != homeMaterialSettings) {
                 markRestartTargets(setOf(ScopeApplication.DESKTOP))
             }
@@ -1411,6 +1416,7 @@ private fun Root(
                 ControlCenterFocusModeSettingsStore(context).syncRemote(it)
                 IosNotificationBottomOffsetSettingsStore(context).syncRemote(it)
                 IosNotificationExpansionSettingsStore(context).syncRemote(it)
+                IosNotificationWidgetSettingsStore(context).syncRemote(it)
                 IosNotificationRefractionSettingsStore(context).syncRemote(it)
                 ControlCenterCarrierSettingsStore(context).syncRemote(it)
                 ControlCenterClockSettingsStore(context).syncRemote(it)
@@ -1423,7 +1429,9 @@ private fun Root(
                 LockscreenClockCustomSettingsStore(context).syncRemote(it)
                 LockscreenWidgetExtendedSettingsStore(context).syncRemote(it)
                 LockscreenWidgetGlassSettingsStore(context).syncRemote(it)
+                LockscreenWidgetBackgroundShapeStore(context).syncRemote(it)
                 musicStore.syncRemote(it)
+                HomeFolderBackgroundSettingsStore(context).syncRemote(it)
                 HomeGlassSettingsStore(context).syncRemote(it)
                 dockStore.syncRemote(it)
                 homeRecentsStore.syncRemote(it)
@@ -4656,6 +4664,7 @@ private fun Desktop(
         }
         item {
             Group(tr("文件夹", "文件夹")) {
+                HomeFolderBackgroundPreference(LocalDesktopSettingsChanged.current)
                 val columns = listOf(0, 4, 5, 6, HOME_FOLDER_CUSTOM_COLUMNS)
                 OverlayDropdownPreference(
                     title = tr("自定义文件夹列数", "自定义文件夹列数"),
@@ -7219,6 +7228,8 @@ private fun IosNotificationCenterPage(
     val shortcutStore = remember(context) { IosNotificationShortcutsSettingsStore(context) }
     var showLockscreenShortcuts by remember { mutableStateOf(shortcutStore.enabled) }
     var shortcutOffsetDp by remember { mutableIntStateOf(shortcutStore.bottomOffsetDp) }
+    val widgetStore = remember(context) { IosNotificationWidgetSettingsStore(context) }
+    var showLockscreenWidget by remember { mutableStateOf(widgetStore.enabled) }
     val layoutStore = remember(context) { IosNotificationLayoutSettingsStore(context) }
     var headerGapDp by remember { mutableIntStateOf(layoutStore.headerGapDp) }
     LaunchedEffect(service) {
@@ -7228,6 +7239,7 @@ private fun IosNotificationCenterPage(
         service?.let(headerStore::syncRemote)
         service?.let(offsetStore::syncRemote)
         service?.let(shortcutStore::syncRemote)
+        service?.let(widgetStore::syncRemote)
         service?.let(layoutStore::syncRemote)
         iosSettings = iosStore.settings
         stagedExpansion = expansionStore.enabled
@@ -7236,6 +7248,7 @@ private fun IosNotificationCenterPage(
         offsetDp = offsetStore.offsetDp
         showLockscreenShortcuts = shortcutStore.enabled
         shortcutOffsetDp = shortcutStore.bottomOffsetDp
+        showLockscreenWidget = widgetStore.enabled
         headerGapDp = layoutStore.headerGapDp
     }
     AppPage(tr("iosNotificationCenter", "iOS 风格通知中心"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER)) { p, scroll ->
@@ -7270,6 +7283,15 @@ private fun IosNotificationCenterPage(
                         },
                     )
                     if (iosSettings.enabled) {
+                        SwitchPreference(
+                            title = tr("iosNotificationWidgets", "显示锁屏小组件"),
+                            summary = tr("iosNotificationWidgetsSummary", "显示已启用的锁屏小组件，并跟随锁屏上的布局和样式。"),
+                            checked = showLockscreenWidget,
+                            onCheckedChange = { enabled ->
+                                widgetStore.update(service, enabled)
+                                showLockscreenWidget = widgetStore.enabled
+                            },
+                        )
                         OverlayDropdownPreference(
                             title = tr("iosNotificationWallpaper", "通知中心壁纸来源"),
                             items = listOf(
@@ -10774,7 +10796,12 @@ private fun Control(back: () -> Unit) {
                         ParameterIntSlide(tr("顶部控制按钮圆角", "顶部控制按钮圆角"), settings.topButtons, -40..80, " dp", defaultValue = 0) { save(settings.copy(topButtons = it)) }
                         ParameterIntSlide(tr("媒体卡片圆角", "媒体卡片圆角"), settings.mediaCard, -40..80, " dp", defaultValue = 0) { save(settings.copy(mediaCard = it)) }
                         ParameterIntSlide(tr("音量 / 亮度条圆角", "音量 / 亮度条圆角"), settings.sliders, -40..80, " dp", defaultValue = 0) { save(settings.copy(sliders = it)) }
-                        ParameterIntSlide(tr("圆形按钮圆角", "圆形按钮圆角"), settings.smallButtons, -40..80, " dp", defaultValue = 0) { save(settings.copy(smallButtons = it)) }
+                        ParameterIntSlide(
+                            tr("圆形按钮圆角", "圆形按钮圆角"),
+                            settings.smallButtons,
+                            CC_SMALL_TILE_RADIUS_RANGE,
+                            defaultValue = 0,
+                        ) { save(settings.copy(smallButtons = it)) }
                         ParameterIntSlide(tr("融合台设备中心卡片圆角", "融合台设备中心卡片圆角"), settings.deviceCenter, -40..80, " dp", defaultValue = 0) { save(settings.copy(deviceCenter = it)) }
                         ParameterIntSlide(tr("展开面板圆角", "展开面板圆角"), settings.expandedPanel, -40..80, " dp", defaultValue = 0) { save(settings.copy(expandedPanel = it)) }
                     }
@@ -12523,7 +12550,7 @@ private enum class LockscreenWidgetEditorKind {
     SCHEDULE, HUMIDITY, AQI, FEELS_LIKE, WIND, STAND, ALARM,
     UV_INDEX, RAIN_PROB, PRESSURE, BATTERY_RING, BATTERY_TEMP, BLUETOOTH_BATTERY,
     WORLD_CLOCK, CALENDAR_DATE, COUNTDOWN, CUSTOM_MEMO, SLEEP, ACTIVITY_RINGS,
-    SOUND_MODE, FLASHLIGHT,
+    SOUND_MODE, FLASHLIGHT, TALL,
 }
 
 private fun lockscreenWidgetEditorItems() = listOf(
@@ -12557,7 +12584,10 @@ private fun lockscreenWidgetEditorItems() = listOf(
     LockscreenWidgetEditorItem(LockscreenWidgetIds.SIGNATURE, LOCKSCREEN_WIDGET_ITEM_SIGNATURE, tr("签名", "签名"), LockscreenWidgetEditorKind.SIGNATURE, wide = true),
     LockscreenWidgetEditorItem(LockscreenWidgetIds.SOUND_MODE, 0, tr("lockscreenWidgetSoundMode", "声音模式"), LockscreenWidgetEditorKind.SOUND_MODE),
     LockscreenWidgetEditorItem(LockscreenWidgetIds.FLASHLIGHT, 0, tr("lockscreenWidgetFlashlight", "手电筒"), LockscreenWidgetEditorKind.FLASHLIGHT),
-)
+) + LockscreenTallWidget.entries.map { widget ->
+    LockscreenWidgetEditorItem(widget.id, 0, widget.title(), LockscreenWidgetEditorKind.TALL,
+        wide = widget.wide, category = widget.category)
+}
 
 private fun lockscreenWidgetEffectiveSummary(
     legacyMask: Int,
@@ -12724,11 +12754,15 @@ private fun LockscreenWidgetBackgroundSettings(
     val changed = LocalNotificationSettingsChanged.current
     val context = LocalContext.current
     val store = remember(context) { LockscreenWidgetGlassSettingsStore(context) }
+    val shapeStore = remember(context) { LockscreenWidgetBackgroundShapeStore(context) }
     val service by HookApplication.service.collectAsStateWithLifecycle()
     var glassState by remember(store) { mutableStateOf(store.read()) }
-    LaunchedEffect(store, service) {
+    var backgroundShape by remember(shapeStore) { mutableStateOf(shapeStore.read()) }
+    LaunchedEffect(store, shapeStore, service) {
         service?.let(store::syncRemote)
+        service?.let(shapeStore::syncRemote)
         glassState = store.read()
+        backgroundShape = shapeStore.read()
     }
     fun updateGlass(transform: (LockscreenWidgetGlassSettings) -> LockscreenWidgetGlassSettings) {
         glassState = store.update(service, transform)
@@ -12756,6 +12790,22 @@ private fun LockscreenWidgetBackgroundSettings(
                                 ),
                             )
                         }
+                    },
+                )
+                OverlayDropdownPreference(
+                    title = tr("背景形状", "背景形状"),
+                    items = LockscreenWidgetBackgroundShape.entries.map { shape ->
+                        when (shape) {
+                            LockscreenWidgetBackgroundShape.CAPSULE -> tr("胶囊", "胶囊")
+                            LockscreenWidgetBackgroundShape.SMALL_RADIUS -> tr("小圆角", "小圆角")
+                            LockscreenWidgetBackgroundShape.LARGE_RADIUS -> tr("大圆角", "大圆角")
+                        }
+                    },
+                    selectedIndex = backgroundShape.ordinal,
+                    onSelectedIndexChange = { index ->
+                        val shape = LockscreenWidgetBackgroundShape.entries[index]
+                        shapeStore.update(service, shape)
+                        backgroundShape = shape
                     },
                 )
             }
@@ -12841,12 +12891,16 @@ private fun LockscreenWidgetEditor(
     val context = LocalContext.current
     val service by HookApplication.service.collectAsStateWithLifecycle()
     val extStore = remember(context) { LockscreenWidgetExtendedSettingsStore(context) }
+    val shapeStore = remember(context) { LockscreenWidgetBackgroundShapeStore(context) }
     var extSettings by remember { mutableStateOf(extStore.settings) }
+    var backgroundShape by remember(shapeStore) { mutableStateOf(shapeStore.read()) }
     var selectedCategory by remember { mutableStateOf(LockscreenWidgetCategory.ALL) }
     LaunchedEffect(service) {
         service?.let {
             extStore.syncRemote(it)
             extSettings = extStore.settings
+            shapeStore.syncRemote(it)
+            backgroundShape = shapeStore.read()
         }
     }
     fun updateExt(transform: (LockscreenWidgetExtendedSettings) -> LockscreenWidgetExtendedSettings) {
@@ -12878,6 +12932,7 @@ private fun LockscreenWidgetEditor(
         lockscreenWidgetItemsInOrder(settings.lockscreenWidgetItems, settings.lockscreenWidgetOrder, extSettings)
     }
     val selectedIds = remember(selectedItems) { selectedItems.map(LockscreenWidgetEditorItem::id) }
+    val selectedGrid = remember(selectedIds) { checkNotNull(packLockscreenWidgets(selectedIds)) }
     val usedSlots = remember(selectedIds) { selectedIds.sumOf(LockscreenWidgetIds::slotCost) }
     val customPreview by produceState<Bitmap?>(
         initialValue = null,
@@ -12967,7 +13022,7 @@ private fun LockscreenWidgetEditor(
             Toast.makeText(context, tr("当前布局已达到组件上限", "当前布局已达到组件上限"), Toast.LENGTH_SHORT).show()
             return
         }
-        if (enabled && item.id == LockscreenWidgetIds.SCHEDULE) {
+        if (enabled && (item.id == LockscreenWidgetIds.SCHEDULE || item.id == LockscreenTallWidget.AGENDA.id)) {
             requestCalendarPermissionIfNeeded()
         }
         val nextIds = if (enabled) {
@@ -13026,8 +13081,6 @@ private fun LockscreenWidgetEditor(
                         )
                     }
                 }
-                // The selected strip is clipped by the preview card, so a drag cannot draw
-                // outside the preview area. The editor limit guarantees it remains one row.
                 Box(Modifier.matchParentSize().clip(RoundedCornerShape(22.5.dp))) {
                     if (extSettings.followClockBottom) {
                         Column(
@@ -13045,7 +13098,60 @@ private fun LockscreenWidgetEditor(
                             )
                         }
                     }
-                    Row(
+                    val gridAlignment = if (extSettings.followClockBottom) Alignment.TopCenter else Alignment.BottomCenter
+                    val gridPadding = Modifier.align(gridAlignment).padding(
+                        top = if (extSettings.followClockBottom) 94.dp else 0.dp,
+                        bottom = if (extSettings.followClockBottom) 0.dp else 24.dp,
+                        start = 14.dp,
+                        end = 14.dp,
+                    )
+                    if (selectedGrid.rows == 2) {
+                        BoxWithConstraints(gridPadding.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                            val gap = LOCKSCREEN_WIDGET_GRID_GAP_DP.dp
+                            val cellHeight = LOCKSCREEN_WIDGET_CELL_DP.dp
+                            val cellWidth = minOf(cellHeight, (maxWidth - gap * (selectedGrid.columns - 1)) / selectedGrid.columns)
+                            val pitch = cellWidth + gap
+                            Box(Modifier.size(cellWidth * selectedGrid.columns + gap * (selectedGrid.columns - 1), selectedGrid.heightDp.dp)) {
+                                selectedGrid.placements.forEach { placement ->
+                                    val item = selectedItems.first { it.id == placement.id }
+                                    key(item.id) {
+                                        Box(Modifier.absoluteOffset(pitch * placement.column, (cellHeight + gap) * placement.row)) {
+                                            LockscreenWidgetPreviewTile(
+                                                item = item,
+                                                removable = true,
+                                                onRemove = { setItem(item, false) },
+                                                backdrop = previewBackdrop,
+                                                glassTint = previewTint,
+                                                signatureType = settings.lockscreenWidgetSignatureType,
+                                                signatureColor = settings.lockscreenWidgetSignatureColor,
+                                                signatureScale = settings.lockscreenWidgetSignatureScale,
+                                                signatureBackground = settings.lockscreenWidgetSignatureBackground,
+                                                extSettings = extSettings,
+                                                backgroundShape = backgroundShape,
+                                                tileSize = DpSize(
+                                                    cellWidth * placement.columns + gap * (placement.columns - 1),
+                                                    cellHeight * placement.rows + gap * (placement.rows - 1),
+                                                ),
+                                                gridPitch = pitch,
+                                                onGridMove = { dx, dy ->
+                                                    if (kotlin.math.abs(dx) >= .5f || kotlin.math.abs(dy) >= .5f) {
+                                                        val x = placement.column + placement.columns / 2f + dx
+                                                        val y = placement.row + placement.rows / 2f + dy * (pitch / (cellHeight + gap))
+                                                        val destination = selectedGrid.placements.minBy { target ->
+                                                            val tx = target.column + target.columns / 2f - x
+                                                            val ty = target.row + target.rows / 2f - y
+                                                            tx * tx + ty * ty
+                                                        }
+                                                        moveItem(item, selectedIds.indexOf(destination.id) - selectedIds.indexOf(item.id))
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else Row(
                         modifier = Modifier
                             .align(if (extSettings.followClockBottom) Alignment.TopCenter else Alignment.BottomCenter)
                             .padding(
@@ -13078,6 +13184,7 @@ private fun LockscreenWidgetEditor(
                                             signatureScale = settings.lockscreenWidgetSignatureScale,
                                             signatureBackground = settings.lockscreenWidgetSignatureBackground,
                                             extSettings = extSettings,
+                                            backgroundShape = backgroundShape,
                                         )
                                     }
                                 }
@@ -13091,7 +13198,7 @@ private fun LockscreenWidgetEditor(
                 usedSlots = usedSlots,
                 selectedIds = selectedIds,
                 onApplyPreset = { presetIds ->
-                    if (LockscreenWidgetIds.SCHEDULE in presetIds) {
+                    if (LockscreenWidgetIds.SCHEDULE in presetIds || LockscreenTallWidget.AGENDA.id in presetIds) {
                         requestCalendarPermissionIfNeeded()
                     }
                     commitSelection(presetIds)
@@ -13151,6 +13258,7 @@ private fun LockscreenWidgetEditor(
                                                 signatureScale = settings.lockscreenWidgetSignatureScale,
                                                 signatureBackground = settings.lockscreenWidgetSignatureBackground,
                                                 extSettings = extSettings,
+                                                backgroundShape = backgroundShape,
                                             )
                                             Text(
                                                 text = item.title,
@@ -13170,7 +13278,7 @@ private fun LockscreenWidgetEditor(
                 }
             }
         }
-        if (LockscreenWidgetIds.WORLD_CLOCK in selectedIds ||
+        if (LockscreenWidgetIds.WORLD_CLOCK in selectedIds || LockscreenTallWidget.CLOCK.id in selectedIds ||
             LockscreenWidgetIds.COUNTDOWN in selectedIds ||
             LockscreenWidgetIds.CUSTOM_MEMO in selectedIds
         ) {
@@ -13268,8 +13376,15 @@ private fun LockscreenWidgetPreviewTile(
     signatureScale: Int = 100,
     signatureBackground: Boolean = true,
     extSettings: LockscreenWidgetExtendedSettings = LockscreenWidgetExtendedSettings(),
+    backgroundShape: LockscreenWidgetBackgroundShape = LockscreenWidgetBackgroundShape.CAPSULE,
+    tileSize: DpSize? = null,
+    onGridMove: ((Float, Float) -> Unit)? = null,
+    gridPitch: Dp = 72.dp,
 ) {
     var dragOffset by remember(item.id) { mutableFloatStateOf(0f) }
+    var dragOffsetY by remember(item.id) { mutableFloatStateOf(0f) }
+    val latestMove by rememberUpdatedState(onMove)
+    val latestGridMove by rememberUpdatedState(onGridMove)
     val animationScope = rememberCoroutineScope()
     val dragFeedback = remember(animationScope) {
         DampedDragAnimation(
@@ -13295,43 +13410,51 @@ private fun LockscreenWidgetPreviewTile(
         }
     }
     val circleSize = if (compact) 56.dp else 64.dp
-    val width = when {
+    val tall = LockscreenTallWidget.find(item.id)
+    val width = tileSize?.width ?: when {
         item.kind == LockscreenWidgetEditorKind.DETAIL_WEATHER ||
             item.kind == LockscreenWidgetEditorKind.DETAIL_BATTERY -> if (removable) 151.dp else 142.dp
         item.wide -> 142.dp
         else -> circleSize
     }
-    val height = when {
+    val height = tileSize?.height ?: when {
+        tall != null -> 136.dp
         item.wide -> 64.dp
         else -> circleSize
     }
     val shape = when {
-        !item.wide -> CircleShape
         !item.surface && (item.kind == LockscreenWidgetEditorKind.DETAIL_WEATHER ||
             item.kind == LockscreenWidgetEditorKind.DETAIL_BATTERY) -> RoundedCornerShape(18.dp)
-        else -> RoundedCornerShape(32.dp)
+        else -> backgroundShape.previewShape()
     }
     val showSurface = item.surface &&
         (item.kind != LockscreenWidgetEditorKind.SIGNATURE || signatureBackground)
-    val interactionModifier = if (onMove == null) {
+    val interactionModifier = if (onMove == null && onGridMove == null) {
         Modifier.clickable { onAdd?.invoke() }
     } else {
-        Modifier.pointerInput(item.id) {
+        Modifier.pointerInput(item.id, onGridMove != null, gridPitch) {
             detectDragGestures(
-                onDragStart = { dragOffset = 0f },
+                onDragStart = { dragOffset = 0f; dragOffsetY = 0f },
                 onDrag = { change, amount ->
                     change.consume()
-                    dragOffset = (dragOffset + amount.x).coerceIn(-96.dp.toPx(), 96.dp.toPx())
+                    val limit = if (onGridMove != null) 3f * gridPitch.toPx() else 96.dp.toPx()
+                    dragOffset = (dragOffset + amount.x).coerceIn(-limit, limit)
+                    if (onGridMove != null) dragOffsetY = (dragOffsetY + amount.y).coerceIn(-gridPitch.toPx(), gridPitch.toPx())
                 },
                 onDragEnd = {
-                    onMove((dragOffset / 64.dp.toPx()).roundToInt())
+                    if (onGridMove != null) {
+                        latestGridMove?.invoke(dragOffset / gridPitch.toPx(), dragOffsetY / gridPitch.toPx())
+                    } else {
+                        latestMove?.invoke((dragOffset / 64.dp.toPx()).roundToInt())
+                    }
                     dragOffset = 0f
+                    dragOffsetY = 0f
                 },
-                onDragCancel = { dragOffset = 0f },
+                onDragCancel = { dragOffset = 0f; dragOffsetY = 0f },
             )
         }
     }
-    Box(Modifier.graphicsLayer { translationX = dragOffset }) {
+    Box(Modifier.graphicsLayer { translationX = dragOffset; translationY = dragOffsetY }) {
         Box(
             modifier = Modifier
                 .size(width, height)
@@ -13367,11 +13490,15 @@ private fun LockscreenWidgetPreviewTile(
                     }
                 ),
         ) {
-            LockscreenWidgetPreviewContent(
+            if (tall != null) {
+                LockscreenTallWidgetPreview(tall, contentColor, Modifier.matchParentSize()
+                    .padding(horizontal = backgroundShape.contentInsetDp(item.wide).dp))
+            } else LockscreenWidgetPreviewContent(
                 item = item,
                 modifier = Modifier
                     .matchParentSize()
-                    .padding(horizontal = if (item.wide) 9.dp else 4.dp)
+                    .padding(horizontal = ((if (item.wide) 6 else 2) +
+                        if (showSurface) backgroundShape.contentInsetDp(item.wide) else 0).dp)
                     .then(
                         if (item.surface &&
                             (item.kind == LockscreenWidgetEditorKind.DETAIL_WEATHER ||

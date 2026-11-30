@@ -4,6 +4,7 @@ package btm.m.os4.systemuihook
 
 import android.content.Context
 import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationExpansionPreset
+import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationWidgetPreset
 import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationRefractionPreset
 import io.github.libxposed.service.XposedService
 import org.json.JSONArray
@@ -100,6 +101,7 @@ object ModulePresetCodec {
                 completeCcTileLayoutLandscapePreset(values)
                 completeControlCenterConnectivityWidgetPreset(values)
                 completeControlCenterTileSmoothingPreset(values)
+                completeControlCenterSmallTileRadiusPreset(values)
                 completeControlCenterMultiPagePreset(values)
                 completeControlCenterMediaBigCoverPreset(values)
                 completeControlCenterFocusModePreset(values)
@@ -113,8 +115,10 @@ object ModulePresetCodec {
                 completeMusicLockscreenWallpaperPreset(values)
                 completeMusicLockscreenCompactLyricsPreset(values)
                 completeIosNotificationExpansionPreset(values)
+                completeIosNotificationWidgetPreset(values)
                 completeIosNotificationRefractionPreset(values)
                 completeDockRevealPreset(values)
+                completeHomeFolderBackgroundPreset(values)
                 completeSidebarPreset(values)
                 completeSidebarAppearancePreset(values)
                 completeSidebarColumnSpacingPreset(values)
@@ -135,6 +139,7 @@ object ModulePresetCodec {
                 completeLockscreenClockCustomPreset(values)
                 completeLockscreenWidgetExtendedPreset(values)
                 completeLockscreenWidgetGlassPreset(values)
+                completeLockscreenWidgetBackgroundShapePreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
@@ -216,6 +221,7 @@ object ModulePresetCodec {
                 completeCcTileLayoutLandscapePreset(values)
                 completeControlCenterConnectivityWidgetPreset(values)
                 completeControlCenterTileSmoothingPreset(values)
+                completeControlCenterSmallTileRadiusPreset(values)
                 completeControlCenterMultiPagePreset(values)
                 completeControlCenterMediaBigCoverPreset(values)
                 completeControlCenterFocusModePreset(values)
@@ -229,8 +235,10 @@ object ModulePresetCodec {
                 completeMusicLockscreenWallpaperPreset(values)
                 completeMusicLockscreenCompactLyricsPreset(values)
                 completeIosNotificationExpansionPreset(values)
+                completeIosNotificationWidgetPreset(values)
                 completeIosNotificationRefractionPreset(values)
                 completeDockRevealPreset(values)
+                completeHomeFolderBackgroundPreset(values)
                 completeSidebarPreset(values)
                 completeSidebarAppearancePreset(values)
                 completeSidebarColumnSpacingPreset(values)
@@ -251,6 +259,7 @@ object ModulePresetCodec {
                 completeLockscreenClockCustomPreset(values)
                 completeLockscreenWidgetExtendedPreset(values)
                 completeLockscreenWidgetGlassPreset(values)
+                completeLockscreenWidgetBackgroundShapePreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
@@ -339,6 +348,7 @@ object ModulePresetCodec {
                 completeCcTileLayoutLandscapePreset(values)
                 completeControlCenterConnectivityWidgetPreset(values)
                 completeControlCenterTileSmoothingPreset(values)
+                completeControlCenterSmallTileRadiusPreset(values)
                 completeControlCenterMultiPagePreset(values)
                 completeControlCenterMediaBigCoverPreset(values)
                 completeControlCenterFocusModePreset(values)
@@ -352,8 +362,10 @@ object ModulePresetCodec {
                 completeMusicLockscreenWallpaperPreset(values)
                 completeMusicLockscreenCompactLyricsPreset(values)
                 completeIosNotificationExpansionPreset(values)
+                completeIosNotificationWidgetPreset(values)
                 completeIosNotificationRefractionPreset(values)
                 completeDockRevealPreset(values)
+                completeHomeFolderBackgroundPreset(values)
                 completeSidebarPreset(values)
                 completeSidebarAppearancePreset(values)
                 completeSidebarColumnSpacingPreset(values)
@@ -374,6 +386,7 @@ object ModulePresetCodec {
                 completeLockscreenClockCustomPreset(values)
                 completeLockscreenWidgetExtendedPreset(values)
                 completeLockscreenWidgetGlassPreset(values)
+                completeLockscreenWidgetBackgroundShapePreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false

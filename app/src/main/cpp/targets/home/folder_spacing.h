@@ -20,6 +20,37 @@ inline uint32_t word(std::span<const std::byte> bytes, size_t offset) {
     return value;
 }
 
+struct LauncherConfigTail {
+    size_t core_size;
+    uint32_t widgets = 0;
+    bool folder_background = false;
+    int32_t folder_background_radius = 0;
+};
+
+inline LauncherConfigTail read_launcher_config_tail(std::span<const std::byte> bytes) {
+    LauncherConfigTail tail{bytes.size()};
+    if (bytes.size() < 264 || word(bytes, 0) != 0x46435048 || word(bytes, 4) != 18) return tail;
+    const uint32_t count = word(bytes, 12);
+    if (count > 64) return tail;
+    const size_t core = 252 + size_t(count) * 4;
+    const size_t widget = bytes.size() - 12;
+    if (word(bytes, widget) != 0x47444957 || word(bytes, widget + 4) != 1
+        || word(bytes, widget + 8) > 7) return tail;
+    tail.widgets = word(bytes, widget + 8);
+    const size_t background = widget - 12;
+    const uint32_t version = word(bytes, background + 4);
+    const int32_t value = static_cast<int32_t>(word(bytes, background + 8));
+    if ((background == core || background == core + 136) && word(bytes, background) == 0x47424648
+        && ((version == 1 && value == 1) || (version == 2 && value >= -64 && value <= 96))) {
+        tail.core_size = background;
+        tail.folder_background = true;
+        tail.folder_background_radius = version == 2 ? value : 0;
+    } else {
+        tail.core_size = widget;
+    }
+    return tail;
+}
+
 struct Settings {
     bool enabled = false;
     int value = 0;

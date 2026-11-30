@@ -30,7 +30,10 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.WeakHashMap;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
+import btm.m.os4.systemuihook.LockscreenWidgetController;
 import btm.m.os4.systemuihook.hypermusiccover.Xp;
 
 /** Hosts a second OEM keyguard clock in the unlocked notification panel. */
@@ -42,6 +45,9 @@ public final class IosNotificationCenterPresentation {
     private static FrameLayout panel;
     private static FrameLayout host;
     private static View clock;
+    private static BooleanSupplier lockscreenWidgetsEnabled = () -> false;
+    private static Function<ViewGroup, LockscreenWidgetController> lockscreenWidgetFactory;
+    private static LockscreenWidgetController lockscreenWidgets;
     private static View clockInfo;
     private static View clockAnimation;
     private static float clockInfoOffset;
@@ -803,6 +809,7 @@ public final class IosNotificationCenterPresentation {
         // Notification avoidance can update the face rect and hide the depth-region minute
         // again. Repair after those writes, including builds without the depth callback hook.
         ensureHostedClockMinuteVisible();
+        syncLockscreenWidgets();
     }
 
     private static void hideNativeHeader() {
@@ -1349,7 +1356,7 @@ public final class IosNotificationCenterPresentation {
                     "time_minute_right", "current_time_minute_style1", "time_below_view_minute1",
                     "time_below_view_minute2", "tv_minute", "hour_view", "hour1", "hour2",
                     "time_hour", "time_hour_left", "time_hour_right",
-                    "current_time_hour_style1", "tv_hour", "colon_view"};
+                    "current_time_hour_style1", "tv_hour"};
             for (String name : names) {
                 View minute = findDescendantByEntryName(clock, name);
                 if (minute != null && !hostedClockMinuteViews.contains(minute)) {
@@ -1367,7 +1374,7 @@ public final class IosNotificationCenterPresentation {
         if (!(face instanceof View) || !isHostedClockView((View) face)
                 || host == null || progress <= 0f) return;
         // The known all-in-one faces expose these getters independently of resource tables.
-        for (String getter : new String[]{"getMHourView", "getMMinuteView", "getMColonView"}) {
+        for (String getter : new String[]{"getMHourView", "getMMinuteView"}) {
             try {
                 Object glyph = Xp.callMethod(face, getter);
                 if (glyph instanceof View) showHostedClockGlyph((View) glyph);
@@ -1379,8 +1386,9 @@ public final class IosNotificationCenterPresentation {
         Class<?> type = Class.forName("com.miui.clock.module.ClockViewType", false,
                 clock.getClass().getClassLoader());
         Method getter = face.getClass().getMethod("getIClockView", type);
-        for (String name : new String[]{"FULL_HOUR", "FULL_MINUTE", "FULL_COLON",
-                "HOUR1", "HOUR2", "MIN1", "MIN2", "COLON1", "COLON2"}) {
+        // The OEM independently controls the separator for single- and double-row styles.
+        for (String name : new String[]{"FULL_HOUR", "FULL_MINUTE",
+                "HOUR1", "HOUR2", "MIN1", "MIN2"}) {
             try {
                 Object candidate = getter.invoke(face, type.getField(name).get(null));
                 // Unsupported slots may return ALL_VIEW. Do not force that whole face visible.
@@ -1912,6 +1920,7 @@ public final class IosNotificationCenterPresentation {
     }
 
     private static void restoreTransientPresentationState() {
+        releaseLockscreenWidgets();
         IosNotificationEntryState.clear();
         IosNotificationShortcutHost.restore();
         IosNotificationExitState.clear();
@@ -2015,6 +2024,67 @@ public final class IosNotificationCenterPresentation {
                         && panel.getResources().getConfiguration().orientation
                         != Configuration.ORIENTATION_LANDSCAPE
                         && isActive() && !isKeyguardLocked());
+    }
+
+    public static void configureLockscreenWidgets(BooleanSupplier enabled,
+            Function<ViewGroup, LockscreenWidgetController> factory) {
+        lockscreenWidgetFactory = factory;
+        lockscreenWidgetsEnabled = enabled;
+    }
+
+    public static void invalidateLockscreenWidgets() {
+        if (isActive()) host.invalidate();
+    }
+
+    private static void syncLockscreenWidgets() {
+        if (!lockscreenWidgetsEnabled.getAsBoolean() || !isActive() || isKeyguardLocked()) {
+            releaseLockscreenWidgets();
+            return;
+        }
+        if (lockscreenWidgets == null) lockscreenWidgets = lockscreenWidgetFactory.apply(host);
+        int[] hostPoint = ROOT_POINT;
+        host.getLocationInWindow(hostPoint);
+        float shortcutCenter = IosNotificationShortcutHost.centerYInWindow();
+        if (Float.isNaN(shortcutCenter)) {
+            WindowInsets insets = host.getRootWindowInsets();
+            int navigationBottom = insets == null ? 0 : insets.getInsetsIgnoringVisibility(
+                    WindowInsets.Type.navigationBars()).bottom;
+            shortcutCenter = hostPoint[1] + host.getHeight() - navigationBottom - dp(62);
+        }
+        float clockBottom = 0f;
+        if (lockscreenWidgets.followsClockInNotificationCenter()) {
+            Object bottom = Xp.tryCallMethod(clock, "getClockBottom");
+            clockBottom = bottom instanceof Number ? ((Number) bottom).floatValue() : 0f;
+            if (clockBottom > 0f) {
+                clock.getLocationInWindow(CLOCK_POINT);
+                clockBottom = CLOCK_POINT[1] - hostPoint[1] + clockBottom * clock.getScaleY();
+            }
+            Object controller = Xp.tryGetObjectField(clock, "mMiuiClockController");
+            Object face = controller == null ? null : Xp.tryGetObjectField(controller, "mClockView");
+            Object rect = face == null ? null : Xp.tryCallMethod(face, "getMClockViewRect");
+            if (face instanceof View && rect instanceof Rect && !((Rect) rect).isEmpty()) {
+                ((View) face).getLocationInWindow(CLOCK_POINT);
+                clockBottom = Math.max(clockBottom, CLOCK_POINT[1] - hostPoint[1]
+                        + ((Rect) rect).bottom * clock.getScaleY());
+            }
+        }
+        float notificationTop = Float.POSITIVE_INFINITY;
+        if (!landscapeLayout && lockscreenWidgets.avoidNotificationsInNotificationCenter()) {
+            float firstTop = firstNotificationTop(stack, hostPoint);
+            if (!Float.isNaN(firstTop)) notificationTop = firstTop;
+            if (notificationHeaderHasContent && notificationHeaderBar != null) {
+                notificationHeaderBar.getLocationInWindow(HEADER_POINT);
+                notificationTop = Math.min(notificationTop, HEADER_POINT[1] - hostPoint[1]);
+            }
+        }
+        lockscreenWidgets.positionInNotificationCenter(clockBottom,
+                shortcutCenter - hostPoint[1], notificationTop);
+    }
+
+    private static void releaseLockscreenWidgets() {
+        if (lockscreenWidgets == null) return;
+        lockscreenWidgets.destroy();
+        lockscreenWidgets = null;
     }
 
     private static View byId(View root, String name) {

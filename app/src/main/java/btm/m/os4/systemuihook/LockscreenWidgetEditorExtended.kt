@@ -164,13 +164,13 @@ internal fun LockscreenWidgetSlotAndPresetCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = tr("lockscreenWidgetSlotUsage", "已用 %d / 4 格").format(usedSlots),
+                    text = tr("lockscreenWidgetSlotUsage", "已用 %d / 8 格").format(usedSlots),
                     style = MiuixTheme.textStyles.body1,
                     fontWeight = FontWeight.SemiBold,
                     color = MiuixTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = tr("lockscreenWidgetReorderHint", "拖动可排序 · 宽组件占 2 格"),
+                    text = tr("lockscreenWidgetReorderHint", "拖动排序 · 最多两排"),
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
@@ -686,7 +686,7 @@ internal fun LockscreenWidgetExtendedConfigCards(
     var showMemoContentDialog by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        if (LockscreenWidgetIds.WORLD_CLOCK in selectedIds) {
+        if (LockscreenWidgetIds.WORLD_CLOCK in selectedIds || LockscreenTallWidget.CLOCK.id in selectedIds) {
             val lang = Locale.getDefault().language.lowercase(Locale.ROOT)
             val cityLabels = WORLD_CLOCK_CITY_OPTIONS.map { opt ->
                 val name = when (lang) {

@@ -1142,6 +1142,7 @@ class HyperSystemUiModule : XposedModule() {
                 val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
                 syncHomeRecentsNativeConfig(
                     param, readHomeRecentsSettings(preferences), readHomeFolderSettings(preferences), readHomeMaterialSettings(preferences), readHomeNativeDockSettings(preferences), readHomeMultiSplitSettings(preferences), resolveHomeGlassNativeSettings(preferences), readWidgetSettings(preferences),
+                    folderBackground = readHomeFolderBackground(preferences),
                 )
             }.onFailure { error ->
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not sync native desktop recents config", error)
@@ -6517,6 +6518,13 @@ class HyperSystemUiModule : XposedModule() {
         preferences: SharedPreferences,
     ) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
+        val widgetRuntime = btm.m.os4.systemuihook.newnotificationcenter.IosNotificationWidgetRuntime(preferences) {
+            btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.invalidateLockscreenWidgets()
+        }
+        btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.configureLockscreenWidgets(
+            widgetRuntime::enabled,
+            { host -> createLockscreenWidgetController(host, null, null, preferences, classLoader) },
+        )
         runCatching {
             val controllerClass = classLoader.loadClass(MIUI_SHORTCUT_CONTROLLER_CLASS)
             val shortcutMethods = controllerClass.declaredMethods
@@ -7059,31 +7067,40 @@ class HyperSystemUiModule : XposedModule() {
         }
         if (old == null) {
             synchronized(lockscreenWidgetControllers) {
-                lockscreenWidgetControllers[parent] = LockscreenWidgetController(
-                    host = parent,
-                    leftShortcut = left,
-                    rightShortcut = right,
-                    preferences = preferences,
-                    classLoader = classLoader,
-                    applyBatteryTrackMaterial = { view ->
-                        runCatching {
-                            applyLockscreenWidgetBatteryMaterial(view, preferences, classLoader)
-                        }.onFailure { error ->
-                            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not initialize lockscreen battery material", error)
-                        }
-                    },
-                    applyShortcutSurfaceMaterial = { view ->
-                        runCatching {
-                            applyLockscreenWidgetShortcutSurfaceMaterial(view, preferences, classLoader)
-                        }.onFailure { error ->
-                            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not initialize lockscreen widget surface material", error)
-                        }
-                    },
-                    clearShortcutSurfaceMaterial = ::clearLockscreenWidgetSurfaceMaterial,
-                )
+                lockscreenWidgetControllers[parent] =
+                    createLockscreenWidgetController(parent, left, right, preferences, classLoader)
             }
         }
     }
+
+    private fun createLockscreenWidgetController(
+        parent: ViewGroup,
+        left: View?,
+        right: View?,
+        preferences: SharedPreferences,
+        classLoader: ClassLoader,
+    ) = LockscreenWidgetController(
+        host = parent,
+        leftShortcut = left,
+        rightShortcut = right,
+        preferences = preferences,
+        classLoader = classLoader,
+        applyBatteryTrackMaterial = { view ->
+            runCatching {
+                applyLockscreenWidgetBatteryMaterial(view, preferences, classLoader)
+            }.onFailure { error ->
+                HookModuleLogger.log(this, Log.ERROR, TAG, "Could not initialize lockscreen battery material", error)
+            }
+        },
+        applyShortcutSurfaceMaterial = { view ->
+            runCatching {
+                applyLockscreenWidgetShortcutSurfaceMaterial(view, preferences, classLoader)
+            }.onFailure { error ->
+                HookModuleLogger.log(this, Log.ERROR, TAG, "Could not initialize lockscreen widget surface material", error)
+            }
+        },
+        clearShortcutSurfaceMaterial = ::clearLockscreenWidgetSurfaceMaterial,
+    )
 
     private fun scheduleLockscreenWidgetInstallation(
         root: View,
@@ -10892,7 +10909,6 @@ class HyperSystemUiModule : XposedModule() {
             SLIDER_VIEW_HOLDER_CLASS,
             BRIGHTNESS_PANEL_SLIDER_DELEGATE_CLASS,
             QS_ITEM_VIEW_HOLDER_CLASS,
-            "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView",
             "miui.systemui.controlcenter.panel.main.media.MediaPlayerController\$MediaPlayerViewHolder",
             SECONDARY_PANEL_CONTROLLER_BASE_CLASS,
             SECONDARY_VOLUME_PANEL_CLASS,
@@ -11834,7 +11850,6 @@ class HyperSystemUiModule : XposedModule() {
             SLIDER_VIEW_HOLDER_CLASS,
             BRIGHTNESS_PANEL_SLIDER_DELEGATE_CLASS -> hookUnifiedRadiusSetter(targetClass, "setOutlineRadius", 2, preferences)
             SECONDARY_VOLUME_PANEL_CLASS -> hookUnifiedRadiusSetter(targetClass, "getCornerRadius", 2, preferences)
-            "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView" -> hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 3, preferences)
             "miui.systemui.controlcenter.panel.main.media.MediaPlayerController\$MediaPlayerViewHolder" -> hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 1, preferences)
             SECONDARY_PANEL_CONTROLLER_BASE_CLASS -> {
                 hookUnifiedRadiusSetter(targetClass, "setContentBgRadius", 5, preferences)
@@ -11882,7 +11897,6 @@ class HyperSystemUiModule : XposedModule() {
         0 -> settings.topButtons
         1 -> settings.mediaCard
         2 -> settings.sliders
-        3 -> settings.smallButtons
         4 -> settings.deviceCenter
         else -> settings.expandedPanel
     }

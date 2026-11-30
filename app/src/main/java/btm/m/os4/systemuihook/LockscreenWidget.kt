@@ -56,7 +56,6 @@ internal fun readRoProductMarketName(): String {
 private const val MODULE_PACKAGE = "btm.m.os4.systemuihook"
 private const val CLOCK_DATA_UTILS_CLASS = "com.miui.clock.utils.DataUtils"
 private const val WIDGET_WIDTH_DP = 360f
-private const val WIDGET_HEIGHT_DP = 64f
 private const val WIDGET_PRESENTATION_POSITION_DURATION_MS = 360L
 private const val WIDGET_COMBINATION_TWO_HEIGHT_DP = 64f
 private const val WIDGET_VERTICAL_OFFSET_DP = 80f
@@ -288,6 +287,7 @@ private data class LockscreenWidgetData(
     val worldClock: WorldClockSnapshot,
     val calendarWeekday: String,
     val calendarDay: String,
+    val localTime: String,
     val countdown: CountdownSnapshot,
     val memoTitle: String,
     val memoContent: String,
@@ -400,6 +400,7 @@ private class LockscreenWidgetView(
     private val applyBatteryTrackMaterial: (View) -> Unit,
     private val applyShortcutSurfaceMaterial: (ImageView) -> Unit,
     private val clearShortcutSurfaceMaterial: (ImageView) -> Unit,
+    initialBackgroundShape: LockscreenWidgetBackgroundShape,
     private val foregroundColorProvider: () -> Int,
     private val signatureType: Int,
     private val signatureColor: Int,
@@ -407,6 +408,9 @@ private class LockscreenWidgetView(
     private val signatureBackground: Boolean,
 ) : FrameLayout(context) {
     private val widgetIdSet: Set<String> = widgetIds.toSet()
+    private val grid = checkNotNull(packLockscreenWidgets(widgetIds))
+    val layoutHeightDp: Int get() = grid.heightDp
+    private val tallWidgetViews = LinkedHashMap<LockscreenTallWidget, LockscreenTallWidgetView>()
     private val weatherIcon = ImageView(context)
     private val temperature = TextView(context)
     private val condition = TextView(context)
@@ -486,6 +490,8 @@ private class LockscreenWidgetView(
     private val flashlightIcon = ImageView(context)
     private val flashlightLabel = TextView(context)
     private val shortcutSurfaceLayers = ArrayList<ImageView>(5)
+    private val surfaceContentFrames = LinkedHashMap<FrameLayout, Boolean>()
+    private var backgroundShape = initialBackgroundShape
     private lateinit var batteryBar: FrameLayout
     private var batteryValue = 0
     private val density = resources.displayMetrics.density
@@ -610,13 +616,11 @@ private class LockscreenWidgetView(
             clipChildren = false
             clipToPadding = false
         }
-        addView(row, LayoutParams(-1, -1))
+        if (grid.rows == 1) addView(row, LayoutParams(-1, -1))
 
-        // The editor limits compositions to two long cards, one long card plus two circles,
-        // or four circles. Keep that same geometry in SystemUI.
         val selectedCount = widgetIds.size
         val longCount = widgetIds.count(LockscreenWidgetIds::isWide)
-        val surfaceHeight = if (selectedCount >= 4 && longCount == 0) 56 else 64
+        val surfaceHeight = if (grid.rows == 1 && selectedCount >= 4 && longCount == 0) 56 else 64
         val metricWidth = surfaceHeight
         val hasDetailedPair = selectedCount == 2 &&
             hasDetailedWeather && hasDetailedBattery
@@ -628,6 +632,7 @@ private class LockscreenWidgetView(
         val compactWeatherWidth = if (selectedCount >= 4) 122 else 142
         val detailedWidth = DETAILED_WIDGET_WIDTH_DP
         fun addSurface(surface: FrameLayout, width: Int) {
+            applySurfaceContentInset(surface, wide = width > surfaceHeight)
             row.addView(surface, LinearLayout.LayoutParams(dp(width), dp(surfaceHeight)).apply {
                 if (row.childCount > 0) leftMargin = dp(surfaceGap)
             })
@@ -637,7 +642,7 @@ private class LockscreenWidgetView(
             val hasBackground = weatherId == LockscreenWidgetIds.DETAIL_WEATHER_BG
             val contentInset = if (hasBackground) dp(12) else 0
             val weatherSurface = if (hasBackground) {
-                createSurface(widthDp = detailedWidth, heightDp = surfaceHeight, circular = false)
+                createSurface(circular = false)
             } else {
                 createContentSlot()
             }
@@ -681,7 +686,7 @@ private class LockscreenWidgetView(
             val hasBackground = batteryId == LockscreenWidgetIds.DETAIL_BATTERY_BG
             val contentInset = if (hasBackground) dp(12) else 0
             val batterySurface = if (hasBackground) {
-                createSurface(widthDp = detailedWidth, heightDp = surfaceHeight, circular = false)
+                createSurface(circular = false)
             } else {
                 createContentSlot()
             }
@@ -727,7 +732,7 @@ private class LockscreenWidgetView(
             surfaces[batteryId] = batterySurface to detailedWidth
         }
         if (hasWidget(LockscreenWidgetIds.COMPACT_WEATHER)) {
-            val weatherSurface = createSurface(widthDp = compactWeatherWidth, heightDp = surfaceHeight, circular = false)
+            val weatherSurface = createSurface(circular = false)
             val weatherContent = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -749,7 +754,7 @@ private class LockscreenWidgetView(
         }
         if (hasWidget(LockscreenWidgetIds.SIGNATURE)) {
             val signatureSurface = if (signatureBackground) {
-                createSurface(widthDp = compactWeatherWidth, heightDp = surfaceHeight, circular = false)
+                createSurface(circular = false)
             } else {
                 createContentSlot()
             }
@@ -768,7 +773,7 @@ private class LockscreenWidgetView(
             surfaces[LockscreenWidgetIds.SIGNATURE] = signatureSurface to compactWeatherWidth
         }
         if (hasWidget(LockscreenWidgetIds.STEPS_WIDE)) {
-            val stepsSurface = createSurface(widthDp = compactWeatherWidth, heightDp = surfaceHeight, circular = false)
+            val stepsSurface = createSurface(circular = false)
             val content = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -797,7 +802,7 @@ private class LockscreenWidgetView(
             surfaces[LockscreenWidgetIds.STEPS_WIDE] = stepsSurface to compactWeatherWidth
         }
         if (hasWidget(LockscreenWidgetIds.SCHEDULE)) {
-            val scheduleSurface = createSurface(widthDp = compactWeatherWidth, heightDp = surfaceHeight, circular = false)
+            val scheduleSurface = createSurface(circular = false)
             val content = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -816,7 +821,7 @@ private class LockscreenWidgetView(
             surfaces[LockscreenWidgetIds.SCHEDULE] = scheduleSurface to compactWeatherWidth
         }
         if (hasWidget(LockscreenWidgetIds.BLUETOOTH_BATTERY)) {
-            val btSurface = createSurface(widthDp = compactWeatherWidth, heightDp = surfaceHeight, circular = false)
+            val btSurface = createSurface(circular = false)
             val content = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -847,7 +852,7 @@ private class LockscreenWidgetView(
             surfaces[LockscreenWidgetIds.BLUETOOTH_BATTERY] = btSurface to compactWeatherWidth
         }
         if (hasWidget(LockscreenWidgetIds.COUNTDOWN)) {
-            val cdSurface = createSurface(widthDp = compactWeatherWidth, heightDp = surfaceHeight, circular = false)
+            val cdSurface = createSurface(circular = false)
             val content = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -880,7 +885,7 @@ private class LockscreenWidgetView(
             surfaces[LockscreenWidgetIds.COUNTDOWN] = cdSurface to compactWeatherWidth
         }
         if (hasWidget(LockscreenWidgetIds.CUSTOM_MEMO)) {
-            val memoSurface = createSurface(widthDp = compactWeatherWidth, heightDp = surfaceHeight, circular = false)
+            val memoSurface = createSurface(circular = false)
             val content = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -906,7 +911,7 @@ private class LockscreenWidgetView(
             surfaces[LockscreenWidgetIds.CUSTOM_MEMO] = memoSurface to compactWeatherWidth
         }
         if (hasWidget(LockscreenWidgetIds.ACTIVITY_RINGS)) {
-            val actSurface = createSurface(widthDp = compactWeatherWidth, heightDp = surfaceHeight, circular = false)
+            val actSurface = createSurface(circular = false)
             val content = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -929,7 +934,7 @@ private class LockscreenWidgetView(
             surfaces[LockscreenWidgetIds.ACTIVITY_RINGS] = actSurface to compactWeatherWidth
         }
         if (hasWidget(LockscreenWidgetIds.SUN)) {
-            val sunSurface = createSurface(widthDp = metricWidth, heightDp = surfaceHeight, circular = true)
+            val sunSurface = createSurface(circular = true)
             val sunContent = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -943,7 +948,7 @@ private class LockscreenWidgetView(
             surfaces[LockscreenWidgetIds.SUN] = sunSurface to metricWidth
         }
         if (hasWidget(LockscreenWidgetIds.STEPS)) {
-            val stepsSurface = createSurface(widthDp = metricWidth, heightDp = surfaceHeight, circular = true)
+            val stepsSurface = createSurface(circular = true)
             val stepsContent = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -966,7 +971,7 @@ private class LockscreenWidgetView(
             valueHeight: Int = 22,
             onClick: (() -> Unit)? = null,
         ) {
-            val surface = createSurface(widthDp = metricWidth, heightDp = surfaceHeight, circular = true)
+            val surface = createSurface(circular = true)
             val content = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -1046,7 +1051,7 @@ private class LockscreenWidgetView(
             alarmTime.setLineSpacing(0f, .9f)
         }
         if (hasWidget(LockscreenWidgetIds.UV_INDEX)) {
-            val uvSurface = createSurface(widthDp = metricWidth, heightDp = surfaceHeight, circular = true)
+            val uvSurface = createSurface(circular = true)
             uvSurface.addView(uvGauge, LayoutParams(-1, -1))
             surfaces[LockscreenWidgetIds.UV_INDEX] = uvSurface to metricWidth
         }
@@ -1063,12 +1068,12 @@ private class LockscreenWidgetView(
             )
         }
         if (hasWidget(LockscreenWidgetIds.PRESSURE)) {
-            val pressureSurface = createSurface(widthDp = metricWidth, heightDp = surfaceHeight, circular = true)
+            val pressureSurface = createSurface(circular = true)
             pressureSurface.addView(pressureGauge, LayoutParams(-1, -1))
             surfaces[LockscreenWidgetIds.PRESSURE] = pressureSurface to metricWidth
         }
         if (hasWidget(LockscreenWidgetIds.BATTERY_RING)) {
-            val ringSurface = createSurface(widthDp = metricWidth, heightDp = surfaceHeight, circular = true)
+            val ringSurface = createSurface(circular = true)
             ringSurface.addView(batteryRingGauge, LayoutParams(-1, -1))
             surfaces[LockscreenWidgetIds.BATTERY_RING] = ringSurface to metricWidth
         }
@@ -1085,7 +1090,7 @@ private class LockscreenWidgetView(
             )
         }
         if (hasWidget(LockscreenWidgetIds.WORLD_CLOCK)) {
-            val wcSurface = createSurface(widthDp = metricWidth, heightDp = surfaceHeight, circular = true)
+            val wcSurface = createSurface(circular = true)
             val content = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -1105,7 +1110,7 @@ private class LockscreenWidgetView(
             surfaces[LockscreenWidgetIds.WORLD_CLOCK] = wcSurface to metricWidth
         }
         if (hasWidget(LockscreenWidgetIds.CALENDAR_DATE)) {
-            val calSurface = createSurface(widthDp = metricWidth, heightDp = surfaceHeight, circular = true)
+            val calSurface = createSurface(circular = true)
             val content = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -1157,13 +1162,43 @@ private class LockscreenWidgetView(
                 onClick = onFlashlightClick,
             )
         }
-        widgetIds.forEach { id ->
-            surfaces.remove(id)?.let { (surface, width) -> addSurface(surface, width) }
+        if (grid.rows == 1) {
+            widgetIds.forEach { id -> surfaces[id]?.let { (surface, width) -> addSurface(surface, width) } }
+            return
         }
-        surfaces.values.forEach { (surface, width) -> addSurface(surface, width) }
+        val moduleContext = runCatching { context.createPackageContext(MODULE_PACKAGE, Context.CONTEXT_IGNORE_SECURITY) }.getOrNull()
+        val tallSurfaces = grid.placements.mapNotNull { placement ->
+            val tall = LockscreenTallWidget.find(placement.id) ?: return@mapNotNull null
+            val content = LockscreenTallWidgetView(
+                context, tall, runCatching { moduleContext?.getDrawable(tall.icon) }.getOrNull(),
+            )
+            tallWidgetViews[tall] = content
+            tall.id to createSurface(circular = false).apply {
+                addView(content, LayoutParams(-1, -1))
+            }
+        }.toMap()
+        val cell = dp(LOCKSCREEN_WIDGET_CELL_DP)
+        val gap = dp(LOCKSCREEN_WIDGET_GRID_GAP_DP)
+        val gridView = FrameLayout(context).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
+        addView(gridView, LayoutParams(grid.columns * cell + (grid.columns - 1) * gap, -1, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        grid.placements.forEach { placement ->
+            val surface = tallSurfaces[placement.id] ?: surfaces[placement.id]?.first ?: return@forEach
+            applySurfaceContentInset(surface, wide = placement.columns > 1)
+            gridView.addView(surface, LayoutParams(
+                placement.columns * cell + (placement.columns - 1) * gap,
+                placement.rows * cell + (placement.rows - 1) * gap,
+                Gravity.TOP or Gravity.LEFT,
+            ).apply {
+                leftMargin = placement.column * (cell + gap)
+                topMargin = placement.row * (cell + gap)
+            })
+        }
     }
 
-    private fun createSurface(widthDp: Int, heightDp: Int, circular: Boolean): FrameLayout {
+    private fun createSurface(circular: Boolean): FrameLayout {
         val surface = FrameLayout(context).apply {
             clipChildren = false
             clipToPadding = false
@@ -1173,17 +1208,11 @@ private class LockscreenWidgetView(
             isFocusable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             clipToOutline = true
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) {
-                    if (circular) {
-                        outline.setOval(0, 0, view.width, view.height)
-                    } else {
-                        outline.setRoundRect(0, 0, view.width, view.height, view.height / 2f)
-                    }
-                }
+            outlineProvider = LockscreenWidgetBackgroundOutline(capsuleIsOval = circular).also {
+                it.updateShape(this, backgroundShape)
             }
         }
-        surface.addView(layer, LayoutParams(dp(widthDp), dp(heightDp), Gravity.CENTER))
+        surface.addView(layer, LayoutParams(-1, -1, Gravity.CENTER))
         layer.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
                 applySurfaceMaterial(layer)
@@ -1200,6 +1229,26 @@ private class LockscreenWidgetView(
     private fun createContentSlot(): FrameLayout = FrameLayout(context).apply {
         clipChildren = false
         clipToPadding = false
+    }
+
+    private fun applySurfaceContentInset(surface: FrameLayout, wide: Boolean) {
+        if (surface.getChildAt(0) !in shortcutSurfaceLayers) return
+        val content = FrameLayout(context).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
+        while (surface.childCount > 1) {
+            val child = surface.getChildAt(1)
+            val params = child.layoutParams
+            surface.removeViewAt(1)
+            content.addView(child, params)
+        }
+        val inset = dp(backgroundShape.contentInsetDp(wide))
+        surface.addView(content, LayoutParams(-1, -1).apply {
+            leftMargin = inset
+            rightMargin = inset
+        })
+        surfaceContentFrames[content] = wide
     }
 
     fun bind(data: LockscreenWidgetData) {
@@ -1222,6 +1271,7 @@ private class LockscreenWidgetView(
     }
 
     private fun bindFlexibleLayout(data: LockscreenWidgetData, color: Int) {
+        tallWidgetViews.forEach { (widget, view) -> view.bind(tallWidgetContent(widget, data), color) }
         combinationCity.text = data.city
         combinationCondition.text = listOf(data.temperature, data.condition)
             .filter { it.isNotBlank() }
@@ -1432,6 +1482,46 @@ private class LockscreenWidgetView(
         batteryFill.background = rounded(color, dp(9).toFloat())
     }
 
+    private fun tallWidgetContent(widget: LockscreenTallWidget, data: LockscreenWidgetData): LockscreenTallWidgetContent {
+        fun translated(key: String, fallback: String) = UnlockIslandRuntime.tr(context, key, fallback)
+        return when (widget) {
+            LockscreenTallWidget.WEATHER -> LockscreenTallWidgetContent(
+                data.temperature, listOf(data.city, data.condition).filter(String::isNotBlank).distinct().joinToString(" · "),
+                data.highLow, icon = data.weatherIcon,
+            )
+            LockscreenTallWidget.BATTERY -> LockscreenTallWidgetContent(
+                "${data.battery}%", formatBatteryTempText(data.batteryTempTenthsC), data.deviceName,
+                progress = data.battery / 100f,
+                icon = if (data.batteryCharging) loadModuleDrawable(context, "ic_widget_battery_bolt")
+                else loadMobile3Icon(context),
+            )
+            LockscreenTallWidget.AGENDA -> LockscreenTallWidgetContent(
+                data.nextSchedule?.timeLabel ?: "—",
+                data.nextSchedule?.title ?: translated("lockscreenTallNoEvents", "无日程"),
+                "${data.calendarWeekday} ${data.calendarDay}",
+            )
+            LockscreenTallWidget.ACTIVITY -> {
+                val steps = data.steps?.takeIf { it >= 0 }
+                val stand = data.standCount?.takeIf { it >= 0 }
+                LockscreenTallWidgetContent(
+                    steps?.let { java.text.NumberFormat.getIntegerInstance().format(it) } ?: "—",
+                    translated("lockscreenTallStepsProgress", "步数 %s / %d").format(steps?.toString() ?: "—", data.stepsTarget),
+                    translated("lockscreenTallStandProgress", "站立 %s / %d").format(stand?.toString() ?: "—", data.standTarget),
+                    steps?.toFloat()?.div(data.stepsTarget), stand?.toFloat()?.div(data.standTarget),
+                )
+            }
+            LockscreenTallWidget.SUN -> LockscreenTallWidgetContent(
+                formatMinute(data.sunrise), "↓ ${formatMinute(data.sunset)}",
+            )
+            LockscreenTallWidget.CLOCK -> LockscreenTallWidgetContent(
+                data.localTime, data.worldClock.timeText, data.worldClock.label,
+            )
+            LockscreenTallWidget.DATE -> LockscreenTallWidgetContent(
+                data.calendarDay, data.calendarWeekday, data.nextAlarm?.let(::formatAlarmText) ?: "—",
+            )
+        }
+    }
+
     private fun applyForegroundColor(color: Int) {
         listOf(temperature, condition, city, highLow, batteryPercent, deviceName).forEach {
             it.setTextColor(color)
@@ -1469,6 +1559,21 @@ private class LockscreenWidgetView(
 
     fun refreshSurfaceMaterials() = shortcutSurfaceLayers.forEach(::applySurfaceMaterial)
 
+    fun updateBackgroundShape(shape: LockscreenWidgetBackgroundShape) {
+        if (backgroundShape == shape) return
+        backgroundShape = shape
+        shortcutSurfaceLayers.forEach { layer ->
+            (layer.outlineProvider as? LockscreenWidgetBackgroundOutline)?.updateShape(layer, shape)
+        }
+        surfaceContentFrames.forEach { (content, wide) ->
+            val inset = dp(shape.contentInsetDp(wide))
+            val params = content.layoutParams as LayoutParams
+            params.leftMargin = inset
+            params.rightMargin = inset
+            content.layoutParams = params
+        }
+    }
+
     private fun updateBatteryFill() {
         if (!::batteryBar.isInitialized || batteryBar.width <= 0) return
         val fillWidth = (batteryBar.width * batteryValue / 100f).roundToInt()
@@ -1498,6 +1603,7 @@ private class LockscreenWidgetView(
         view.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
         view.gravity = Gravity.CENTER_VERTICAL
         view.maxLines = 1
+        view.ellipsize = android.text.TextUtils.TruncateAt.END
     }
 
     private fun rounded(color: Int, radius: Float) = android.graphics.drawable.GradientDrawable().apply {
@@ -1551,14 +1657,15 @@ private class LockscreenWidgetView(
 /** Keeps the widget attached to SystemUI's lock-screen shortcut host and follows layout rebuilds. */
 internal class LockscreenWidgetController(
     private val host: ViewGroup,
-    private val leftShortcut: View,
-    private val rightShortcut: View,
+    private val leftShortcut: View?,
+    private val rightShortcut: View?,
     private val preferences: android.content.SharedPreferences,
     private val classLoader: ClassLoader,
     private val applyBatteryTrackMaterial: (View) -> Unit,
     private val applyShortcutSurfaceMaterial: (ImageView) -> Unit,
     private val clearShortcutSurfaceMaterial: (ImageView) -> Unit,
 ) : LockscreenMediaPresentationListener {
+    private val inNotificationCenter = leftShortcut == null
     private val context = host.context
     private val handler = Handler(Looper.getMainLooper())
     private var view: LockscreenWidgetView? = null
@@ -1595,13 +1702,22 @@ internal class LockscreenWidgetController(
     private var lastLockscreenVisible: Boolean? = null
     private var notificationStack: WeakReference<View>? = null
     private val refreshSurfaceMaterials = Runnable { view?.refreshSurfaceMaterials() }
+    private val refreshBackgroundShape = Runnable {
+        view?.updateBackgroundShape(readLockscreenWidgetBackgroundShape(preferences))
+    }
     private val preferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key == KEY_LOCKSCREEN_WIDGET_BACKGROUND_SHAPE) {
+            handler.removeCallbacks(refreshBackgroundShape)
+            handler.post(refreshBackgroundShape)
+        }
         if (key == null || isLockscreenWidgetSurfacePreference(key)) {
             handler.removeCallbacks(refreshSurfaceMaterials)
             handler.post(refreshSurfaceMaterials)
         }
-        if (key == null || (key.startsWith("lockscreen_widget_") && !isLockscreenWidgetSurfacePreference(key))) {
-            host.post(::refresh)
+        if (key == null || (key.startsWith("lockscreen_widget_") &&
+                key != KEY_LOCKSCREEN_WIDGET_BACKGROUND_SHAPE && !isLockscreenWidgetSurfacePreference(key))
+        ) {
+            if (inNotificationCenter) handler.post(::refresh) else host.post(::refresh)
         }
     }
     // Depth clocks can split the visible hour and minute into independent roots. Track our
@@ -1647,15 +1763,17 @@ internal class LockscreenWidgetController(
     }
 
     init {
-        host.clipChildren = false
-        host.clipToPadding = false
-        LockscreenWidgetSceneState.register(this)
-        LockscreenMediaPresentationBridge.register(this)
         preferences.registerOnSharedPreferenceChangeListener(preferenceListener)
-        host.rootView.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
-        host.rootView.viewTreeObserver.addOnPreDrawListener(clockAvoidancePreDrawListener)
-        leftShortcut.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> schedulePosition() }
-        rightShortcut.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> schedulePosition() }
+        if (!inNotificationCenter) {
+            host.clipChildren = false
+            host.clipToPadding = false
+            LockscreenWidgetSceneState.register(this)
+            LockscreenMediaPresentationBridge.register(this)
+            host.rootView.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+            host.rootView.viewTreeObserver.addOnPreDrawListener(clockAvoidancePreDrawListener)
+            leftShortcut?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> schedulePosition() }
+            rightShortcut?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> schedulePosition() }
+        }
         handler.post(refreshRunnable)
     }
 
@@ -1825,6 +1943,7 @@ internal class LockscreenWidgetController(
             applyBatteryTrackMaterial = applyBatteryTrackMaterial,
             applyShortcutSurfaceMaterial = applyShortcutSurfaceMaterial,
             clearShortcutSurfaceMaterial = clearShortcutSurfaceMaterial,
+            initialBackgroundShape = readLockscreenWidgetBackgroundShape(preferences),
             foregroundColorProvider = ::resolveForegroundColor,
             signatureType = requestedSignatureType,
             signatureColor = requestedSignatureColor,
@@ -1839,13 +1958,19 @@ internal class LockscreenWidgetController(
             displayedSignatureColor = requestedSignatureColor
             displayedSignatureScale = requestedSignatureScale
             displayedSignatureBackground = requestedSignatureBackground
-            host.addView(it, ViewGroup.LayoutParams(dp(WIDGET_WIDTH_DP), dp(WIDGET_HEIGHT_DP)))
+            host.addView(it, ViewGroup.LayoutParams(dp(WIDGET_WIDTH_DP), dp(it.layoutHeightDp.toFloat())))
+            if (inNotificationCenter) it.visibility = View.INVISIBLE
         }
         updateTorchCallbackRegistration(LockscreenWidgetIds.FLASHLIGHT in displayedWidgetIds)
         // Recover if a vendor layout rebuild detached the widget from its stable root.
         if (widget.parent !== host) {
             (widget.parent as? ViewGroup)?.removeView(widget)
-            host.addView(widget, ViewGroup.LayoutParams(dp(WIDGET_WIDTH_DP), dp(WIDGET_HEIGHT_DP)))
+            host.addView(widget, ViewGroup.LayoutParams(dp(WIDGET_WIDTH_DP), dp(widget.layoutHeightDp.toFloat())))
+        }
+        if (inNotificationCenter) {
+            widget.bind(readData(extSettings))
+            host.invalidate()
+            return
         }
         val shouldShow = preferences.getBoolean(KEY_LOCKSCREEN_WIDGET_ENABLED, false) &&
             isLockscreenVisible() &&
@@ -1975,7 +2100,7 @@ internal class LockscreenWidgetController(
 
     private fun readData(extSettings: LockscreenWidgetExtendedSettings): LockscreenWidgetData {
         val active = displayedWidgetIds.toSet()
-        val needsWeather = active.any {
+        val needsWeather = LockscreenTallWidget.WEATHER.id in active || LockscreenTallWidget.SUN.id in active || active.any {
             it == LockscreenWidgetIds.DETAIL_WEATHER ||
                 it == LockscreenWidgetIds.DETAIL_WEATHER_BG ||
                 it == LockscreenWidgetIds.COMPACT_WEATHER ||
@@ -2009,7 +2134,7 @@ internal class LockscreenWidgetController(
         val low = Regex("(?i)(?:L|最低)\\s*[:：]?\\s*([+-]?\\d{1,3})").find(joined)?.groupValues?.getOrNull(1)
         val fallbackHighLow = if (high != null || low != null) "H: ${high ?: "--"}°  L: ${low ?: "--"}°" else "H: --°  L: --°"
 
-        val needsBattery = active.any {
+        val needsBattery = LockscreenTallWidget.BATTERY.id in active || active.any {
             it == LockscreenWidgetIds.DETAIL_BATTERY ||
                 it == LockscreenWidgetIds.DETAIL_BATTERY_BG ||
                 it == LockscreenWidgetIds.BATTERY_RING ||
@@ -2031,10 +2156,10 @@ internal class LockscreenWidgetController(
         }
         val needsSteps = LockscreenWidgetIds.STEPS in active ||
             LockscreenWidgetIds.STEPS_WIDE in active ||
-            LockscreenWidgetIds.ACTIVITY_RINGS in active
+            LockscreenWidgetIds.ACTIVITY_RINGS in active || LockscreenTallWidget.ACTIVITY.id in active
         val stepsPair = if (needsSteps) readSystemStepsWithTarget() else null
         val needsStand = LockscreenWidgetIds.STAND in active ||
-            LockscreenWidgetIds.ACTIVITY_RINGS in active
+            LockscreenWidgetIds.ACTIVITY_RINGS in active || LockscreenTallWidget.ACTIVITY.id in active
         val standPair = if (needsStand) readSystemStandWithTarget() else null
         val sleepMinutes = if (LockscreenWidgetIds.SLEEP in active) readSystemSleepMinutes() else null
         val bluetoothBattery = if (LockscreenWidgetIds.BLUETOOTH_BATTERY in active) {
@@ -2042,18 +2167,20 @@ internal class LockscreenWidgetController(
         } else {
             BluetoothBatterySnapshot(false, "", null)
         }
-        val worldClock = if (LockscreenWidgetIds.WORLD_CLOCK in active) {
+        val worldClock = if (LockscreenWidgetIds.WORLD_CLOCK in active || LockscreenTallWidget.CLOCK.id in active) {
             buildWorldClockSnapshot(extSettings.worldClockZoneId, extSettings.worldClockLabel)
         } else {
             WorldClockSnapshot("", "", "")
         }
         val nowCal = Calendar.getInstance()
-        val calendarWeekday = if (LockscreenWidgetIds.CALENDAR_DATE in active) {
+        val needsDate = LockscreenWidgetIds.CALENDAR_DATE in active ||
+            LockscreenTallWidget.DATE.id in active || LockscreenTallWidget.AGENDA.id in active
+        val calendarWeekday = if (needsDate) {
             SimpleDateFormat("EEE", Locale.getDefault()).format(nowCal.time).uppercase(Locale.getDefault())
         } else {
             ""
         }
-        val calendarDay = if (LockscreenWidgetIds.CALENDAR_DATE in active) {
+        val calendarDay = if (needsDate) {
             nowCal.get(Calendar.DAY_OF_MONTH).toString()
         } else {
             ""
@@ -2091,8 +2218,8 @@ internal class LockscreenWidgetController(
             windIcon = systemWeather?.windIcon,
             standCount = standPair?.first,
             standTarget = standPair?.second?.takeIf { it > 0 } ?: STAND_GOAL,
-            nextAlarm = if (LockscreenWidgetIds.ALARM in active) readNextAlarm() else null,
-            nextSchedule = if (LockscreenWidgetIds.SCHEDULE in active) readNextSchedule() else null,
+            nextAlarm = if (LockscreenWidgetIds.ALARM in active || LockscreenTallWidget.DATE.id in active) readNextAlarm() else null,
+            nextSchedule = if (LockscreenWidgetIds.SCHEDULE in active || LockscreenTallWidget.AGENDA.id in active) readNextSchedule() else null,
             uvIndex = systemWeather?.uvIndex,
             rainProbability = systemWeather?.rainProbability,
             pressureHpa = systemWeather?.pressureHpa,
@@ -2100,6 +2227,9 @@ internal class LockscreenWidgetController(
             worldClock = worldClock,
             calendarWeekday = calendarWeekday,
             calendarDay = calendarDay,
+            localTime = if (LockscreenTallWidget.CLOCK.id in active) {
+                android.text.format.DateFormat.getTimeFormat(context).format(nowCal.time)
+            } else "",
             countdown = countdown,
             memoTitle = extSettings.memoTitle,
             memoContent = extSettings.memoContent,
@@ -2341,6 +2471,8 @@ internal class LockscreenWidgetController(
     }
 
     private fun position(fromPreDraw: Boolean = false) {
+        val left = leftShortcut ?: return
+        val right = rightShortcut ?: return
         val widget = view ?: return
         if (widget.visibility != View.VISIBLE || host.width <= 0 || host.height <= 0) return
         if (currentFollowClockBottom && !fromPreDraw) {
@@ -2348,14 +2480,14 @@ internal class LockscreenWidgetController(
             return
         }
         val hostLocation = IntArray(2).also(host::getLocationOnScreen)
-        val leftLocation = IntArray(2).also(leftShortcut::getLocationOnScreen)
-        val rightLocation = IntArray(2).also(rightShortcut::getLocationOnScreen)
-        val centerX = ((leftLocation[0] + leftShortcut.width / 2f) +
-            (rightLocation[0] + rightShortcut.width / 2f)) / 2f - hostLocation[0]
-        val centerY = ((leftLocation[1] + leftShortcut.height / 2f) +
-            (rightLocation[1] + rightShortcut.height / 2f)) / 2f - hostLocation[1]
+        val leftLocation = IntArray(2).also(left::getLocationOnScreen)
+        val rightLocation = IntArray(2).also(right::getLocationOnScreen)
+        val centerX = ((leftLocation[0] + left.width / 2f) +
+            (rightLocation[0] + right.width / 2f)) / 2f - hostLocation[0]
+        val centerY = ((leftLocation[1] + left.height / 2f) +
+            (rightLocation[1] + right.height / 2f)) / 2f - hostLocation[1]
         val width = min(dp(WIDGET_WIDTH_DP), (host.width - dp(32f)).coerceAtLeast(dp(280f)))
-        val height = dp(WIDGET_HEIGHT_DP)
+        val height = dp(widget.layoutHeightDp.toFloat())
         if (widget.layoutParams.width != width || widget.layoutParams.height != height) {
             widget.layoutParams = widget.layoutParams.apply { this.width = width; this.height = height }
             schedulePosition()
@@ -2397,6 +2529,38 @@ internal class LockscreenWidgetController(
             widget.translationY = targetY
         }
         if (!appearanceAnimating && !currentFollowClockBottom) syncShortcutAppearance(widget)
+    }
+
+    fun followsClockInNotificationCenter(): Boolean = currentFollowClockBottom
+
+    fun avoidNotificationsInNotificationCenter(): Boolean =
+        preferences.getBoolean(KEY_LOCKSCREEN_WIDGET_NOTIFICATION_AVOID, true)
+
+    fun positionInNotificationCenter(clockBottom: Float, shortcutCenterY: Float, notificationTop: Float) {
+        val widget = view ?: return
+        if (widget.width <= 0 || widget.height <= 0 || host.width <= 0 || host.height <= 0) return
+        val scale = min(currentScaleFactor, (host.width - dp(16f)).coerceAtLeast(1) / widget.width.toFloat())
+        val visualHeight = widget.height * scale
+        val inset = dp(8f).toFloat()
+        val offset = dp(currentVerticalOffsetDp.toFloat())
+        val sunkenTop = shortcutCenterY - visualHeight / 2f - dp(WIDGET_VERTICAL_OFFSET_DP) + offset
+        val clockTop = if (clockBottom > 0f) clockBottom + dp(WIDGET_CLOCK_BOTTOM_GAP_DP) else inset
+        val desiredTop = if (currentFollowClockBottom && clockBottom > 0f) clockTop + offset else sunkenTop
+        val latestTop = min(
+            host.height - inset - visualHeight,
+            notificationTop - dp(NOTIFICATION_SAFE_GAP_DP) - visualHeight,
+        )
+        val earliestTop = if (currentFollowClockBottom) maxOf(inset, clockTop + minOf(0, offset)) else inset
+        if (latestTop < earliestTop) {
+            if (widget.visibility != View.INVISIBLE) widget.visibility = View.INVISIBLE
+            return
+        }
+        widget.scaleX = scale
+        widget.scaleY = scale
+        widget.translationX = (host.width - widget.width) / 2f - widget.left
+        widget.translationY = desiredTop.coerceIn(earliestTop, latestTop) -
+            widget.top - widget.pivotY * (1f - scale)
+        if (widget.visibility != View.VISIBLE) widget.visibility = View.VISIBLE
     }
 
     private fun positionBelowClock(

@@ -88,6 +88,7 @@ internal data class FontVariableAxesInfo(
     val heightMin: Float = 10f,
     val heightDefault: Float = 28f,
     val heightMax: Float = 100f,
+    val heightAxisTag: String = "HGHT",
 )
 
 internal data class LockscreenClockFontEntry(
@@ -169,6 +170,8 @@ internal object ClockFontParser {
         var hghtMin = 10f
         var hghtDef = 28f
         var hghtMax = 100f
+        var hghtTag = "HGHT"
+        var hghtPriority = 0
         if (axesOffset in 16..fvarLength && axisCount > 0 && axisSize >= 20) {
             val boundedAxisCount = minOf(axisCount, (fvarLength - axesOffset) / axisSize)
             for (i in 0 until boundedAxisCount) {
@@ -177,6 +180,26 @@ internal object ClockFontParser {
                 val minVal = buf.getInt(pos + 4) / 65536f
                 val defVal = buf.getInt(pos + 8) / 65536f
                 val maxVal = buf.getInt(pos + 12) / 65536f
+                val heightTag = when (axisTag) {
+                    0x48474854 -> "HGHT"
+                    0x68676874 -> "hght"
+                    0x59455854 -> "YEXT"
+                    else -> null
+                }
+                val heightPriority = when (heightTag) {
+                    "HGHT" -> 3
+                    "hght" -> 2
+                    "YEXT" -> 1
+                    else -> 0
+                }
+                if (heightTag != null && heightPriority > hghtPriority && maxVal > minVal) {
+                    hasHght = true
+                    hghtTag = heightTag
+                    hghtPriority = heightPriority
+                    hghtMin = minVal
+                    hghtDef = defVal.coerceIn(minVal, maxVal)
+                    hghtMax = maxVal
+                }
                 when (axisTag) {
                     0x77676874 -> { // 'wght'
                         hasWght = true
@@ -192,14 +215,6 @@ internal object ClockFontParser {
                             wdthMin = minVal
                             wdthDef = defVal.coerceIn(minVal, maxVal)
                             wdthMax = maxVal
-                        }
-                    }
-                    0x48474854 -> { // 'HGHT'
-                        hasHght = true
-                        if (maxVal > minVal) {
-                            hghtMin = minVal
-                            hghtDef = defVal.coerceIn(minVal, maxVal)
-                            hghtMax = maxVal
                         }
                     }
                 }
@@ -220,6 +235,7 @@ internal object ClockFontParser {
             heightMin = hghtMin,
             heightDefault = hghtDef,
             heightMax = hghtMax,
+            heightAxisTag = hghtTag,
         )
     }
 

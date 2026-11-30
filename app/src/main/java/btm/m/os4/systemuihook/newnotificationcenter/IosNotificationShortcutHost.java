@@ -163,6 +163,23 @@ final class IosNotificationShortcutHost extends FrameLayout {
         return Math.max(0f, Math.min(panel.getHeight(), safeBottom - top));
     }
 
+    static float centerYInWindow() {
+        if (overlay == null) return Float.NaN;
+        float sum = 0f;
+        int count = 0;
+        if (left != null && left.isShown() && left.getHeight() > 0) {
+            left.getLocationInWindow(POINT);
+            sum += POINT[1] + left.getHeight() / 2f;
+            count++;
+        }
+        if (right != null && right.isShown() && right.getHeight() > 0) {
+            right.getLocationInWindow(POINT);
+            sum += POINT[1] + right.getHeight() / 2f;
+            count++;
+        }
+        return count == 0 ? Float.NaN : sum / count;
+    }
+
     private static void revealBranch(View view) {
         if (view == null) return;
         for (View current = view; current != null; ) {

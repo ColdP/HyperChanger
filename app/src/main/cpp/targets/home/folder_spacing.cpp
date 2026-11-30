@@ -29,6 +29,9 @@
 extern "C" {
 alignas(4) std::atomic<int32_t> folder_spacing_value{folder_spacing::kDisabledValue};
 void folder_spacing_return();
+void folder_background_return();
+void folder_background_paint_bounds();
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> folder_background_radius{0};
 void multi_split_support_return();
 void widget_support_return();
 }
@@ -70,6 +73,8 @@ struct NativeGate {
 };
 std::vector<NativeGate> native_gates;
 std::vector<NativeGate> widget_gates;
+std::vector<NativeGate> folder_background_gates;
+std::vector<NativeGate> folder_background_paint_gates;
 std::vector<std::vector<nhk::ExecutableMapping>> widget_rejected_generations;
 std::mutex observer_mutex;
 std::map<std::string, std::optional<std::pair<uint64_t, uint64_t>>> zip_cache;
@@ -92,6 +97,8 @@ struct ConfigSnapshot {
     folder_spacing::MaterialSettings material;
     folder_spacing::MultiSplitSettings multi_split;
     uint32_t widgets = 0;
+    bool folder_background = false;
+    int32_t folder_background_radius = 0;
 };
 
 ConfigSnapshot read_config() {
@@ -99,16 +106,11 @@ ConfigSnapshot read_config() {
     std::streamsize size = 0;
     const auto blob = read_blob(buffer, size);
     if (!blob) return {};
-    uint32_t widgets = 0;
-    // WIDG is always the final fixed-size extension. Old payloads remain off.
-    if (blob->size() >= 28 && folder_spacing::word(*blob, 0) == 0x46435048
-        && folder_spacing::word(*blob, 4) == 18) {
-        const size_t p = blob->size() - 12;
-        if (folder_spacing::word(*blob, p) == 0x47444957 && folder_spacing::word(*blob, p + 4) == 1
-            && folder_spacing::word(*blob, p + 8) <= 7) widgets = folder_spacing::word(*blob, p + 8);
-    }
-    return {folder_spacing::read_settings(*blob), folder_spacing::read_material_settings(*blob),
-        folder_spacing::read_multi_split_settings(*blob), widgets};
+    const auto tail = folder_spacing::read_launcher_config_tail(*blob);
+    const auto core = blob->first(tail.core_size);
+    return {folder_spacing::read_settings(core), folder_spacing::read_material_settings(core),
+        folder_spacing::read_multi_split_settings(core), tail.widgets, tail.folder_background,
+        tail.folder_background_radius};
 }
 
 std::vector<nhk::ExecutableMapping> inventory() {
@@ -148,7 +150,7 @@ std::optional<nhk::CodeSource> source_at(const std::vector<nhk::ExecutableMappin
 // One atomic B instruction replaces MOV X0,X22. A permanent, nearby island uses
 // an absolute jump to our complete epilogue. No four-word torn patch, relocated
 // Dart instructions, saved original trampoline, or retained heap pointers.
-std::optional<uint32_t> allocate_branch(uintptr_t target, uintptr_t destination) {
+std::optional<uint32_t> allocate_branch(uintptr_t target, uintptr_t destination, uintptr_t continuation = 0) {
     const size_t page_size = nhk::host_page_size();
     constexpr intptr_t kReach = 128 * 1024 * 1024;
     for (intptr_t distance = 1024 * 1024; distance < kReach; distance += 1024 * 1024) {
@@ -164,8 +166,12 @@ std::optional<uint32_t> allocate_branch(uintptr_t target, uintptr_t destination)
                 munmap(page, page_size);
                 continue;
             }
-            const std::array<uint32_t, 4> island{
-                0x58000050, 0xd61f0200, // ldr x16, [pc,#8]; br x16
+            const std::array<uint32_t, 8> island{
+                continuation ? 0x58000091U : 0x58000090U, // ldr x17 or x16, [pc,#16]
+                continuation ? 0x580000b0U : 0xd61f0200U,
+                0xd61f0200, 0xd503201f, // br x16; nop
+                static_cast<uint32_t>(continuation ? continuation : destination),
+                static_cast<uint32_t>((continuation ? continuation : destination) >> 32),
                 static_cast<uint32_t>(destination), static_cast<uint32_t>(destination >> 32)};
             std::memcpy(page, island.data(), sizeof(island));
             __builtin___clear_cache(static_cast<char *>(page), static_cast<char *>(page) + sizeof(island));
@@ -364,6 +370,80 @@ bool write_native_gate(NativeGate &gate, bool enabled) {
     __android_log_print(ANDROID_LOG_INFO, kTag, "%s gate %s at %p %08x -> %08x",
         gate.label, enabled ? "enabled" : "restored", reinterpret_cast<void *>(gate.address), current, desired);
     return true;
+}
+
+void update_folder_background(const std::vector<nhk::ExecutableMapping> &mappings, bool enabled,
+                              int32_t radius) {
+    folder_background_radius.store(radius, std::memory_order_release);
+    for (auto &gate : folder_background_gates) {
+        if (!enabled && source_at(mappings, gate.address) == gate.source) write_native_gate(gate, false);
+    }
+    if (!enabled || folder_background_gates.size() >= kMaxSlots) return;
+
+    // The verified 9239 AOT text segment has p_offset == p_vaddr. The
+    // executable inventory supplies offsets relative to libapp.so.
+    constexpr uintptr_t kReturn = 0x147cc74;
+    constexpr uintptr_t kPaint = 0x1749af4;
+    constexpr uintptr_t kBuildId = 0x1d8;
+    constexpr std::array<uint8_t, 16> build_id{
+        0x4f, 0x1b, 0xda, 0xed, 0x01, 0x1b, 0xbe, 0x71,
+        0x56, 0xbd, 0xe6, 0x44, 0x9a, 0x5e, 0xfb, 0x49,
+    };
+    constexpr std::array<uint32_t, 8> epilogue{
+        0xaa0003e1, 0x91420364, 0xf9405484, 0x97ee7a90,
+        0xf85f03a0, 0xaa1d03ef, 0xa8c179fd, 0xd65f03c0,
+    };
+    constexpr std::array<uint32_t, 5> paint_shape{
+        0x97c6617b, 0xaa0003e4, 0xf85e83a0, 0xf81d83a4, 0xb8413005,
+    };
+    for (const auto &map : mappings) {
+        if (map.file_offset > kReturn - 20) continue;
+        const auto generation = nhk::generation_key(map);
+        if (!generation) continue;
+        const auto base = generation->load_bias;
+        if (base > UINTPTR_MAX - kPaint - 16) continue;
+        const auto address = static_cast<uintptr_t>(base + kReturn);
+        const auto code = map.source_at(address - 20, sizeof(epilogue));
+        const auto source = map.source_at(address, sizeof(uint32_t));
+        if (!code || !source) continue;
+        auto existing = std::ranges::find_if(folder_background_gates, [&](const NativeGate &gate) {
+            return gate.address == address && gate.source == *source;
+        });
+        const auto paint = static_cast<uintptr_t>(base + kPaint);
+        const auto paint_source = source_at(mappings, paint);
+        if (!paint_source || paint_source->inode != source->inode
+            || paint_source->device_major != source->device_major
+            || paint_source->device_minor != source->device_minor
+            || paint_source->file_offset != kPaint) continue;
+        auto paint_gate = std::ranges::find_if(folder_background_paint_gates, [&](const NativeGate &gate) {
+            return gate.address == paint && gate.source == *paint_source;
+        });
+        std::array<uint8_t, build_id.size()> live_id{};
+        if (!nhk::safe_read(base + kBuildId, std::as_writable_bytes(std::span(live_id))) || live_id != build_id) continue;
+        if (paint_gate == folder_background_paint_gates.end()) {
+            std::array<uint32_t, paint_shape.size()> live{};
+            if (folder_background_paint_gates.size() >= kMaxSlots
+                || !nhk::safe_read(paint - 4, std::as_writable_bytes(std::span(live))) || live != paint_shape) continue;
+            const auto branch = allocate_branch(paint, reinterpret_cast<uintptr_t>(folder_background_paint_bounds), paint + 4);
+            if (!branch || source_at(inventory(), paint) != paint_source) continue;
+            folder_background_paint_gates.push_back({paint, *paint_source, paint_shape[1], *branch, 0, "iOS folder paint bounds"});
+            paint_gate = std::prev(folder_background_paint_gates.end());
+        }
+        if (!write_native_gate(*paint_gate, true)) continue;
+        if (existing != folder_background_gates.end()) {
+            write_native_gate(*existing, true);
+            continue;
+        }
+        std::array<uint32_t, epilogue.size()> live_code{};
+        if (!nhk::safe_read(address - 20, std::as_writable_bytes(std::span(live_code))) || live_code != epilogue) continue;
+        const auto branch = allocate_branch(address, reinterpret_cast<uintptr_t>(folder_background_return));
+        if (!branch || source_at(inventory(), address) != source) continue;
+        auto &gate = folder_background_gates.emplace_back(NativeGate{
+            address, *source, epilogue[5], *branch, 0, "iOS folder background",
+        });
+        write_native_gate(gate, true);
+        if (folder_background_gates.size() >= kMaxSlots) break;
+    }
 }
 
 
@@ -1148,6 +1228,7 @@ void *worker(void *) {
         if (settings.enabled || !slots.empty() || material.enabled || material.dock_enabled
             || material.native_dock_enabled || snapshot.multi_split.enabled
             || snapshot.widgets || !widget_gates.empty()
+            || snapshot.folder_background || !folder_background_gates.empty()
             || !effect_slots.empty() || !native_gates.empty()) {
             const std::lock_guard lock(observer_mutex);
             const auto mappings = inventory();
@@ -1163,6 +1244,7 @@ void *worker(void *) {
                 __android_log_print(ANDROID_LOG_WARN, kTag,
                     "Folder resolver pending: mappings=%zu value=%d", mappings.size(), settings.value);
             update_widgets(mappings, snapshot.widgets, tick);
+            update_folder_background(mappings, snapshot.folder_background, snapshot.folder_background_radius);
             update_effects(mappings, material, snapshot.multi_split, tick);
         }
         ++tick;
@@ -1177,9 +1259,10 @@ void refresh_home_effects_on_load() {
     const std::lock_guard lock(observer_mutex);
     const auto snapshot = read_config();
     if (snapshot.material.enabled || snapshot.material.dock_enabled || snapshot.material.native_dock_enabled
-        || snapshot.multi_split.enabled || snapshot.widgets) {
+        || snapshot.multi_split.enabled || snapshot.widgets || snapshot.folder_background) {
         const auto mappings = inventory();
         update_widgets(mappings, snapshot.widgets, 0);
+        update_folder_background(mappings, snapshot.folder_background, snapshot.folder_background_radius);
         update_effects(mappings, snapshot.material, snapshot.multi_split, 0);
     }
 }

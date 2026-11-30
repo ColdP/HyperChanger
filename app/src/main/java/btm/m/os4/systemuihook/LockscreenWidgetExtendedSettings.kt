@@ -30,7 +30,7 @@ internal const val LOCKSCREEN_WIDGET_SCALE_MAX = 125
 internal const val LOCKSCREEN_WIDGET_DEFAULT_WORLD_CLOCK_ZONE = "Asia/Tokyo"
 
 /**
- * Stable string IDs for all lockscreen widgets (legacy 16 + 14 extended iOS/OneUI widgets).
+ * Stable string IDs for lockscreen widgets.
  * String IDs avoid the 32-bit Int bitmask ceiling and keep HookSettings.kt untouched.
  */
 internal object LockscreenWidgetIds {
@@ -99,7 +99,7 @@ internal object LockscreenWidgetIds {
         ACTIVITY_RINGS,
         SOUND_MODE,
         FLASHLIGHT,
-    )
+    ) + LockscreenTallWidget.entries.map { it.id }
 
     val ALL_SET: Set<String> = ALL.toSet()
 
@@ -139,9 +139,10 @@ internal object LockscreenWidgetIds {
 
     val ID_TO_LEGACY_FLAG: Map<String, Int> = LEGACY_FLAG_TO_ID.entries.associate { (k, v) -> v to k }
 
-    fun isWide(id: String): Boolean = id in WIDE_IDS
+    fun isWide(id: String): Boolean = id in WIDE_IDS || LockscreenTallWidget.find(id)?.wide == true
 
-    fun slotCost(id: String): Int = if (isWide(id)) 2 else 1
+    fun slotCost(id: String): Int = (if (isWide(id)) 2 else 1) *
+        (if (LockscreenTallWidget.find(id) != null) 2 else 1)
 
     fun counterpartOf(id: String): String? = when (id) {
         DETAIL_WEATHER -> DETAIL_WEATHER_BG
@@ -227,19 +228,19 @@ internal fun computeCountdownDaysDelta(dateText: String): Int? {
     return kotlin.math.round(diffMs.toDouble() / 86_400_000.0).toInt()
 }
 
-internal fun normalizeLockscreenWidgetSelection(ids: List<String>): List<String> {
-    val result = ArrayList<String>(4)
-    var usedSlots = 0
+internal fun normalizeLockscreenWidgetSelection(
+    ids: List<String>,
+    rowLimit: Int = LOCKSCREEN_WIDGET_ROWS,
+): List<String> {
+    val result = ArrayList<String>(LOCKSCREEN_WIDGET_COLUMNS * rowLimit)
     for (raw in ids) {
         val id = raw.trim()
         if (id !in LockscreenWidgetIds.ALL_SET) continue
         if (id in result) continue
         val counterpart = LockscreenWidgetIds.counterpartOf(id)
         if (counterpart != null && counterpart in result) continue
-        val cost = LockscreenWidgetIds.slotCost(id)
-        if (usedSlots + cost > 4) continue
+        if (packLockscreenWidgets(result + id, rowLimit) == null) continue
         result += id
-        usedSlots += cost
     }
     return result
 }
@@ -248,8 +249,7 @@ internal fun canAddLockscreenWidgetId(currentIds: List<String>, candidateId: Str
     if (candidateId !in LockscreenWidgetIds.ALL_SET) return false
     val counterpart = LockscreenWidgetIds.counterpartOf(candidateId)
     val withoutCounterpart = currentIds.filter { it != counterpart && it != candidateId }
-    val usedSlots = withoutCounterpart.sumOf(LockscreenWidgetIds::slotCost)
-    return usedSlots + LockscreenWidgetIds.slotCost(candidateId) <= 4
+    return packLockscreenWidgets(withoutCounterpart + candidateId) != null
 }
 
 internal data class LockscreenWidgetExtendedSettings(
@@ -309,7 +309,7 @@ internal data class LockscreenWidgetExtendedSettings(
         val missingFlags = LockscreenWidgetIds.LEGACY_FLAG_TO_ID.keys
             .filter { legacyMask and it != 0 && it !in legacyFlags }
         val ids = (legacyFlags + missingFlags).mapNotNull(LockscreenWidgetIds.LEGACY_FLAG_TO_ID::get)
-        return normalizeLockscreenWidgetSelection(ids).ifEmpty {
+        return normalizeLockscreenWidgetSelection(ids, rowLimit = 1).ifEmpty {
             listOf(LockscreenWidgetIds.DETAIL_WEATHER, LockscreenWidgetIds.DETAIL_BATTERY)
         }
     }
@@ -346,7 +346,7 @@ internal fun readEffectiveLockscreenWidgetIds(preferences: SharedPreferences): L
     val legacyMask = preferences.readLockscreenWidgetItems()
     val legacyOrder = preferences.readLockscreenWidgetOrder(legacyMask)
     val mapped = legacyOrder.mapNotNull(LockscreenWidgetIds.LEGACY_FLAG_TO_ID::get)
-    return normalizeLockscreenWidgetSelection(mapped).ifEmpty {
+    return normalizeLockscreenWidgetSelection(mapped, rowLimit = 1).ifEmpty {
         listOf(LockscreenWidgetIds.DETAIL_WEATHER, LockscreenWidgetIds.DETAIL_BATTERY)
     }
 }
