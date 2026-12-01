@@ -84,6 +84,8 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     readSuperXiaoAiPreferences(p)
     readSuperXiaoAiInputGlassSettings(p)
     readSystemUpdatePreferences(p)
+    readSystemUpdateUiSettings(p)
+    readSystemUpdateTitleBarBlurSettings(p)
     readSoftGlassSettings(p)
     btm.m.liquidglass.HyperDockedNavigationSettings.glassEnabled(p)
     btm.m.liquidglass.ScopedSettings.apps.forEach { btm.m.liquidglass.HyperDockedNavigationSettings.accentEnabled(p, it.packageName) }

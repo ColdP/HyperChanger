@@ -332,7 +332,7 @@ private enum class PageId {
     CAMERA_WATERMARKS,
     CAMERA_SHUTTER_SOUNDS,
     IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_TILE_GROUP, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CONTROL_CENTER_FOCUS_MODE_EDITOR, CLASSIC_CONTROL_CENTER, CLASSIC_CONTROL_CENTER_PRESETS,
-    GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_MATERIAL,
+    GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_MATERIAL, DESKTOP_CUSTOM_ICONS, DESKTOP_CUSTOM_ICON_PACKS,
     ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD, STATUS, STATUS_ADJUSTMENT, STATUS_BAR_LEFT_ICONS, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL, LOCK, LOCKSCREEN_MUSIC, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER, SUPER_XIAOAI, CAMERA, CAMERA_PALETTE, SYSTEM_UPDATE, SYSTEM_UPDATE_UI, SYSTEM_SETTINGS, SYSTEM_FRAMEWORK, DEVICE_PROFILE,
     DEVICE_PROFILE_PRESETS, DEVICE_PROFILE_CLOUD_PRESETS, CUSTOM_DEPTH_WALLPAPER, LOCKSCREEN_CLOCK_FONT_LIBRARY,
     SETTINGS_FLOATING_SEARCH_PARAMETERS, SETTINGS_APPEARANCE_HOME, SETTINGS_APPEARANCE_DEVICE, SETTINGS_ENTRY_LABELS, SETTINGS_ENTRY_ICONS, SETTINGS_ENTRY_APPEARANCE, THEME_AND_COLOR, TUTORIAL_DEVICE_CARD, ABOUT, LICENSE, LANGUAGE, DONATE, OPEN, CONTRIBUTORS,
@@ -376,7 +376,9 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.CLEAR_FROST_PRESETS,
     PageId.GESTURE_HANDLE_STYLE -> R.drawable.hc_home_systemui_material
     PageId.DESKTOP,
-    PageId.DESKTOP_MATERIAL -> R.drawable.hc_home_launcher
+    PageId.DESKTOP_MATERIAL,
+    PageId.DESKTOP_CUSTOM_ICONS,
+    PageId.DESKTOP_CUSTOM_ICON_PACKS -> R.drawable.hc_home_launcher
     PageId.ISLAND,
     PageId.ISLAND_COLLAPSED,
     PageId.ISLAND_EXPANDED,
@@ -714,6 +716,7 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("伪装版本", "伪装版本", PageId.SYSTEM_UPDATE, ScopeApplication.SYSTEM_UPDATE),
         entry("伪装 SOTA 版本", "伪装 SOTA 版本", PageId.SYSTEM_UPDATE, ScopeApplication.SYSTEM_UPDATE),
         entry("sys_update_ui_title", "自定义系统更新界面", PageId.SYSTEM_UPDATE_UI, ScopeApplication.SYSTEM_UPDATE),
+        entry("启用标题栏背景渐变模糊", "启用标题栏背景渐变模糊", PageId.SYSTEM_UPDATE, ScopeApplication.SYSTEM_UPDATE),
         entry("控制中心", "控制中心", PageId.CONTROL, ui),
         entry("双排信号参数微调", "双排信号参数微调", PageId.STATUS_SIGNAL_TUNING, ui),
         entry("移动网络类型参数微调", "移动网络类型参数微调", PageId.STATUS_MOBILE_NETWORK_TYPE_TUNING, ui),
@@ -734,6 +737,8 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("settingsEntryAppearance", "设置入口外观", PageId.SETTINGS_ENTRY_APPEARANCE, settings),
         entry("tutorialDeviceCard", "自定义我的设备卡片", PageId.TUTORIAL_DEVICE_CARD, settings),
         entry("桌面材质调整", "桌面材质调整", PageId.DESKTOP_MATERIAL, ScopeApplication.DESKTOP),
+        entry("home_custom_icons_title", "桌面图标自定义", PageId.DESKTOP_CUSTOM_ICONS, ScopeApplication.DESKTOP),
+        entry("home_custom_icons_manage_packs", "管理图标包", PageId.DESKTOP_CUSTOM_ICON_PACKS, ScopeApplication.DESKTOP),
         entry("手势提示线样式自定义", "手势提示线样式自定义", PageId.GESTURE_HANDLE_STYLE, ui),
         entry("iosNotificationClockGlass", "通知中心大时钟柔光玻璃", PageId.IOS_NOTIFICATION_CLOCK_GLASS, ui),
         entry("iosNotificationHeaderSettings", "通知横条设置", PageId.IOS_NOTIFICATION_HEADER_SETTINGS, ui),
@@ -824,6 +829,8 @@ private fun moduleSettingsSearchItems(): List<CategorySearchItem> {
 private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.DESKTOP -> "桌面 启动器 文件夹 最近任务 launcher home folder recents"
     PageId.DESKTOP_MATERIAL -> "桌面 材质 玻璃 模糊 launcher blur glass material"
+    PageId.DESKTOP_CUSTOM_ICONS -> "桌面 图标 自定义 图标包 替换 图片 launcher custom icon pack theme"
+    PageId.DESKTOP_CUSTOM_ICON_PACKS -> "图标包 管理 预览 搜索 桌面 icon pack manager preview search"
     PageId.SHADE -> "系统界面 通知中心 液态玻璃 手势提示线 notification shade liquid glass"
     PageId.GESTURE_HANDLE_STYLE -> "手势提示线 小白条 gesture handle navigation bar"
     PageId.ISLAND -> "通知 超级岛 灵动岛 dynamic island notifications"
@@ -1460,6 +1467,7 @@ private fun Root(
                 superXiaoAiStore.syncRemote(it)
                 systemUpdateStore.syncRemote(it)
                 SystemUpdateUiStore(context).syncRemote(it)
+                SystemUpdateTitleBarBlurSettingsStore(context).syncRemote(it)
                 settings = hooks.settings
                 navigationSettings = navigation.settings
                 lockscreenCapsuleSettings = lockscreenCapsules.settings
@@ -4674,6 +4682,15 @@ private fun Desktop(
             }
         }
         item {
+            Group(tr("home_custom_icons_group_entry", "桌面图标")) {
+                SharedViewArrowPreference(
+                    title = tr("home_custom_icons_title", "桌面图标自定义"),
+                    summary = tr("home_custom_icons_entry_summary", "自定义单个应用图标或应用第三方图标包，支持丰富的渲染参数"),
+                    onClick = { openPage(PageId.DESKTOP_CUSTOM_ICONS) },
+                )
+            }
+        }
+        item {
             Group(tr("文件夹", "文件夹")) {
                 HomeFolderBackgroundPreference(LocalDesktopSettingsChanged.current)
                 HomeFolderViewportPreferences(LocalDesktopSettingsChanged.current)
@@ -6359,6 +6376,12 @@ private fun Detail(
         PageId.SHADE -> Shade(settings, update, presetActions, openPage, back)
         PageId.DESKTOP -> Desktop(dockSettings, updateDock, homeRecentsSettings, updateHomeRecents, homeFolderSettings, updateHomeFolder, homeMaterialSettings, updateHomeMaterial, openPage, back)
         PageId.DESKTOP_MATERIAL -> HomeMaterialPage(back)
+        PageId.DESKTOP_CUSTOM_ICONS -> HomeCustomIconsPage(
+            onDesktopChanged = LocalDesktopSettingsChanged.current,
+            openIconPackManager = { openPage(PageId.DESKTOP_CUSTOM_ICON_PACKS) },
+            back = back,
+        )
+        PageId.DESKTOP_CUSTOM_ICON_PACKS -> HomeIconPackManagerPage(back)
         PageId.SHADE_PRESETS -> ShadePresets(settings, update, presetActions, back)
         PageId.SOFT_GLASS_PARAMETERS -> SoftGlassParametersPage(openPage, back)
         PageId.SOFT_GLASS_PRESETS -> SoftGlassPresetsPage(back)
@@ -7099,10 +7122,40 @@ private fun SystemUpdate(
     onOpenCustomUi: () -> Unit,
     back: () -> Unit,
 ) = AppPage(tr("\u7cfb\u7edf\u66f4\u65b0", "\u7cfb\u7edf\u66f4\u65b0"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UPDATE)) { padding, scroll ->
+    val context = LocalContext.current
+    val service by HookApplication.service.collectAsState()
+    val preferences = remember(context) { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE) }
+    val titleBarBlurStore = remember(context) { SystemUpdateTitleBarBlurSettingsStore(context) }
+    var titleBarBlur by remember(context) { mutableStateOf(titleBarBlurStore.settings) }
+    LaunchedEffect(service) {
+        service?.let {
+            titleBarBlurStore.syncRemote(it)
+            titleBarBlur = titleBarBlurStore.settings
+        }
+    }
+    DisposableEffect(preferences) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_SYSTEM_UPDATE_TITLE_BAR_BLUR || key == null) {
+                titleBarBlurStore.reload()
+                titleBarBlur = titleBarBlurStore.settings
+            }
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     var editingVersion by remember { mutableStateOf<SystemUpdateVersionField?>(null) }
     AppList(padding, scroll, 28) {
         item {
             Group(tr("界面自定义", "界面自定义")) {
+                SwitchPreference(
+                    title = tr("启用标题栏背景渐变模糊", "启用标题栏背景渐变模糊"),
+                    summary = tr("updaterTitleBarBlurSummary", "仅作用于系统更新，给系统标题栏背景加上渐进式模糊，跟随滚动渐显。重新启动系统更新后生效。"),
+                    checked = titleBarBlur.enabled,
+                    onCheckedChange = { enabled ->
+                        titleBarBlurStore.update(service) { it.copy(enabled = enabled) }
+                        titleBarBlur = titleBarBlurStore.settings
+                    },
+                )
                 SharedViewArrowPreference(
                     title = tr("sys_update_ui_title", "自定义系统更新界面"),
                     summary = tr("sys_update_ui_entry_summary", "自定义系统更新界面样式（ColorOS / iOS / OneUI）与布局细节"),

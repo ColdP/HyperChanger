@@ -13,6 +13,8 @@ import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 
 /** Hooks are constrained to the updater process so version values never escape to other apps. */
 class SystemUpdateModule : XposedModule() {
+    private val titleBarBlurHooks by lazy { SystemUpdateTitleBarBlurHooks(this, ::hookDeoptimized) }
+
     override fun onPackageLoaded(param: PackageLoadedParam) {
         if (!HookModuleSafety.enter(this, param.packageName)) return
         if (!OsCompatibility.areHooksAllowed()) return
@@ -22,6 +24,7 @@ class SystemUpdateModule : XposedModule() {
         val disableEnabled = preferences.getBoolean(KEY_SYSTEM_UPDATE_DISABLED, false)
         val otaBypassEnabled = preferences.getBoolean(KEY_SYSTEM_UPDATE_OTA_LIMIT_REMOVED, false)
         val customUiEnabled = readSystemUpdateUiSettings(preferences).isActive
+        val titleBarBlurEnabled = readSystemUpdateTitleBarBlurSettings(preferences).enabled
 
         if (spoofEnabled) {
             runCatching {
@@ -44,22 +47,33 @@ class SystemUpdateModule : XposedModule() {
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install OTA validation bypass hook", error)
             }
         }
+        if (titleBarBlurEnabled || customUiEnabled) {
+            runCatching {
+                titleBarBlurHooks.install(param, preferences)
+            }.onFailure { error ->
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install System Updater title bar blur hooks", error)
+            }
+        }
         if (customUiEnabled) {
             runCatching {
-                SystemUpdateUiHook(this, TAG).install(param.defaultClassLoader, preferences)
+                SystemUpdateUiHook(this, titleBarBlurHooks, TAG).install(param.defaultClassLoader, preferences)
             }.onFailure { error ->
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install System Updater UI hooks", error)
             }
         }
-        if (spoofEnabled || disableEnabled || otaBypassEnabled || customUiEnabled) {
+        if (spoofEnabled || disableEnabled || otaBypassEnabled || customUiEnabled || titleBarBlurEnabled) {
             btm.m.os4.systemuihook.HookModuleLogger.log(
                 this,
                 Log.INFO,
                 TAG,
-                "Installed System Updater hooks (spoof=$spoofEnabled, disable=$disableEnabled, otaBypass=$otaBypassEnabled, customUi=$customUiEnabled)",
+                "Installed System Updater hooks (spoof=$spoofEnabled, disable=$disableEnabled, otaBypass=$otaBypassEnabled, customUi=$customUiEnabled, titleBarBlur=$titleBarBlurEnabled)",
             )
         }
     }
+
+    private fun hookDeoptimized(member: java.lang.reflect.Executable) = runCatching {
+        deoptimize(member)
+    }.let { hook(member) }
 
     private fun installVersionSpoofHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
         val systemProperties = Class.forName("android.os.SystemProperties")

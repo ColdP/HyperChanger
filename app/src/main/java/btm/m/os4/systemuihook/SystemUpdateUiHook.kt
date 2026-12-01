@@ -5,11 +5,13 @@ package btm.m.os4.systemuihook
 import android.app.Activity
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -66,6 +68,7 @@ import kotlin.math.roundToInt
  */
 internal class SystemUpdateUiHook(
     private val module: XposedModule,
+    private val titleBarBlurHooks: SystemUpdateTitleBarBlurHooks,
     private val logTag: String = "SystemUpdateUiHook",
 ) {
     private val controllers = WeakHashMap<Activity, UpdaterOverlayController>()
@@ -193,7 +196,7 @@ internal class SystemUpdateUiHook(
             existing.scheduleSync(immediate = true)
             return
         }
-        val controller = UpdaterOverlayController(activity, preferences, settings, ioExecutor, mainHandler)
+        val controller = UpdaterOverlayController(activity, preferences, settings, titleBarBlurHooks, ioExecutor, mainHandler)
         controllers[activity] = controller
         controller.attach()
     }
@@ -252,6 +255,7 @@ private class UpdaterOverlayController(
     activity: Activity,
     private val preferences: SharedPreferences,
     private var settings: SystemUpdateUiSettings,
+    private val titleBarBlurHooks: SystemUpdateTitleBarBlurHooks,
     private val ioExecutor: java.util.concurrent.ExecutorService,
     private val mainHandler: Handler,
 ) {
@@ -261,14 +265,14 @@ private class UpdaterOverlayController(
     private var bgImageView: ImageView? = null
     private var bgDimView: View? = null
 
-    private var topBar: LinearLayout? = null
-    private var backContainer: LinearLayout? = null
-    private var backButton: FrameLayout? = null
-    private var backIconView: ImageView? = null
-    private var backLabelView: TextView? = null
-    private var topTitleView: TextView? = null
-    private var moreButton: FrameLayout? = null
-    private var moreIconView: ImageView? = null
+    private var nativeActionBarRef: WeakReference<ViewGroup>? = null
+    private var nativeActionBarLayoutListener: View.OnLayoutChangeListener? = null
+    private var lastActionBarHeight = 0
+    private var originalNativeTitle: CharSequence? = null
+    private var nativeTitleModified = false
+    private val originalBarTextColors = WeakHashMap<TextView, ColorStateList>()
+    private val originalBarImageFilters = WeakHashMap<ImageView, ColorFilter?>()
+    private var barForegroundTinted = false
 
     private var scrollView: ScrollView? = null
     private var scrollContent: LinearLayout? = null
@@ -344,9 +348,6 @@ private class UpdaterOverlayController(
         if (overlayRoot != null) return
 
         setupEdgeToEdge(activity)
-        // Keep the native MIUIX ActionBar alive & laid out behind our full-screen overlay
-        // (do NOT call bar.hide()), so its EndActionMenuPresenter retains valid top-right anchor
-        // bounds and pops up the genuine HyperOS / MIUIX system overflow menu when triggered.
 
         val root = FrameLayout(activity).apply {
             tag = OVERLAY_TAG
@@ -356,12 +357,31 @@ private class UpdaterOverlayController(
             )
             isClickable = true
             isFocusable = true
-            elevation = dp(activity, 32f)
         }
         overlayRoot = root
 
         buildHierarchy(activity, root)
-        decor.addView(root)
+
+        // Mount strictly BELOW the native MIUIX ActionBarContainer inside ActionBarOverlayLayout
+        // so the genuine system title bar (back button, title, 3-dot overflow menu & popup) stays
+        // 100% uncovered and natively interactive across every style.
+        val topActionBar = findTopActionBarContainer(activity, decor)
+        val overlayParent = topActionBar?.parent as? ViewGroup
+        if (topActionBar != null && overlayParent != null) {
+            val insertIndex = overlayParent.indexOfChild(topActionBar).coerceAtLeast(0)
+            overlayParent.addView(
+                root,
+                insertIndex,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            bindNativeActionBar(topActionBar)
+        } else {
+            val contentContainer = activity.findViewById<ViewGroup>(android.R.id.content) ?: decor
+            contentContainer.addView(root)
+        }
 
         root.setOnApplyWindowInsetsListener { _, insets ->
             val sb = insets.getInsets(WindowInsets.Type.statusBars()).top
@@ -400,6 +420,7 @@ private class UpdaterOverlayController(
         periodicSyncRunnable = null
         mainHandler.removeCallbacks(syncRunnable)
         val activity = activityRef.get()
+        unbindNativeActionBar(activity)
         if (activity != null) {
             val contentRoot = activity.findViewById<View>(android.R.id.content)
             layoutListener?.let {
@@ -411,6 +432,56 @@ private class UpdaterOverlayController(
         }
         layoutListener = null
         overlayRoot = null
+    }
+
+    private fun bindNativeActionBar(bar: ViewGroup) {
+        nativeActionBarRef = WeakReference(bar)
+        lastActionBarHeight = bar.height
+        val barListener = View.OnLayoutChangeListener { v, _, top, _, bottom, _, _, _, _ ->
+            val h = bottom - top
+            if (h > 0 && h != lastActionBarHeight) {
+                lastActionBarHeight = h
+                applyInsets()
+            }
+            syncTitleBarScrollBlur()
+        }
+        nativeActionBarLayoutListener = barListener
+        bar.addOnLayoutChangeListener(barListener)
+        syncTitleBarScrollBlur()
+    }
+
+    private fun unbindNativeActionBar(activity: Activity?) {
+        val bar = nativeActionBarRef?.get()
+        if (bar != null) {
+            nativeActionBarLayoutListener?.let { bar.removeOnLayoutChangeListener(it) }
+            titleBarBlurHooks.setCustomScrollState(bar, keepTransparent = false, scrollAlpha = null)
+            restoreNativeActionBarForeground()
+        }
+        nativeActionBarLayoutListener = null
+        nativeActionBarRef = null
+        lastActionBarHeight = 0
+        if (activity != null && nativeTitleModified) {
+            setNativeActionBarTitle(activity, originalNativeTitle)
+            nativeTitleModified = false
+            originalNativeTitle = null
+        }
+    }
+
+    private fun findTopActionBarContainer(activity: Activity, decor: ViewGroup): ViewGroup? {
+        val byId = activity.resources.getIdentifier("action_bar_container", "id", activity.packageName)
+        if (byId != 0) {
+            (activity.findViewById<View>(byId) as? ViewGroup)?.let { return it }
+        }
+        return findViewByClassName(decor, "miuix.appcompat.internal.app.widget.ActionBarContainer")
+    }
+
+    private fun syncTitleBarScrollBlur() {
+        val activity = activityRef.get() ?: return
+        val bar = nativeActionBarRef?.get() ?: return
+        val scrollY = scrollView?.scrollY ?: 0
+        val rampPx = dp(activity, 28f).coerceAtLeast(1f)
+        val alpha = (scrollY / rampPx).coerceIn(0f, 1f)
+        titleBarBlurHooks.setCustomScrollState(bar, keepTransparent = true, scrollAlpha = alpha)
     }
 
     fun scheduleSync(immediate: Boolean = false) {
@@ -500,7 +571,8 @@ private class UpdaterOverlayController(
         bgDimView = dim
         root.addView(dim)
 
-        // 2. Main column
+        // 2. Main column (sits below the native MIUIX ActionBarContainer; ScrollView pads below it
+        //    with clipToPadding = false so content scrolls cleanly under the gradient-blurred title bar!)
         val mainColumn = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = FrameLayout.LayoutParams(
@@ -510,75 +582,6 @@ private class UpdaterOverlayController(
         }
         root.addView(mainColumn)
 
-        // Top bar
-        val bar = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            )
-            setPadding(dpInt(activity, 14f), dpInt(activity, 8f), dpInt(activity, 14f), dpInt(activity, 8f))
-        }
-        topBar = bar
-        mainColumn.addView(bar)
-
-        // Back button container (icon + optional iOS "Back"/"返回" label)
-        val backGroup = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            )
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                @Suppress("DEPRECATION")
-                activityRef.get()?.onBackPressed()
-            }
-        }
-        backContainer = backGroup
-
-        val backBtn = createTopBarIconButton(activity, isBack = true)
-        backButton = backBtn
-        backIconView = backBtn.getChildAt(0) as ImageView
-        backGroup.addView(backBtn)
-
-        val backLabel = TextView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                marginStart = dpInt(activity, -4f)
-            }
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-            visibility = View.GONE
-        }
-        backLabelView = backLabel
-        backGroup.addView(backLabel)
-        bar.addView(backGroup)
-
-        val titleTv = TextView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dpInt(activity, 8f)
-                marginEnd = dpInt(activity, 8f)
-            }
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        }
-        topTitleView = titleTv
-        bar.addView(titleTv)
-
-        val moreBtn = createTopBarIconButton(activity, isBack = false).apply {
-            setOnClickListener { triggerNativeOverflowMenu() }
-        }
-        moreButton = moreBtn
-        moreIconView = moreBtn.getChildAt(0) as ImageView
-        bar.addView(moreBtn)
-
         // Scrollable content body
         val scroll = ScrollView(activity).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -587,8 +590,12 @@ private class UpdaterOverlayController(
                 1f,
             )
             isFillViewport = true
+            clipToPadding = false
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_ALWAYS
+            setOnScrollChangeListener { _, _, _, _, _ ->
+                syncTitleBarScrollBlur()
+            }
         }
         scrollView = scroll
         mainColumn.addView(scroll)
@@ -1029,30 +1036,14 @@ private class UpdaterOverlayController(
         bBar.addView(secondaryBtn)
     }
 
-    private fun createTopBarIconButton(activity: Activity, isBack: Boolean): FrameLayout {
-        val size = dpInt(activity, 40f)
-        val frame = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(size, size)
-            isClickable = !isBack
-            isFocusable = !isBack
-        }
-        val icon = ImageView(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(dpInt(activity, 22f), dpInt(activity, 22f), Gravity.CENTER)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setImageDrawable(createVectorGlyphDrawable(activity, isBack))
-        }
-        frame.addView(icon)
-        return frame
-    }
-
     private fun applyInsets() {
         val activity = activityRef.get() ?: return
-        topBar?.setPadding(
-            dpInt(activity, 14f),
-            lastStatusBarInset + dpInt(activity, 8f),
-            dpInt(activity, 14f),
-            dpInt(activity, 8f),
-        )
+        val topPad = if (lastActionBarHeight > 0) {
+            lastActionBarHeight
+        } else {
+            lastStatusBarInset + dpInt(activity, 56f)
+        }
+        scrollView?.setPadding(0, topPad, 0, 0)
         val extraBottom = dpInt(activity, 18f + settings.buttonBottomOffset.toFloat())
         bottomBar?.setPadding(
             dpInt(activity, 24f),
@@ -1098,48 +1089,9 @@ private class UpdaterOverlayController(
             }
         }
 
-        // 2. Top bar
-        val effectiveTopBtnStyle = if (settings.topBarButtonStyle == UPDATER_TOPBAR_BTN_DEFAULT) {
-            when (settings.style) {
-                SYSTEM_UPDATE_UI_STYLE_COLOROS -> UPDATER_TOPBAR_BTN_GLASS_CIRCLE
-                else -> UPDATER_TOPBAR_BTN_MINIMAL
-            }
-        } else {
-            settings.topBarButtonStyle
-        }
-        val iconTint = when {
-            isIos && effectiveTopBtnStyle == UPDATER_TOPBAR_BTN_MINIMAL -> palette.accent
-            else -> palette.onBackground
-        }
-        listOf(backButton to backIconView, moreButton to moreIconView).forEach { (btn, icon) ->
-            if (btn != null && icon != null) {
-                if (effectiveTopBtnStyle == UPDATER_TOPBAR_BTN_GLASS_CIRCLE) {
-                    btn.background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(if (dark || isColorOsCosmicDark(dark)) Color.argb(56, 255, 255, 255) else Color.argb(32, 0, 0, 0))
-                        setStroke(max(1, dpInt(activity, 0.8f)), Color.argb(55, 255, 255, 255))
-                    }
-                } else {
-                    btn.background = null
-                }
-                icon.setImageDrawable(createVectorGlyphDrawable(activity, btn === backButton))
-                icon.colorFilter = PorterDuffColorFilter(iconTint, PorterDuff.Mode.SRC_IN)
-            }
-        }
-
-        backLabelView?.apply {
-            val showIosBackText = isIos && effectiveTopBtnStyle == UPDATER_TOPBAR_BTN_MINIMAL
-            visibility = if (showIosBackText) View.VISIBLE else View.GONE
-            text = localizedText(activity, "返回", "Back")
-            setTextColor(palette.accent)
-        }
-
-        topTitleView?.apply {
-            setTextColor(palette.onBackground)
-            val baseSp = if (isIos) 17.5f else 19f
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, baseSp * scaleFactor(settings.topBarTitleScale))
-            gravity = if (isIos) Gravity.CENTER else (Gravity.START or Gravity.CENTER_VERTICAL)
-        }
+        // 2. Native system title bar contrast & progressive gradient blur sync
+        syncNativeActionBarForeground(activity, dark)
+        syncTitleBarScrollBlur()
 
         // 3. Hero styling
         val heroGravity = when (settings.logoAlignment) {
@@ -1416,26 +1368,10 @@ private class UpdaterOverlayController(
         val snap = readNativeSnapshot(activity)
         val dark = isDarkEffective(activity)
         val palette = resolvePalette(settings.style, dark)
-        val isIos = settings.style == SYSTEM_UPDATE_UI_STYLE_IOS
-        val isOneUi = settings.style == SYSTEM_UPDATE_UI_STYLE_ONEUI
 
-        // Top bar title
-        val defaultTitle = when {
-            isIos && snap.state in setOf(
-                UpdaterUiState.UPDATE_AVAILABLE,
-                UpdaterUiState.DOWNLOADING,
-                UpdaterUiState.PAUSED,
-                UpdaterUiState.INSTALLING,
-                UpdaterUiState.READY_TO_REBOOT,
-            ) -> localizedText(activity, "可用更新", "Available Update")
-            else -> localizedText(activity, "软件更新", "Software Update")
-        }
-        topTitleView?.text = settings.topBarTitle.ifBlank { defaultTitle }
-        val showTitle = settings.showTopBarTitle && (
-            !isOneUi || snap.state != UpdaterUiState.UP_TO_DATE || settings.topBarTitle.isNotBlank()
-            )
-        topTitleView?.visibility = if (showTitle) View.VISIBLE else View.INVISIBLE
-        moreButton?.visibility = if (snap.hasOverflowMenu) View.VISIBLE else View.INVISIBLE
+        // Sync optional title customization onto the native system ActionBar
+        syncNativeActionBarTitle(activity)
+        syncNativeActionBarForeground(activity, dark)
 
         renderHero(activity, snap, dark)
         renderStateContent(activity, snap, palette, dark)
@@ -2378,49 +2314,103 @@ private class UpdaterOverlayController(
         scheduleSync()
     }
 
-    private fun triggerNativeOverflowMenu() {
-        val activity = activityRef.get() ?: return
-        val decor = activity.window?.decorView as? ViewGroup
+    private fun syncNativeActionBarTitle(activity: Activity) {
+        val wantCustomTitle = !settings.showTopBarTitle || settings.topBarTitle.isNotBlank()
+        if (!wantCustomTitle) {
+            if (nativeTitleModified) {
+                setNativeActionBarTitle(activity, originalNativeTitle)
+                nativeTitleModified = false
+                originalNativeTitle = null
+            }
+            return
+        }
+        if (!nativeTitleModified) {
+            originalNativeTitle = readNativeActionBarTitle(activity)
+            nativeTitleModified = true
+        }
+        val desired: CharSequence = if (!settings.showTopBarTitle) "" else settings.topBarTitle
+        setNativeActionBarTitle(activity, desired)
+    }
 
-        // 1. Trigger the genuine MIUIX EndActionMenuPresenter popup directly via ActionBarView
-        //    (keeps native HyperOS blur, styling, 7-tap unlocked entries, and onOptionsItemSelected).
-        val openedViaActionBar = if (decor != null) {
-            runCatching {
-                val actionBarView = findViewByClassName(decor, "miuix.appcompat.internal.app.widget.ActionBarView")
-                if (actionBarView != null) {
-                    // Prefer clicking the laid-out EndActionMenuItemView / overflow button first
-                    val overflowBtn = findOverflowMenuButton(actionBarView)
-                    if (overflowBtn != null && overflowBtn.performClick()) {
-                        return@runCatching true
+    private fun findNativeActionBarView(): ViewGroup? {
+        val bar = nativeActionBarRef?.get() ?: return null
+        return findViewByClassName(bar, "miuix.appcompat.internal.app.widget.ActionBarView")
+    }
+
+    private fun readNativeActionBarTitle(activity: Activity): CharSequence? = runCatching {
+        val abv = findNativeActionBarView()
+        if (abv != null) {
+            runCatching { abv.javaClass.getMethod("getTitle").invoke(abv) as? CharSequence }.getOrNull()?.let { return@runCatching it }
+        }
+        val bar = activity.javaClass.getMethod("getAppCompatActionBar").invoke(activity) ?: return@runCatching null
+        bar.javaClass.getMethod("getTitle").invoke(bar) as? CharSequence
+    }.getOrNull()
+
+    private fun setNativeActionBarTitle(activity: Activity, title: CharSequence?) {
+        runCatching {
+            val abv = findNativeActionBarView()
+            if (abv != null) {
+                abv.javaClass.getMethod("setTitle", CharSequence::class.java).invoke(abv, title ?: "")
+                return
+            }
+            val bar = activity.javaClass.getMethod("getAppCompatActionBar").invoke(activity) ?: return
+            bar.javaClass.getMethod("setTitle", CharSequence::class.java).invoke(bar, title ?: "")
+        }
+    }
+
+    /**
+     * Keeps the genuine native system title bar legible when our custom backdrop's brightness
+     * differs from the system's current Light/Dark mode (for example, ColorOS cosmic dark
+     * backdrop while the system is in Light mode). When brightness matches the system theme,
+     * native title bar colors remain 100% untouched.
+     */
+    private fun syncNativeActionBarForeground(activity: Activity, effectiveDark: Boolean) {
+        val bar = nativeActionBarRef?.get() ?: return
+        val systemDark = (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val needLightForeground = effectiveDark || isColorOsCosmicDark(effectiveDark)
+        if (needLightForeground == systemDark) {
+            if (barForegroundTinted) {
+                restoreNativeActionBarForeground()
+            }
+            return
+        }
+        val targetColor = if (needLightForeground) Color.WHITE else Color.parseColor("#FF141418")
+        val filter = PorterDuffColorFilter(targetColor, PorterDuff.Mode.SRC_IN)
+        tintNativeBarDescendants(bar, targetColor, filter)
+        barForegroundTinted = true
+    }
+
+    private fun tintNativeBarDescendants(group: ViewGroup, textColor: Int, iconFilter: ColorFilter) {
+        for (i in 0 until group.childCount) {
+            val child = group.getChildAt(i)
+            when (child) {
+                is TextView -> {
+                    if (!originalBarTextColors.containsKey(child)) {
+                        originalBarTextColors[child] = child.textColors
                     }
-                    // Otherwise invoke MIUIX ActionBarView.r2() (showEndOverflowMenu) or x() (showOverflowMenu)
-                    val candidates = listOf("showEndOverflowMenu", "r2", "showOverflowMenu", "x")
-                    for (name in candidates) {
-                        val m = runCatching { actionBarView.javaClass.getMethod(name) }.getOrNull() ?: continue
-                        if (m.returnType == Boolean::class.javaPrimitiveType) {
-                            val shown = m.invoke(actionBarView) as? Boolean
-                            if (shown == true) return@runCatching true
-                        }
-                    }
+                    child.setTextColor(textColor)
                 }
-                false
-            }.getOrDefault(false)
-        } else false
+                is ImageView -> {
+                    if (!originalBarImageFilters.containsKey(child)) {
+                        originalBarImageFilters[child] = child.colorFilter
+                    }
+                    child.colorFilter = iconFilter
+                }
+                is ViewGroup -> tintNativeBarDescendants(child, textColor, iconFilter)
+            }
+        }
+    }
 
-        if (openedViaActionBar) return
-
-        // 2. Fallback: search entire native decorView for any MIUIX overflow button
-        val clickedNative = if (decor != null) {
-            runCatching {
-                val target = findOverflowMenuButton(decor)
-                target != null && target.performClick()
-            }.getOrDefault(false)
-        } else false
-
-        if (clickedNative) return
-
-        // 3. Final fallback: standard options menu
-        runCatching { activity.openOptionsMenu() }
+    private fun restoreNativeActionBarForeground() {
+        originalBarTextColors.entries.toList().forEach { (tv, colors) ->
+            runCatching { tv.setTextColor(colors) }
+        }
+        originalBarTextColors.clear()
+        originalBarImageFilters.entries.toList().forEach { (iv, filter) ->
+            runCatching { iv.colorFilter = filter }
+        }
+        originalBarImageFilters.clear()
+        barForegroundTinted = false
     }
 
     private fun findViewByClassName(group: ViewGroup, fullClassName: String): ViewGroup? {
@@ -2430,32 +2420,6 @@ private class UpdaterOverlayController(
             if (child is ViewGroup) {
                 if (child.javaClass.name == fullClassName) return child
                 findViewByClassName(child, fullClassName)?.let { return it }
-            }
-        }
-        return null
-    }
-
-    private fun findOverflowMenuButton(group: ViewGroup): View? {
-        for (i in 0 until group.childCount) {
-            val child = group.getChildAt(i)
-            if (child.tag == OVERLAY_TAG) continue
-            val desc = child.contentDescription?.toString().orEmpty()
-            val clsName = child.javaClass.name
-            if (clsName.contains("EndActionMenuItemView", ignoreCase = true) ||
-                clsName.contains("OverflowMenuButton", ignoreCase = true) ||
-                (child.isClickable && (desc.contains("更多", ignoreCase = true) || desc.contains("More", ignoreCase = true)))
-            ) {
-                return child
-            }
-            if (child is ViewGroup) {
-                // Inside EndActionMenuView, the last clickable child is the overflow button
-                if (clsName.contains("EndActionMenuView", ignoreCase = true)) {
-                    for (j in child.childCount - 1 downTo 0) {
-                        val item = child.getChildAt(j)
-                        if (item.visibility == View.VISIBLE && item.isClickable) return item
-                    }
-                }
-                findOverflowMenuButton(child)?.let { return it }
             }
         }
         return null
@@ -2858,84 +2822,6 @@ private class UpdaterOverlayController(
 
             override fun setAlpha(alpha: Int) {}
             override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {}
-            @Deprecated("Deprecated in Java")
-            override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
-        }
-    }
-
-    private fun createVectorGlyphDrawable(context: Context, isBack: Boolean): Drawable {
-        val density = context.resources.displayMetrics.density
-        val styleSnapshot = settings.style
-        return object : Drawable() {
-            private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                style = Paint.Style.STROKE
-                strokeWidth = 2.0f * density
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-            }
-            private val thinStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                style = Paint.Style.STROKE
-                strokeWidth = 1.6f * density
-            }
-            private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                style = Paint.Style.FILL
-            }
-
-            override fun draw(canvas: Canvas) {
-                val b = bounds
-                val cx = b.exactCenterX()
-                val cy = b.exactCenterY()
-                val w = b.width().toFloat()
-                val h = b.height().toFloat()
-                if (isBack) {
-                    if (styleSnapshot == SYSTEM_UPDATE_UI_STYLE_COLOROS) {
-                        val left = cx - w * 0.28f
-                        val right = cx + w * 0.28f
-                        canvas.drawLine(left, cy, right, cy, paint)
-                        canvas.drawLine(left, cy, left + w * 0.22f, cy - h * 0.22f, paint)
-                        canvas.drawLine(left, cy, left + w * 0.22f, cy + h * 0.22f, paint)
-                    } else {
-                        val tipX = cx - w * 0.16f
-                        val tailX = cx + w * 0.16f
-                        paint.strokeWidth = (if (styleSnapshot == SYSTEM_UPDATE_UI_STYLE_IOS) 2.4f else 2.0f) * density
-                        canvas.drawLine(tailX, cy - h * 0.30f, tipX, cy, paint)
-                        canvas.drawLine(tipX, cy, tailX, cy + h * 0.30f, paint)
-                    }
-                } else {
-                    if (styleSnapshot == SYSTEM_UPDATE_UI_STYLE_IOS) {
-                        // Authentic iOS ellipsis.circle icon (horizontal 3 dots inside clean circle!)
-                        val circleR = w * 0.44f
-                        canvas.drawCircle(cx, cy, circleR, thinStroke)
-                        val dotR = max(1.35f * density, w * 0.065f)
-                        val gap = w * 0.21f
-                        canvas.drawCircle(cx - gap, cy, dotR, dotPaint)
-                        canvas.drawCircle(cx, cy, dotR, dotPaint)
-                        canvas.drawCircle(cx + gap, cy, dotR, dotPaint)
-                    } else {
-                        val r = max(1.6f * density, w * 0.075f)
-                        val gap = h * 0.26f
-                        canvas.drawCircle(cx, cy - gap, r, dotPaint)
-                        canvas.drawCircle(cx, cy, r, dotPaint)
-                        canvas.drawCircle(cx, cy + gap, r, dotPaint)
-                    }
-                }
-            }
-
-            override fun setAlpha(alpha: Int) {
-                paint.alpha = alpha
-                thinStroke.alpha = alpha
-                dotPaint.alpha = alpha
-            }
-
-            override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {
-                paint.colorFilter = colorFilter
-                thinStroke.colorFilter = colorFilter
-                dotPaint.colorFilter = colorFilter
-            }
-
             @Deprecated("Deprecated in Java")
             override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
         }

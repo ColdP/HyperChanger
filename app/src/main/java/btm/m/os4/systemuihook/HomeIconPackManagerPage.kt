@@ -1,0 +1,1235 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 btm_m
+package btm.m.os4.systemuihook
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kyant.shapes.RoundedCornerStyle
+import com.kyant.shapes.RoundedRectangle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import btm.m.os4.systemuihook.SeamlessCard as Card
+import java.util.Locale
+
+private data class IconPackPreviewItem(
+    val drawableName: String,
+    val matchedApp: HomeLaunchableApp? = null,
+)
+
+@Composable
+internal fun HomeIconPackManagerPage(back: () -> Unit) {
+    val context = LocalContext.current
+    val service by HookApplication.service.collectAsStateWithLifecycle()
+    val store = remember(context) { HomeCustomIconSettingsStore(context) }
+    val scope = rememberCoroutineScope()
+
+    var settings by remember { mutableStateOf(store.settings) }
+    var installedPacks by remember { mutableStateOf<List<InstalledIconPack>>(emptyList()) }
+    var packsLoaded by remember { mutableStateOf(false) }
+    var launchableApps by remember { mutableStateOf<List<HomeLaunchableApp>>(emptyList()) }
+    var appsLoaded by remember { mutableStateOf(false) }
+    var viewingPackPkg by rememberSaveable { mutableStateOf(store.settings.iconPackPackage) }
+    var catalog by remember { mutableStateOf<IconPackCatalog?>(null) }
+    var catalogLoading by remember { mutableStateOf(false) }
+
+    var filterMode by rememberSaveable { mutableIntStateOf(0) } // 0 = all icons, 1 = matched installed apps
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var previewRendered by rememberSaveable { mutableStateOf(false) }
+    var visibleLimit by rememberSaveable { mutableIntStateOf(120) }
+
+    var showPackSelectorSheet by remember { mutableStateOf(false) }
+    var selectedItem by remember { mutableStateOf<IconPackPreviewItem?>(null) }
+    var assignTargetDrawable by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(service) {
+        service?.let(store::syncRemote)
+        settings = store.settings
+        if (viewingPackPkg.isBlank() && settings.iconPackPackage.isNotBlank()) {
+            viewingPackPkg = settings.iconPackPackage
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val packs = withContext(Dispatchers.IO) { HomeCustomIconEngine.queryInstalledIconPacks(context) }
+        installedPacks = packs
+        packsLoaded = true
+        if (viewingPackPkg.isBlank() && packs.isNotEmpty()) {
+            viewingPackPkg = packs.first().packageName
+        }
+        val apps = withContext(Dispatchers.IO) { HomeCustomIconEngine.queryLaunchableApps(context) }
+        launchableApps = apps
+        appsLoaded = true
+    }
+
+    LaunchedEffect(viewingPackPkg) {
+        visibleLimit = 120
+        if (viewingPackPkg.isBlank()) {
+            catalog = null
+            return@LaunchedEffect
+        }
+        catalogLoading = true
+        catalog = withContext(Dispatchers.IO) {
+            HomeCustomIconEngine.loadIconPackCatalog(context, viewingPackPkg)
+        }
+        catalogLoading = false
+    }
+
+    LaunchedEffect(searchQuery, filterMode) {
+        visibleLimit = 120
+    }
+
+    fun update(transform: (HomeCustomIconSettings) -> HomeCustomIconSettings) {
+        settings = store.update(service, transform)
+    }
+
+    val viewingPack = remember(installedPacks, viewingPackPkg, settings) {
+        installedPacks.firstOrNull { it.packageName == viewingPackPkg }
+            ?: if (viewingPackPkg.isNotBlank() && viewingPackPkg == settings.iconPackPackage) {
+                InstalledIconPack(
+                    packageName = settings.iconPackPackage,
+                    label = settings.iconPackLabel.ifBlank { settings.iconPackPackage },
+                    icon = null,
+                )
+            } else null
+    }
+
+    val viewingPackIcon by produceState<Bitmap?>(viewingPack?.icon, viewingPackPkg, viewingPack?.icon) {
+        if (viewingPack?.icon != null) {
+            value = viewingPack.icon
+        } else if (viewingPackPkg.isNotBlank()) {
+            value = withContext(Dispatchers.IO) {
+                HomeCustomIconEngine.loadAppSystemBitmap(context, viewingPackPkg, 128)
+            }
+        } else {
+            value = null
+        }
+    }
+
+    val matchedAppByDrawable = remember(catalog, launchableApps, settings.preferActivityMatch) {
+        val cat = catalog ?: return@remember emptyMap<String, HomeLaunchableApp>()
+        val map = LinkedHashMap<String, HomeLaunchableApp>()
+        for (app in launchableApps) {
+            val d = cat.resolveDrawable(app.packageName, app.activityName, settings.preferActivityMatch)
+            if (!d.isNullOrBlank()) {
+                map.putIfAbsent(d, app)
+            }
+        }
+        map
+    }
+
+    val matchedItems = remember(catalog, launchableApps, settings.preferActivityMatch) {
+        val cat = catalog ?: return@remember emptyList<IconPackPreviewItem>()
+        launchableApps.mapNotNull { app ->
+            val d = cat.resolveDrawable(app.packageName, app.activityName, settings.preferActivityMatch)
+            if (!d.isNullOrBlank()) IconPackPreviewItem(d, app) else null
+        }
+    }
+
+    val allItems = remember(catalog, matchedAppByDrawable) {
+        val cat = catalog ?: return@remember emptyList<IconPackPreviewItem>()
+        cat.allDrawables.map { drawable ->
+            IconPackPreviewItem(drawable, matchedAppByDrawable[drawable])
+        }
+    }
+
+    val filteredItems = remember(filterMode, allItems, matchedItems, searchQuery) {
+        val base = if (filterMode == 1) matchedItems else allItems
+        val q = searchQuery.trim().lowercase(Locale.getDefault())
+        if (q.isEmpty()) base
+        else base.filter { item ->
+            item.drawableName.lowercase(Locale.getDefault()).contains(q) ||
+                item.matchedApp?.label?.lowercase(Locale.getDefault())?.contains(q) == true ||
+                item.matchedApp?.packageName?.lowercase(Locale.getDefault())?.contains(q) == true
+        }
+    }
+
+    val displayedItems = remember(filteredItems, visibleLimit) {
+        filteredItems.take(visibleLimit)
+    }
+    val gridRows = remember(displayedItems) { displayedItems.chunked(4) }
+
+    fun activateViewingPack() {
+        val pack = viewingPack ?: return
+        val cat = catalog
+        if (cat == null) {
+            Toast.makeText(
+                context,
+                tr("home_custom_icons_pack_parse_failed", "未能解析该图标包的 appfilter.xml"),
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        val synced = HomeCustomIconEngine.syncAppsWithIconPack(
+            apps = settings.apps,
+            packEnabled = true,
+            catalog = cat,
+            preferActivity = settings.preferActivityMatch,
+        )
+        val matchedCount = synced.count {
+            it.selectionType == HomeIconSelectionType.ICON_PACK && it.selectedPackDrawable.isNotBlank()
+        }
+        update { current ->
+            current.copy(
+                iconPackEnabled = true,
+                iconPackPackage = pack.packageName,
+                iconPackLabel = pack.label,
+                apps = synced,
+            )
+        }
+        Toast.makeText(
+            context,
+            if (settings.apps.isNotEmpty()) {
+                tr("home_custom_icons_auto_matched", "已为 %d 个自定义应用自动匹配图标包图标").format(matchedCount)
+            } else {
+                tr("home_custom_icons_pack_activated", "已启用图标包：%s").format(pack.label)
+            },
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    fun assignDrawableToApp(app: HomeLaunchableApp, drawableName: String) {
+        val pack = viewingPack ?: return
+        val cat = catalog
+        update { current ->
+            val needSwitchPack = !current.iconPackEnabled || current.iconPackPackage != pack.packageName
+            val baseApps = if (needSwitchPack && cat != null) {
+                HomeCustomIconEngine.syncAppsWithIconPack(
+                    apps = current.apps,
+                    packEnabled = true,
+                    catalog = cat,
+                    preferActivity = current.preferActivityMatch,
+                )
+            } else {
+                current.apps
+            }
+            val exists = baseApps.any { it.packageName == app.packageName }
+            val nextApps = if (exists) {
+                baseApps.map { entry ->
+                    if (entry.packageName == app.packageName) {
+                        entry.copy(
+                            selectionType = HomeIconSelectionType.ICON_PACK,
+                            selectedPackDrawable = drawableName,
+                        )
+                    } else {
+                        entry
+                    }
+                }
+            } else {
+                listOf(
+                    HomeCustomAppIconEntry(
+                        packageName = app.packageName,
+                        activityName = app.activityName,
+                        appLabel = app.label,
+                        selectionType = HomeIconSelectionType.ICON_PACK,
+                        selectedPackDrawable = drawableName,
+                    ),
+                ) + baseApps
+            }
+            current.copy(
+                iconPackEnabled = true,
+                iconPackPackage = pack.packageName,
+                iconPackLabel = pack.label,
+                apps = nextApps,
+            )
+        }
+        Toast.makeText(
+            context,
+            tr("home_custom_icons_assigned_to_app", "已为 %s 指定图标").format(app.label),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    val isCurrentActive = settings.iconPackEnabled && settings.iconPackPackage == viewingPackPkg && viewingPackPkg.isNotBlank()
+
+    AppPage(
+        tr("home_custom_icons_manage_packs", "管理图标包"),
+        back,
+        restartScopes = setOf(ScopeApplication.DESKTOP),
+    ) { padding, scroll ->
+        AppList(padding, scroll, 28) {
+            item(key = "pack_header_card") {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(16.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(RoundedRectangle(14.dp, RoundedCornerStyle.Continuous))
+                                    .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (viewingPackIcon != null) {
+                                    Image(
+                                        bitmap = viewingPackIcon!!.asImageBitmap(),
+                                        contentDescription = viewingPack?.label,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Palette,
+                                        contentDescription = null,
+                                        tint = MiuixTheme.colorScheme.primary,
+                                        modifier = Modifier.size(26.dp),
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = viewingPack?.label ?: tr("home_custom_icons_no_pack_selected", "尚未选择图标包"),
+                                        style = MiuixTheme.textStyles.body1,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (isCurrentActive) {
+                                        HomeIconStatusPill(
+                                            text = tr("home_custom_icons_pack_in_use", "使用中"),
+                                            highlighted = true,
+                                        )
+                                    }
+                                }
+                                if (viewingPack != null) {
+                                    Text(
+                                        text = viewingPack.packageName,
+                                        style = MiuixTheme.textStyles.footnote1,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    text = when {
+                                        catalogLoading -> tr("home_custom_icons_loading_pack_icons", "正在加载图标包内容...")
+                                        catalog != null -> tr(
+                                            "home_custom_icons_pack_stats",
+                                            "共 %d 个图标 · 已匹配本机 %d 个应用",
+                                        ).format(catalog!!.allDrawables.size, matchedItems.size)
+                                        !packsLoaded -> tr("home_custom_icons_loading_packs", "正在扫描已安装的图标包...")
+                                        installedPacks.isEmpty() -> tr(
+                                            "home_custom_icons_no_packs_found",
+                                            "未检测到第三方图标包应用（支持 ADW / Nova / Apex / Smart Launcher 等常见格式）",
+                                        )
+                                        else -> tr("home_custom_icons_pack_parse_failed", "未能解析该图标包的 appfilter.xml")
+                                    },
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            GlassDialogButton(
+                                onClick = { showPackSelectorSheet = true },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(tr("home_custom_icons_switch_pack", "切换图标包"))
+                            }
+                            if (viewingPack != null) {
+                                GlassDialogButton(
+                                    onClick = ::activateViewingPack,
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.buttonColorsPrimary(),
+                                ) {
+                                    Text(
+                                        if (isCurrentActive) tr("home_custom_icons_resync_short", "同步卡片")
+                                        else tr("home_custom_icons_use_this_pack", "启用此图标包"),
+                                    )
+                                }
+                            }
+                        }
+
+                        if (viewingPack != null) {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                item(key = "open_pack_app") {
+                                    HomeIconSheetPill(
+                                        text = tr("home_custom_icons_open_pack_app", "打开图标包应用"),
+                                        highlighted = false,
+                                        onClick = {
+                                            val launch = context.packageManager.getLaunchIntentForPackage(viewingPack.packageName)
+                                            if (launch != null) {
+                                                runCatching { context.startActivity(launch) }
+                                            } else {
+                                                Toast.makeText(
+                                                    context,
+                                                    tr("home_custom_icons_pack_no_launcher", "该图标包没有可启动的主界面"),
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                        },
+                                    )
+                                }
+                                item(key = "toggle_render_preview") {
+                                    HomeIconSheetPill(
+                                        text = if (previewRendered) {
+                                            tr("home_custom_icons_preview_mode_rendered", "效果预览：开")
+                                        } else {
+                                            tr("home_custom_icons_preview_mode_raw", "效果预览：关")
+                                        },
+                                        highlighted = previewRendered,
+                                        onClick = { previewRendered = !previewRendered },
+                                    )
+                                }
+                                item(key = "refresh_packs") {
+                                    HomeIconSheetPill(
+                                        text = tr("刷新", "刷新"),
+                                        highlighted = false,
+                                        onClick = {
+                                            scope.launch {
+                                                packsLoaded = false
+                                                installedPacks = withContext(Dispatchers.IO) {
+                                                    HomeCustomIconEngine.queryInstalledIconPacks(context)
+                                                }
+                                                packsLoaded = true
+                                                if (viewingPackPkg.isNotBlank()) {
+                                                    catalogLoading = true
+                                                    catalog = withContext(Dispatchers.IO) {
+                                                        HomeCustomIconEngine.loadIconPackCatalog(context, viewingPackPkg)
+                                                    }
+                                                    catalogLoading = false
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (installedPacks.size > 1) {
+                item(key = "installed_packs_strip") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SmallTitle(
+                            tr("home_custom_icons_installed_packs_count", "已安装图标包 (%d)").format(installedPacks.size),
+                            insideMargin = PaddingValues(start = 12.dp, top = 2.dp, end = 12.dp, bottom = 2.dp),
+                        )
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(installedPacks, key = { it.packageName }) { pack ->
+                                val selected = pack.packageName == viewingPackPkg
+                                val shape = RoundedRectangle(16.dp, RoundedCornerStyle.Continuous)
+                                Row(
+                                    modifier = Modifier
+                                        .clip(shape)
+                                        .background(
+                                            if (selected) MiuixTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                            else MiuixTheme.colorScheme.surfaceContainer,
+                                        )
+                                        .clickable { viewingPackPkg = pack.packageName }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(RoundedRectangle(7.dp, RoundedCornerStyle.Continuous)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (pack.icon != null) {
+                                            Image(
+                                                bitmap = pack.icon.asImageBitmap(),
+                                                contentDescription = pack.label,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        } else {
+                                            Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                    Text(
+                                        text = pack.label,
+                                        style = MiuixTheme.textStyles.footnote1,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (catalog != null) {
+                item(key = "search_and_filter") {
+                    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(14.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it.take(128) },
+                                label = tr("home_custom_icons_pack_search_hint", "搜索图标名称、应用名或包名"),
+                                useLabelAsPlaceholder = true,
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                FilterSegmentButton(
+                                    text = tr("home_custom_icons_filter_all", "全部图标 (%d)").format(allItems.size),
+                                    selected = filterMode == 0,
+                                    onClick = { filterMode = 0 },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                FilterSegmentButton(
+                                    text = tr("home_custom_icons_filter_matched", "已匹配本机 (%d)").format(matchedItems.size),
+                                    selected = filterMode == 1,
+                                    onClick = { filterMode = 1 },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (gridRows.isEmpty()) {
+                    item(key = "no_matching_icons") {
+                        Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(20.dp)) {
+                            Text(
+                                text = tr("home_custom_icons_no_search_results", "没有找到匹配的图标"),
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                } else {
+                    items(gridRows, key = { row -> row.joinToString("|") { it.drawableName } }) { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowItems.forEach { item ->
+                                IconPackGridCell(
+                                    packPackage = viewingPackPkg,
+                                    item = item,
+                                    renderParams = if (previewRendered) settings.renderParams else null,
+                                    onClick = { selectedItem = item },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            repeat(4 - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    if (filteredItems.size > displayedItems.size) {
+                        item(key = "load_more_icons") {
+                            GlassDialogButton(
+                                onClick = { visibleLimit += 160 },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    tr("home_custom_icons_load_more", "加载更多（已显示 %d / %d）")
+                                        .format(displayedItems.size, filteredItems.size),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    HomeIconPackSelectorSheet(
+        show = showPackSelectorSheet,
+        packs = installedPacks,
+        loaded = packsLoaded,
+        selectedPackage = viewingPackPkg,
+        onRefresh = {
+            scope.launch {
+                packsLoaded = false
+                installedPacks = withContext(Dispatchers.IO) { HomeCustomIconEngine.queryInstalledIconPacks(context) }
+                packsLoaded = true
+            }
+        },
+        onSelect = { pack ->
+            showPackSelectorSheet = false
+            if (pack != null) {
+                viewingPackPkg = pack.packageName
+            }
+        },
+        onDismiss = { showPackSelectorSheet = false },
+    )
+
+    IconPackDetailSheet(
+        item = selectedItem,
+        packPackage = viewingPackPkg,
+        renderParams = settings.renderParams,
+        onDismiss = { selectedItem = null },
+        onAssignMatched = { item ->
+            val app = item.matchedApp
+            if (app != null) {
+                assignDrawableToApp(app, item.drawableName)
+                selectedItem = null
+            }
+        },
+        onAssignAnyApp = { item ->
+            selectedItem = null
+            assignTargetDrawable = item.drawableName
+        },
+        onCopyName = { name ->
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("icon_name", name))
+            Toast.makeText(context, tr("home_custom_icons_copied_name", "已复制图标名：%s").format(name), Toast.LENGTH_SHORT).show()
+        },
+    )
+
+    HomeCustomIconAddAppSheet(
+        show = assignTargetDrawable != null,
+        title = tr("home_custom_icons_assign_to_app_title", "选择要应用该图标的应用"),
+        apps = launchableApps,
+        loaded = appsLoaded,
+        existingPackages = emptySet(),
+        onSelect = { app ->
+            val drawable = assignTargetDrawable
+            assignTargetDrawable = null
+            if (!drawable.isNullOrBlank()) {
+                assignDrawableToApp(app, drawable)
+            }
+        },
+        onDismiss = { assignTargetDrawable = null },
+    )
+}
+
+@Composable
+private fun FilterSegmentButton(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MiuixTheme.colorScheme
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) scheme.primary else scheme.onSurface.copy(alpha = 0.07f))
+            .clickable(onClick = onClick)
+            .padding(vertical = 9.dp, horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MiuixTheme.textStyles.footnote1,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) scheme.onPrimary else scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun IconPackGridCell(
+    packPackage: String,
+    item: IconPackPreviewItem,
+    renderParams: HomeCustomIconRenderParams?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val bmp by produceState<Bitmap?>(null, packPackage, item.drawableName, renderParams) {
+        value = withContext(Dispatchers.IO) {
+            val raw = HomeCustomIconEngine.loadPackBitmap(context, packPackage, item.drawableName, 112) ?: return@withContext null
+            if (renderParams != null) {
+                HomeCustomIconEngine.renderCustomIconBitmap(raw, renderParams, overrideSizePx = 112).also {
+                    raw.recycle()
+                }
+            } else {
+                raw
+            }
+        }
+    }
+    val shape = remember { RoundedRectangle(16.dp, RoundedCornerStyle.Continuous) }
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(MiuixTheme.colorScheme.surfaceContainer)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(modifier = Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp!!.asImageBitmap(),
+                    contentDescription = item.drawableName,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit,
+                )
+            }
+        }
+        Text(
+            text = item.matchedApp?.label ?: item.drawableName,
+            style = MiuixTheme.textStyles.footnote2,
+            color = if (item.matchedApp != null) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun IconPackDetailSheet(
+    item: IconPackPreviewItem?,
+    packPackage: String,
+    renderParams: HomeCustomIconRenderParams,
+    onDismiss: () -> Unit,
+    onAssignMatched: (IconPackPreviewItem) -> Unit,
+    onAssignAnyApp: (IconPackPreviewItem) -> Unit,
+    onCopyName: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val rawBmp by produceState<Bitmap?>(null, item?.drawableName, packPackage) {
+        val target = item ?: return@produceState
+        value = withContext(Dispatchers.IO) {
+            HomeCustomIconEngine.loadPackBitmap(context, packPackage, target.drawableName, 192)
+        }
+    }
+    val renderedBmp by produceState<Bitmap?>(null, rawBmp, renderParams) {
+        val src = rawBmp ?: return@produceState
+        value = withContext(Dispatchers.IO) {
+            HomeCustomIconEngine.renderCustomIconBitmap(src, renderParams, overrideSizePx = 192)
+        }
+    }
+
+    GlassBottomSheet(
+        show = item != null,
+        title = item?.matchedApp?.label ?: item?.drawableName,
+        subtitle = item?.let { target ->
+            if (target.matchedApp != null) "${target.matchedApp.packageName} · ${target.drawableName}"
+            else target.drawableName
+        },
+        onDismissRequest = onDismiss,
+        headerEndAction = item?.let { target ->
+            {
+                HomeIconSheetPill(
+                    text = tr("home_custom_icons_copy_name", "复制名称"),
+                    highlighted = false,
+                    onClick = { onCopyName(target.drawableName) },
+                )
+            }
+        },
+    ) {
+        val target = item ?: return@GlassBottomSheet
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SheetIconPreviewBox(
+                    title = tr("home_custom_icons_preview_raw", "图标包原图"),
+                    bitmap = rawBmp,
+                    modifier = Modifier.weight(1f),
+                )
+                SheetIconPreviewBox(
+                    title = tr("home_custom_icons_preview_styled", "应用渲染参数后"),
+                    bitmap = renderedBmp,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (target.matchedApp != null) {
+                GlassDialogButton(
+                    onClick = { onAssignMatched(target) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) {
+                    Text(tr("home_custom_icons_apply_to_matched", "直接应用到 %s").format(target.matchedApp.label))
+                }
+            }
+            GlassDialogButton(
+                onClick = { onAssignAnyApp(target) },
+                modifier = Modifier.fillMaxWidth(),
+                colors = if (target.matchedApp == null) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColors(),
+            ) {
+                Text(tr("home_custom_icons_assign_to_other_app", "指定给任意应用"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetIconPreviewBox(
+    title: String,
+    bitmap: Bitmap?,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedRectangle(16.dp, RoundedCornerStyle.Continuous))
+            .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+            .padding(vertical = 14.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(modifier = Modifier.size(68.dp), contentAlignment = Alignment.Center) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = title,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit,
+                )
+            }
+        }
+        Text(
+            text = title,
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+    }
+}
+
+@Composable
+internal fun HomeIconStatusPill(text: String, highlighted: Boolean) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(
+                if (highlighted) MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
+                else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+            )
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = text,
+            style = MiuixTheme.textStyles.footnote2,
+            color = if (highlighted) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+    }
+}
+
+@Composable
+internal fun HomeIconSheetPill(
+    text: String,
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val scheme = MiuixTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (highlighted) scheme.primary.copy(alpha = 0.16f) else scheme.onSurface.copy(alpha = 0.08f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MiuixTheme.textStyles.footnote1,
+            fontWeight = FontWeight.Medium,
+            color = if (highlighted) scheme.primary else scheme.onSurface,
+        )
+    }
+}
+
+@Composable
+internal fun HomeIconSheetRowItem(
+    title: String,
+    summary: String? = null,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    val scheme = MiuixTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                when {
+                    selected -> scheme.primary.copy(alpha = 0.14f)
+                    !enabled -> scheme.onSurface.copy(alpha = 0.03f)
+                    else -> scheme.onSurface.copy(alpha = 0.05f)
+                },
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        leading?.invoke()
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MiuixTheme.textStyles.body1,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) scheme.primary else scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!summary.isNullOrBlank()) {
+                Text(
+                    text = summary,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = scheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        trailing?.invoke()
+    }
+}
+
+@Composable
+internal fun HomeIconPackSelectorSheet(
+    show: Boolean,
+    packs: List<InstalledIconPack>,
+    loaded: Boolean,
+    selectedPackage: String,
+    onRefresh: () -> Unit,
+    onSelect: (InstalledIconPack?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    GlassBottomSheet(
+        show = show,
+        title = tr("home_custom_icons_select_pack", "选择图标包"),
+        subtitle = if (loaded && packs.isNotEmpty()) {
+            tr("home_custom_icons_installed_packs_count", "已安装图标包 (%d)").format(packs.size)
+        } else null,
+        onDismissRequest = onDismiss,
+        headerEndAction = {
+            HomeIconSheetPill(
+                text = tr("刷新", "刷新"),
+                highlighted = false,
+                onClick = onRefresh,
+            )
+        },
+    ) {
+        if (!loaded) {
+            Text(
+                text = tr("home_custom_icons_loading_packs", "正在扫描已安装的图标包..."),
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(vertical = 12.dp),
+            )
+        } else if (packs.isEmpty()) {
+            Text(
+                text = tr(
+                    "home_custom_icons_no_packs_found",
+                    "未检测到第三方图标包应用（支持 ADW / Nova / Apex / Smart Launcher 等常见格式）",
+                ),
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(vertical = 12.dp),
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(packs, key = { it.packageName }) { pack ->
+                    val isSelected = pack.packageName == selectedPackage
+                    HomeIconSheetRowItem(
+                        title = pack.label,
+                        summary = pack.packageName,
+                        selected = isSelected,
+                        leading = {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedRectangle(10.dp, RoundedCornerStyle.Continuous)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (pack.icon != null) {
+                                    Image(
+                                        bitmap = pack.icon.asImageBitmap(),
+                                        contentDescription = pack.label,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.Palette, contentDescription = null)
+                                }
+                            }
+                        },
+                        trailing = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        } else null,
+                        onClick = { onSelect(pack) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HomeCustomIconAddAppSheet(
+    show: Boolean,
+    title: String = tr("home_custom_icons_add_app_title", "添加自定义应用"),
+    apps: List<HomeLaunchableApp>,
+    loaded: Boolean,
+    existingPackages: Set<String>,
+    onSelect: (HomeLaunchableApp) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var query by remember(show) { mutableStateOf("") }
+    var showSystem by remember(show) { mutableStateOf(true) }
+
+    val filtered = remember(apps, query, showSystem, existingPackages) {
+        val q = query.trim().lowercase(Locale.getDefault())
+        apps.filter { app ->
+            if (!showSystem && app.isSystemApp) return@filter false
+            if (q.isEmpty()) return@filter true
+            app.label.lowercase(Locale.getDefault()).contains(q) ||
+                app.packageName.lowercase(Locale.getDefault()).contains(q)
+        }
+    }
+
+    GlassBottomSheet(
+        show = show,
+        title = title,
+        subtitle = if (loaded) "${filtered.size}" else null,
+        onDismissRequest = onDismiss,
+        headerEndAction = {
+            HomeIconSheetPill(
+                text = tr("home_custom_icons_show_system_apps", "显示系统应用"),
+                highlighted = showSystem,
+                onClick = { showSystem = !showSystem },
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TextField(
+                value = query,
+                onValueChange = { query = it.take(128) },
+                label = tr("home_custom_icons_search_app", "搜索应用名或包名"),
+                useLabelAsPlaceholder = true,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (!loaded) {
+                Text(
+                    text = tr("home_custom_icons_loading_apps", "正在读取应用列表..."),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(vertical = 12.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 400.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(filtered, key = { it.packageName }) { app ->
+                        val alreadyAdded = app.packageName in existingPackages
+                        val appIcon by produceState<Bitmap?>(null, app.packageName) {
+                            value = withContext(Dispatchers.IO) {
+                                HomeCustomIconEngine.loadAppSystemBitmap(context, app.packageName, 96)
+                            }
+                        }
+                        HomeIconSheetRowItem(
+                            title = app.label,
+                            summary = app.packageName,
+                            enabled = !alreadyAdded,
+                            leading = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedRectangle(10.dp, RoundedCornerStyle.Continuous)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (appIcon != null) {
+                                        Image(
+                                            bitmap = appIcon!!.asImageBitmap(),
+                                            contentDescription = app.label,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
+                            },
+                            trailing = {
+                                if (alreadyAdded) {
+                                    HomeIconStatusPill(
+                                        text = tr("home_custom_icons_already_added", "已添加"),
+                                        highlighted = false,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        tint = MiuixTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            },
+                            onClick = { onSelect(app) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HomeIconPackDrawablePickerSheet(
+    show: Boolean,
+    packPackage: String,
+    packLabel: String,
+    catalog: IconPackCatalog?,
+    onSelectDrawable: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var query by remember(show, packPackage) { mutableStateOf("") }
+    val allDrawables = catalog?.allDrawables.orEmpty()
+    val filtered = remember(allDrawables, query) {
+        val q = query.trim().lowercase(Locale.getDefault())
+        if (q.isEmpty()) allDrawables.take(240)
+        else allDrawables.filter { it.lowercase(Locale.getDefault()).contains(q) }.take(240)
+    }
+
+    GlassBottomSheet(
+        show = show && catalog != null && packPackage.isNotBlank(),
+        title = tr("home_custom_icons_pick_from_pack_title", "从图标包选择：%s").format(packLabel),
+        subtitle = tr("home_custom_icons_search_drawable", "搜索图标名称（共 %d 个）").format(allDrawables.size),
+        onDismissRequest = onDismiss,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TextField(
+                value = query,
+                onValueChange = { query = it.take(128) },
+                label = tr("home_custom_icons_search_drawable", "搜索图标名称（共 %d 个）").format(allDrawables.size),
+                useLabelAsPlaceholder = true,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(68.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 400.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(filtered, key = { it }) { drawableName ->
+                    val bmp by produceState<Bitmap?>(null, packPackage, drawableName) {
+                        value = withContext(Dispatchers.IO) {
+                            HomeCustomIconEngine.loadPackBitmap(context, packPackage, drawableName, 112)
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedRectangle(12.dp, RoundedCornerStyle.Continuous))
+                            .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+                            .clickable { onSelectDrawable(drawableName) }
+                            .padding(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp!!.asImageBitmap(),
+                                    contentDescription = drawableName,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Fit,
+                                )
+                            }
+                        }
+                        Text(
+                            text = drawableName,
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

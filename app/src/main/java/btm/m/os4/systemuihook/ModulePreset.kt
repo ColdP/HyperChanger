@@ -102,6 +102,7 @@ object ModulePresetCodec {
                 completeControlCenterConnectivityWidgetPreset(values)
                 completeControlCenterTileGroupPreset(values)
                 completeSystemUpdateUiPreset(values)
+                completeSystemUpdateTitleBarBlurPreset(values)
                 completeControlCenterTileSmoothingPreset(values)
                 completeControlCenterSmallTileRadiusPreset(values)
                 completeControlCenterMultiPagePreset(values)
@@ -122,6 +123,7 @@ object ModulePresetCodec {
                 completeDockRevealPreset(values)
                 completeHomeFolderBackgroundPreset(values)
                 completeHomeFolderViewportPreset(values)
+                completeHomeCustomIconPreset(values)
                 completeSidebarPreset(values)
                 completeSidebarAppearancePreset(values)
                 completeSidebarColumnSpacingPreset(values)
@@ -225,6 +227,7 @@ object ModulePresetCodec {
                 completeControlCenterConnectivityWidgetPreset(values)
                 completeControlCenterTileGroupPreset(values)
                 completeSystemUpdateUiPreset(values)
+                completeSystemUpdateTitleBarBlurPreset(values)
                 completeControlCenterTileSmoothingPreset(values)
                 completeControlCenterSmallTileRadiusPreset(values)
                 completeControlCenterMultiPagePreset(values)
@@ -245,6 +248,7 @@ object ModulePresetCodec {
                 completeDockRevealPreset(values)
                 completeHomeFolderBackgroundPreset(values)
                 completeHomeFolderViewportPreset(values)
+                completeHomeCustomIconPreset(values)
                 completeSidebarPreset(values)
                 completeSidebarAppearancePreset(values)
                 completeSidebarColumnSpacingPreset(values)
@@ -355,6 +359,7 @@ object ModulePresetCodec {
                 completeControlCenterConnectivityWidgetPreset(values)
                 completeControlCenterTileGroupPreset(values)
                 completeSystemUpdateUiPreset(values)
+                completeSystemUpdateTitleBarBlurPreset(values)
                 completeControlCenterTileSmoothingPreset(values)
                 completeControlCenterSmallTileRadiusPreset(values)
                 completeControlCenterMultiPagePreset(values)
@@ -375,6 +380,7 @@ object ModulePresetCodec {
                 completeDockRevealPreset(values)
                 completeHomeFolderBackgroundPreset(values)
                 completeHomeFolderViewportPreset(values)
+                completeHomeCustomIconPreset(values)
                 completeSidebarPreset(values)
                 completeSidebarAppearancePreset(values)
                 completeSidebarColumnSpacingPreset(values)
@@ -491,6 +497,7 @@ object ModulePresetCodec {
             File(root, CAMERA_WATERMARK_DIRECTORY),
             File(root, CAMERA_SHUTTER_DIRECTORY),
             File(root, LOCKSCREEN_CLOCK_FONT_DIRECTORY),
+            File(root, HOME_CUSTOM_ICONS_DIRECTORY),
         )
         return candidates.flatMap { file ->
             if (!file.exists()) emptyList() else if (file.isDirectory) {
@@ -546,5 +553,6 @@ object ModulePresetCodec {
         File(context.filesDir, CAMERA_WATERMARK_DIRECTORY),
         File(context.filesDir, CAMERA_SHUTTER_DIRECTORY),
         File(context.filesDir, LOCKSCREEN_CLOCK_FONT_DIRECTORY),
+        File(context.filesDir, HOME_CUSTOM_ICONS_DIRECTORY),
     )
 }

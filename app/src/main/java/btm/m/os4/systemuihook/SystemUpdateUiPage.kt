@@ -58,6 +58,8 @@ internal fun SystemUpdateUiPage(back: () -> Unit) = AppPage(
     val preferences = remember(context) { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE) }
     val store = remember(context) { SystemUpdateUiStore(context) }
     var settings by remember(context) { mutableStateOf(store.settings) }
+    val titleBarBlurStore = remember(context) { SystemUpdateTitleBarBlurSettingsStore(context) }
+    var titleBarBlur by remember(context) { mutableStateOf(titleBarBlurStore.settings) }
     var softGlassLibrary by remember(preferences) { mutableStateOf(SoftGlassSettingsStore(preferences).presets) }
 
     var editingTextField by remember { mutableStateOf<UpdaterTextField?>(null) }
@@ -67,6 +69,8 @@ internal fun SystemUpdateUiPage(back: () -> Unit) = AppPage(
         service?.let {
             store.syncRemote(it)
             settings = store.settings
+            titleBarBlurStore.syncRemote(it)
+            titleBarBlur = titleBarBlurStore.settings
         }
     }
 
@@ -74,6 +78,10 @@ internal fun SystemUpdateUiPage(back: () -> Unit) = AppPage(
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == "soft_glass_custom_presets_v1" || key == null) {
                 softGlassLibrary = SoftGlassSettingsStore(preferences).presets
+            }
+            if (key == KEY_SYSTEM_UPDATE_TITLE_BAR_BLUR || key == null) {
+                titleBarBlurStore.reload()
+                titleBarBlur = titleBarBlurStore.settings
             }
         }
         preferences.registerOnSharedPreferenceChangeListener(listener)
@@ -152,44 +160,33 @@ internal fun SystemUpdateUiPage(back: () -> Unit) = AppPage(
         if (settings.isActive) {
             // Interactive mini preview
             item {
-                SystemUpdateUiPreviewCard(settings)
+                SystemUpdateUiPreviewCard(settings, titleBarBlur.enabled)
             }
 
-            // Top bar
+            // Native system title bar
             item {
                 Group(tr("sys_update_ui_group_topbar", "顶部栏")) {
+                    SwitchPreference(
+                        title = tr("启用标题栏背景渐变模糊", "启用标题栏背景渐变模糊"),
+                        summary = tr("updaterTitleBarBlurSummary", "仅作用于系统更新，给系统标题栏背景加上渐进式模糊，跟随滚动渐显。重新启动系统更新后生效。"),
+                        checked = titleBarBlur.enabled,
+                        onCheckedChange = { enabled ->
+                            titleBarBlurStore.update(service) { it.copy(enabled = enabled) }
+                            titleBarBlur = titleBarBlurStore.settings
+                        },
+                    )
                     SwitchPreference(
                         title = tr("sys_update_ui_show_topbar_title", "显示顶部栏标题"),
                         checked = settings.showTopBarTitle,
                         onCheckedChange = { v -> update { it.copy(showTopBarTitle = v) } },
                     )
                     AnimatedVisibility(visible = settings.showTopBarTitle) {
-                        Column(Modifier.fillMaxWidth()) {
-                            SharedViewArrowPreference(
-                                title = tr("sys_update_ui_topbar_title", "自定义顶部栏标题"),
-                                summary = settings.topBarTitle.ifBlank { tr("device3_version_default_hint", "留空时保持系统默认") },
-                                onClick = { editingTextField = UpdaterTextField.TOP_BAR_TITLE },
-                            )
-                            PortalSlider(
-                                title = tr("sys_update_ui_topbar_title_scale", "顶部标题缩放"),
-                                value = settings.topBarTitleScale,
-                                range = -50..100,
-                                default = 0,
-                                suffix = "%",
-                                relative = true,
-                            ) { v -> update { it.copy(topBarTitleScale = v) } }
-                        }
+                        SharedViewArrowPreference(
+                            title = tr("sys_update_ui_topbar_title", "自定义顶部栏标题"),
+                            summary = settings.topBarTitle.ifBlank { tr("device3_version_default_hint", "留空时保持系统默认") },
+                            onClick = { editingTextField = UpdaterTextField.TOP_BAR_TITLE },
+                        )
                     }
-                    OverlayDropdownPreference(
-                        title = tr("sys_update_ui_topbar_btn_style", "顶部按钮样式"),
-                        items = listOf(
-                            tr("sys_update_ui_follow_style", "跟随样式默认"),
-                            tr("sys_update_ui_topbar_btn_glass", "玻璃圆形"),
-                            tr("sys_update_ui_topbar_btn_minimal", "极简图标"),
-                        ),
-                        selectedIndex = settings.topBarButtonStyle,
-                        onSelectedIndexChange = { v -> update { it.copy(topBarButtonStyle = v) } },
-                    )
                 }
             }
 
@@ -680,7 +677,10 @@ private enum class UpdaterTextField {
 }
 
 @Composable
-private fun SystemUpdateUiPreviewCard(settings: SystemUpdateUiSettings) {
+private fun SystemUpdateUiPreviewCard(
+    settings: SystemUpdateUiSettings,
+    titleBarBlurEnabled: Boolean,
+) {
     var previewState by remember { mutableIntStateOf(0) } // 0 = Up-to-date, 1 = Available, 2 = Downloading
     val systemDark = isSystemInDarkTheme()
     val dark = when (settings.themeMode) {
@@ -785,33 +785,48 @@ private fun SystemUpdateUiPreviewCard(settings: SystemUpdateUiSettings) {
                     }
                 }
 
+                if (titleBarBlurEnabled) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        baseBg.copy(alpha = 0.72f),
+                                        baseBg.copy(alpha = 0.28f),
+                                        Color.Transparent,
+                                    ),
+                                ),
+                            ),
+                    )
+                }
+
                 Column(
                     modifier = Modifier.fillMaxSize().padding(14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    // Mini top bar
+                    // Native system title bar preview
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            if (isIos) "‹ ${tr("返回", "返回")}" else "‹",
-                            color = if (isIos) accent else textOnBg,
-                            fontSize = if (isIos) 12.sp else 16.sp,
+                            "‹",
+                            color = textOnBg,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Medium,
                         )
-                        Spacer(Modifier.width(6.dp))
-                        val titleVisible = settings.showTopBarTitle &&
-                            (!isOneUi || previewState != 0 || settings.topBarTitle.isNotBlank())
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            if (titleVisible) settings.topBarTitle.ifBlank { tr("软件更新", "软件更新") } else "",
+                            if (settings.showTopBarTitle) settings.topBarTitle.ifBlank { tr("系统更新", "系统更新") } else "",
                             modifier = Modifier.weight(1f),
                             color = textOnBg,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            textAlign = if (isIos) TextAlign.Center else TextAlign.Start,
+                            textAlign = TextAlign.Start,
                         )
                         Text(
-                            if (isIos) "⋯" else "⋮",
-                            color = if (isIos) accent else textOnBg,
+                            "⋮",
+                            color = textOnBg,
                             fontSize = 14.sp,
                         )
                     }
