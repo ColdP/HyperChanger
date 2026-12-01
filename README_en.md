@@ -32,7 +32,7 @@ HyperChanger is a modern Xposed module for Xiaomi HyperOS 4. Its companion app c
 
 The source version is defined by `versionName` in [app/build.gradle.kts](app/build.gradle.kts); the README does not duplicate the version string. See [Releases](https://github.com/ColdP/HyperChanger/releases) for downloads and release notes.
 
-See the [1.2.2 release notes](RELEASE_NOTES_1.2.2.md) for this stable release (in Simplified Chinese).
+See the [1.2.2 release notes](RELEASE_NOTES_1.2.2.md) for historical release notes (in Simplified Chinese).
 
 The project is still in testing and primarily targets **HyperOS 4 (Android 17)**. Device, region, system build, and app version differences can affect features. Meeting the minimum installation version does not imply full feature support.
 
@@ -42,15 +42,16 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 
 - Configure notification-shade and Control Center backgrounds independently, plus materials, blur, opacity, and corners for regular, media, and focus notifications.
 - Clear Frost material parameter tuning: in Classic Clear Frost mode, configure built-in light/dark blend presets or custom 3-layer blends, separate notification and Control Center presets, Control Center light/dark mode, element blend opacity, highlight strokes (multiple sizes, 45° diagonal light, wide light field, and custom parameters), Control Center surface shadows, and backdrop blur/scale/opacity/custom tint without affecting Soft Glass mode.
-- iOS-style notification center with a rounded wallpaper panel, lock-screen clock, and depth effects. Choose lock-screen wallpaper or no wallpaper, hide the clear button, and adjust the bottom notification offset. Live wallpapers are currently unsupported.
+- **Classic Control Center optimization:** an independent feature for the legacy pull-down panel, off by default. Supports Soft Glass and Clear Frost (following global parameters or tuned independently), plus customizable tile grids, card styles, brightness and media volume sliders, and top-bar shortcut buttons. To switch back to the classic style in System Settings, enable “Unlock legacy Control Center style” and select both the System UI and Settings scopes.
+- iOS-style notification center with a rounded wallpaper panel, lock-screen clock, and depth effects. Choose lock-screen wallpaper or no wallpaper, hide the clear button, and adjust the bottom notification offset; optionally display enabled lock-screen widgets using their existing lock-screen layout and style. Live wallpapers are currently unsupported.
 - Improve iOS-style notification center performance to reduce stutter during expansion, collapse, and gestures, with smoother wallpaper blur transitions when switching to and from Control Center.
 - Customize header icons, text, scale, and spacing, plus the clear button's style and material. Add the lock screen's left and right shortcuts to the notification center with their existing actions and drag gestures; shortcut mode saves its notification bottom offset separately.
-- Customize Control Center header content (system default, large clock, or signal status bar), date spacing, red “1”, carrier text, signal icon style, dual-SIM labels, independent battery percentage placement, and header height.
+- Customize Control Center header content (system default, large clock, or signal status bar), date spacing, red “1”, carrier text, signal icon style, dual-SIM labels (including hollow and outlined text styles in the top signal bar), independent battery percentage placement, and header height.
 - Adjust icon scale, landscape visibility, and backgrounds under “Status bar & Control center → Control center top buttons”. Choose solid color, advanced material, or soft glass, with independent or global soft-glass parameters.
-- Customize separate portrait and landscape Control Center layouts for WLAN, mobile data, media, brightness, and volume tiles, with automatic small-tile filling, media-source icon hiding, large-cover media cards (with adaptive color extraction), vertical multi-page paging with a side indicator, Focus Mode control cards, and layout reset.
-- Choose upper-panel items from a tile catalog and retain tile sizes. The editor previews system-style icons and current media artwork and titles. Move top buttons to the bottom and save separate icon scales, corners, and spacing for each position.
+- Customize separate portrait and landscape layouts in the modern Control Center for WLAN, mobile data, media, brightness, and volume tiles, with tile corner smoothing, automatic small-tile filling, media-source icon hiding, large-cover media cards (with adaptive color extraction), vertical multi-page paging with a side indicator, Focus Mode control cards, and layout reset.
+- Choose upper-panel items from a tile catalog and retain tile sizes; the catalog adds a “Quick Connect” card combining Wi‑Fi, mobile data, Bluetooth, hotspot, and related toggles into one card with independent corner radius adjustment. The editor previews system-style icons and current media artwork and titles. Move top buttons to the bottom and save separate icon scales, corners, and spacing for each position.
 - Adjust volume-panel blur, glass strength, background opacity, corners, and volume-slider width and height.
-- Use built-in or user presets and share notification-shade, Control Center, soft-glass, and clear-frost settings through JSON or QR codes.
+- Use built-in or user presets and share notification-shade, Control Center, Classic Control Center, soft-glass, and clear-frost settings through JSON or QR codes.
 
 ### Super Island, status bar, and gesture handle
 
@@ -58,13 +59,15 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 - Tune expanded-island soft-glass parameters independently or follow the global soft-glass settings.
 - Remove selected focus-notification and Super Island whitelist restrictions, customize notification backgrounds and media cards, integrate Quick Share with Xiaomi Super Island, and simulate regular, focus, and media notifications.
 - Customize status-bar seconds, stacked mobile signal indicators, network-type labels, icon visibility, scale, position, and spacing.
+- Right-of-clock status-bar icon layout: move selected icons (such as DND, alarm, network speed, and Bluetooth) to the right of the status-bar clock, with adjustable distance from the clock, icon spacing, scale, and vertical offset. Focus Mode can also replace the status-bar DND icon with the active mode's icon.
 - Adjust the global gesture handle's style and dimensions.
 
 ### Lock screen, music, and wallpapers
 
-- Customize the lock-screen clock, horizontal position, depth effects, charging text, custom bottom text, bottom shortcuts, bottom gesture line (with material, width/height scaling, vertical offset, and unlock hint animation), fingerprint icon, and PIN entry appearance.
+- Customize the lock-screen clock appearance, horizontal position, and depth effects. Manage a clock font library to import, preview, and apply TTF/OTF fonts (also selectable directly in the lock-screen clock editor). “Clock Avoidance” adaptively stretches large clock digits around the wallpaper subject's contour and resolves depth conflicts.
+- Customize charging text, custom bottom text, bottom shortcuts, bottom gesture line (with material, width/height scaling, vertical offset, and unlock hint animation), fingerprint icon, and PIN entry appearance.
 - Configure the lock-screen editor background, template-count limit, lock-screen capsule, and face-unlock island; integrate AMap navigation with the lock-screen capsule.
-- Edit lock-screen widgets with weather, battery, sunrise/sunset, steps, alarms, schedules, and signature images. Reorder widgets and tune their layout, colors, and materials.
+- Lock-screen widgets: arrange up to 2 rows and 8 slots (wide and tall variants span multiple slots), combining world clock, countdown, notes, activity rings, flashlight, weather, battery, sunrise/sunset, steps, alarms, schedules, and signature images. Reorder widgets, follow the clock bottom, adjust scale and vertical position, tune colors and materials, and tap to toggle the flashlight or ringer mode. Widgets automatically hide when entering the music-cover or lyrics lock screen and restore upon exit.
 - Use music-cover lock screens (including vinyl record style with rotation animation, tonearm, custom colors, and kept wallpaper with blur), a mini player, and full or compact lyrics; manage local lyrics in the lyrics library.
 - Configure raster-effect live wallpapers and export the current home and lock-screen wallpapers.
 - Import, manage, preview, and activate HyperChanger depth-wallpaper packs.
@@ -75,6 +78,7 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 - Add a Dock to compatible HyperOS 4 Rust launchers, with solid-color, advanced-material, or soft-glass backgrounds and an entrance animation.
 - Adjust Dock height, horizontal and bottom margins, corners, colors, opacity, and blur.
 - Adjust glass blur and optical parameters independently for the launcher and Dock, or use global parameters; Dock also offers system defaults. Folders and recents have their own material settings. Customize folder columns, icon row spacing, and Dock icon vertical offset.
+- Folder enhancements (requires Rust launcher `8.01.02.9239`): supports an iOS-style folder background following the launcher material, with adjustable continuous corners, background scale, and full-screen blur; portrait 3-column folders can display 9 apps per page with horizontal full-page swiping; vertical scrolling supports progressive top and bottom edge blur, blurring icons and labels more as they approach the edges.
 - Remove HyperOS widget whitelist restrictions, allow Android widgets in widget stacks, and unlock soft-glass backgrounds for Android widgets.
 - Hide the recent-apps clear button while either retaining or disabling its action.
 - The Dock requires both System Framework and launcher scopes, plus a manual device restart on first use.
@@ -245,9 +249,10 @@ The Process hot reload switch under Settings → Module safety defaults to on an
 ## Presets and language packs
 
 - **Notification-shade and Control Center presets:** use built-in or user presets. Long-press to export JSON or a QR code; import from a file or QR-code image.
+- **Classic Control Center presets:** includes four built-in styles, with support for saving custom setups, JSON import/export, and QR-code sharing.
 - **Soft-glass presets:** use built-in or custom parameter presets and share them through JSON or QR codes. Surfaces configured to follow global parameters use the corresponding global soft-glass values.
 - **Clear-frost presets:** use built-in or custom parameter presets and share them through JSON or QR codes to synchronize blend colors, highlight strokes, Control Center shadows, and backdrop parameters together.
-- **Module settings presets:** choose configuration only (JSON) or configuration and resources (ZIP) in Settings. ZIP includes supported local Settings appearance assets, icons, lyrics, screenshot shells, lock-screen assets, App Vault backgrounds, and navigation material preview images. JSON contains no file payloads. Preview groups and resources before confirming an import that overwrites settings. External image references and depth-wallpaper packs are excluded and must be transferred separately. App-navigation fields absent from older presets retain their current values.
+- **Module settings presets:** choose configuration only (JSON) or configuration and resources (ZIP) in Settings. ZIP includes supported local Settings appearance assets, icons, lyrics, screenshot shells, lock-screen assets, imported lock-screen clock fonts, App Vault backgrounds, and navigation material preview images. JSON contains no file payloads. Preview groups and resources before confirming an import that overwrites settings. External image references and depth-wallpaper packs are excluded and must be transferred separately. App-navigation fields absent from older presets retain their current values.
 - **Language packs:** choose Chinese, English, Japanese, or the system language. Use [languages/example.json](languages/example.json) as a template and import, edit, or export packs in the app.
 
 Use the matching import entry for each preset type. Review imported settings and follow the prompts for options that require a restart.
@@ -287,7 +292,7 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 
 `docs/`, `tests/`, and reverse-engineering outputs are local maintenance material, ignored by Git and absent from repository checkouts. APK builds verify compilation and packaging; system hooks, GPU materials, and target-app interactions still require testing on the relevant devices and versions.
 
-Configure release signing with the Gradle properties `releaseStoreFile`, `releaseStorePassword`, `releaseKeyAlias`, and `releaseKeyPassword`, keeping the keystore outside the repository. Signed builds are output to `app/build/outputs/apk/release/`. Name the published file `HyperChanger-v<VersionName>.apk`, replacing spaces in the version with hyphens, for example `HyperChanger-v1.2.2.apk`. Do not commit keystores, passwords, or build outputs.
+Configure release signing with the Gradle properties `releaseStoreFile`, `releaseStorePassword`, `releaseKeyAlias`, and `releaseKeyPassword`, keeping the keystore outside the repository. Signed builds are output to `app/build/outputs/apk/release/`. Name the published file `HyperChanger-v<VersionName>.apk`, replacing spaces in the version with hyphens, for example `HyperChanger-v1.2.2.apk`. The repository also includes a signed [Release workflow](.github/workflows/release.yml) that produces version-named APKs and uploads them as GitHub Actions artifacts. Do not commit keystores, passwords, or build outputs.
 
 ## Project structure
 
