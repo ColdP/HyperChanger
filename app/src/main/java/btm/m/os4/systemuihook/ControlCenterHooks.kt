@@ -30,8 +30,8 @@ internal class ControlCenterHooks(
     private val controlCenterTileSmoothingHook by lazy { ControlCenterTileSmoothingHook(module) }
     private val controlCenterConnectivityWidgetHook by lazy { ControlCenterConnectivityWidgetHook(module) }
     private val controlCenterTileLayoutHook by lazy {
-        ControlCenterTileLayoutHook(module) { card, qsController ->
-            controlCenterConnectivityWidgetHook.bindConnectivityCard(card, qsController)
+        ControlCenterTileLayoutHook(module) { card, qsController, spec, gridW, gridH ->
+            controlCenterConnectivityWidgetHook.bindConnectivityCard(card, qsController, spec, gridW, gridH)
         }
     }
     private val controlCenterFocusModeHook by lazy { ControlCenterFocusModeHook(module) }
@@ -140,7 +140,7 @@ internal class ControlCenterHooks(
             val spec = chain.getArg(0) as? String
             if (spec == "custom_5G" ||
                 (spec == "custom_GMS" && prefs.getBoolean(KEY_CONTROL_CENTER_GMS_TILE_ENABLED, false)) ||
-                spec == CC_CONNECTIVITY_TILE_SPEC
+                isCcWidgetSpec(spec)
             ) {
                 injectPluginTile(chain.thisObject, loader, prefs, spec)
             }
@@ -182,7 +182,9 @@ internal class ControlCenterHooks(
                 val hostLoader = host.javaClass.classLoader ?: loader
                 if (prefs.getInt(KEY_CONTROL_CENTER_5G_TILE_MODE, 0) != 0 && !map.containsKey("custom_5G")) map["custom_5G"] = proxyTile(host, hostLoader, prefs, "custom_5G")
                 if (prefs.getBoolean(KEY_CONTROL_CENTER_GMS_TILE_ENABLED, false) && !map.containsKey("custom_GMS")) map["custom_GMS"] = proxyTile(host, hostLoader, prefs, "custom_GMS")
-                if (!map.containsKey(CC_CONNECTIVITY_TILE_SPEC)) map[CC_CONNECTIVITY_TILE_SPEC] = proxyTile(host, hostLoader, prefs, CC_CONNECTIVITY_TILE_SPEC)
+                for (spec in listOf(CC_CONNECTIVITY_TILE_SPEC, CC_TILE_GROUP_SPEC)) {
+                    if (!map.containsKey(spec)) map[spec] = proxyTile(host, hostLoader, prefs, spec)
+                }
                 map
             }
             customPluginTileHookInstalled = true
@@ -199,15 +201,15 @@ internal class ControlCenterHooks(
         val map = invokeNoArgResult(pluginField.get(interactor), "getAllPluginTiles") as? MutableMap<Any?, Any?> ?: return@runCatching
         if (spec == "custom_5G" && !map.containsKey(spec)) map.values.firstOrNull()?.let { map[spec] = proxyTile(it, it.javaClass.classLoader ?: loader, prefs, spec) }
         if (spec == "custom_GMS" && !map.containsKey(spec)) map.values.firstOrNull()?.let { map[spec] = proxyTile(it, it.javaClass.classLoader ?: loader, prefs, spec) }
-        if (spec == CC_CONNECTIVITY_TILE_SPEC && !map.containsKey(spec)) map.values.firstOrNull()?.let { map[spec] = proxyTile(it, it.javaClass.classLoader ?: loader, prefs, spec) }
+        if (spec != null && isCcWidgetSpec(spec) && !map.containsKey(spec)) map.values.firstOrNull()?.let { map[spec] = proxyTile(it, it.javaClass.classLoader ?: loader, prefs, spec) }
     }
 
-    private fun isConnectivityWidgetConfigured(prefs: SharedPreferences): Boolean {
+    private fun isConnectivityWidgetConfigured(prefs: SharedPreferences, id: String): Boolean {
         val portrait = readCcTileLayoutSettings(prefs)
         if (!portrait.enabled) return false
-        if (portrait.tiles.any { it.connectivity }) return true
+        if (portrait.tiles.any { it.id == id }) return true
         val landscape = readCcTileLayoutLandscapeSettings(prefs)
-        return !landscape.adaptive && landscape.tiles.any { it.connectivity }
+        return !landscape.adaptive && landscape.tiles.any { it.id == id }
     }
 
     private fun proxyTile(host: Any, loader: ClassLoader, prefs: SharedPreferences, spec: String): Any {
@@ -215,8 +217,9 @@ internal class ControlCenterHooks(
         val context = readContext(host) ?: applicationContext() ?: error("tile context unavailable")
         val state = invokeNoArgResult(host, "getState")?.javaClass?.getDeclaredConstructor()?.apply { isAccessible = true }?.newInstance() ?: error("tile state unavailable")
         val callbacks = mutableListOf<Any>()
+        val connectivity = isCcWidgetSpec(spec)
+        val groupId = ccGroupIdForSpec(spec)
         fun refresh() {
-            val connectivity = spec == CC_CONNECTIVITY_TILE_SPEC
             val gms = spec == "custom_GMS"
             val enabled = when {
                 connectivity -> false
@@ -224,6 +227,9 @@ internal class ControlCenterHooks(
                 else -> isUserFiveGEnabled(context)
             }
             val label = when {
+                groupId == CC_TILE_GROUP_ID -> UnlockIslandRuntime.tr(context, "cc_tile_tile_group", "组合")
+                groupId != null -> readControlCenterTileGroupSettings(prefs).presets.firstOrNull { it.id == groupId }?.name
+                    ?: UnlockIslandRuntime.tr(context, "cc_tile_tile_group", "组合")
                 connectivity -> "快捷连接"
                 gms -> "Google 服务"
                 else -> "5G"
@@ -253,9 +259,11 @@ internal class ControlCenterHooks(
         refresh()
         return Proxy.newProxyInstance(iface.classLoader, arrayOf(iface)) { proxy, method, args -> when (method.name) {
             "getTileSpec" -> spec
-            "isAvailable" -> when (spec) {
-                CC_CONNECTIVITY_TILE_SPEC -> isConnectivityWidgetConfigured(prefs)
-                "custom_GMS" -> hasGms(context)
+            "isAvailable" -> when {
+                spec == CC_CONNECTIVITY_TILE_SPEC -> isConnectivityWidgetConfigured(prefs, "connectivity")
+                groupId != null -> readControlCenterTileGroupSettings(prefs).group(groupId) != null &&
+                    isConnectivityWidgetConfigured(prefs, groupId)
+                spec == "custom_GMS" -> hasGms(context)
                 else -> prefs.getInt(KEY_CONTROL_CENTER_5G_TILE_MODE, 0) != 0
             }
             "getState" -> state
@@ -269,15 +277,15 @@ internal class ControlCenterHooks(
             // This value is unboxed by PluginTile; returning null here crashes SystemUI.
             "getMetricsCategory" -> 0
             "handleClick" -> {
-                if (spec != CC_CONNECTIVITY_TILE_SPEC) {
+                if (!connectivity) {
                     if (spec == "custom_GMS") toggleGms(context) else setUserFiveGEnabled(context, !isUserFiveGEnabled(context))
                     refresh()
                 }
                 null
             }
-            "getLongClickIntent" -> when (spec) {
-                CC_CONNECTIVITY_TILE_SPEC -> null
-                "custom_GMS" -> Intent().setClassName("com.miui.securitycenter", "com.miui.googlebase.ui.GmsCoreSettings")
+            "getLongClickIntent" -> when {
+                connectivity -> null
+                spec == "custom_GMS" -> Intent().setClassName("com.miui.securitycenter", "com.miui.googlebase.ui.GmsCoreSettings")
                 else -> Intent().setClassName("com.android.phone", "com.android.phone.settings.MiuiFiveGNetworkSetting")
             }
             "hashCode" -> System.identityHashCode(proxy); "equals" -> proxy === args?.firstOrNull(); "toString" -> "HyperChanger-$spec"; else -> null

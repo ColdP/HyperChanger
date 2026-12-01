@@ -46,6 +46,7 @@ internal fun ControlCenterTileLayoutLandscapePage(back: () -> Unit) = AppPage(
     val local = remember(context) { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE) }
     var available by remember { mutableStateOf(CcTileCatalog.available(local).map { it.id }) }
     val serviceIcons = remember(context) { CcTileCatalog.previewIcons(context) }
+    var groupSettings by remember(local) { mutableStateOf(readControlCenterTileGroupSettings(local)) }
     val lifecycleOwner = LocalLifecycleOwner.current
     var previewMedia by remember { mutableStateOf<CcPreviewMedia?>(null) }
     LaunchedEffect(context, lifecycleOwner) {
@@ -69,6 +70,7 @@ internal fun ControlCenterTileLayoutLandscapePage(back: () -> Unit) = AppPage(
     }
     DisposableEffect(local) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == KEY_CC_TILE_GROUP) groupSettings = readControlCenterTileGroupSettings(local)
             if (key == null || key == KEY_CONTROL_CENTER_5G_TILE_MODE || key == KEY_CONTROL_CENTER_GMS_TILE_ENABLED) {
                 available = CcTileCatalog.available(local).map { it.id }
             }
@@ -111,12 +113,14 @@ internal fun ControlCenterTileLayoutLandscapePage(back: () -> Unit) = AppPage(
                 update = { editor ->
                     editor.setColors(editorColors)
                     editor.setMedia(previewMedia)
+                    editor.setGroups(groupSettings)
                     editor.onAutoScroll = { listState.dispatchRawDelta(it) }
                     editor.onCommit = { tiles, sizes ->
                         settings = settings.copy(tiles = tiles, rememberedSizes = sizes)
                         store.update(service, settings)
                     }
-                    editor.setContent(settings.tiles, available, settings.rememberedSizes, serviceIcons)
+                    editor.setContent(groupSettings.availableTiles(settings.tiles), available + groupSettings.presets.map { it.id },
+                        groupSettings.availableSizes(settings.rememberedSizes), serviceIcons)
                 },
                 onRelease = { it.release() },
             )

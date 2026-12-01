@@ -32,6 +32,14 @@ import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
+internal object EnlargedTileRadiusRegistry {
+    private val enlarged = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    fun setEnlarged(view: View, value: Boolean) {
+        if (value) enlarged[view] = true else enlarged.remove(view)
+    }
+    fun isEnlarged(view: View): Boolean = enlarged[view] == true
+}
+
 /**
  * HyperiOS-style real 2D layoutChunk for the upper controls and optional small-tile backfill.
  * All RecyclerView objects belong to the plugin loader; only Android View crosses loaders.
@@ -39,7 +47,7 @@ import kotlin.math.roundToInt
  */
 internal class ControlCenterTileLayoutHook(
     private val module: XposedModule,
-    private val onConnectivityCardReady: (ViewGroup, Any?) -> Unit = { _, _ -> },
+    private val onConnectivityCardReady: (ViewGroup, Any?, String, Int, Int) -> Unit = { _, _, _, _, _ -> },
 ) {
     private val scheduled = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
     private val installed = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
@@ -47,6 +55,8 @@ internal class ControlCenterTileLayoutHook(
     private val managers = WeakHashMap<Any, WeakReference<Any>>()
     private val panels = WeakHashMap<Any, WeakReference<ViewGroup>>()
     private val adapted = WeakHashMap<View, CcTile>()
+    private val enlargedOriginalOutlines = WeakHashMap<View, Pair<ViewOutlineProvider?, Boolean>>()
+    private val enlargedAppliedRadii = WeakHashMap<View, Float>()
     private data class BlockExtent(val start: Int, val end: Int, val total: Int)
     private val blockExtents = WeakHashMap<View, BlockExtent>()
     private val sliderSizes = WeakHashMap<View, Pair<Int, Int>>()
@@ -95,7 +105,11 @@ internal class ControlCenterTileLayoutHook(
     }
 
     private fun activeTiles(style: String?): List<CcTile> =
-        if (style == "HORIZONTAL") resolveCcLandscapeTiles(settings.tiles, landscapeSettings) else settings.tiles
+        groupSettings.availableTiles(
+            if (style == "HORIZONTAL") resolveCcLandscapeTiles(settings.tiles, landscapeSettings) else settings.tiles,
+        )
+
+    @Volatile private var groupSettings = ControlCenterTileGroupSettings()
 
     fun install(loader: ClassLoader, p: SharedPreferences) {
         if (!p.getBoolean(KEY_CC_TILE_LAYOUT_ENABLED, false)) return
@@ -117,6 +131,7 @@ internal class ControlCenterTileLayoutHook(
         if (!installed.add(clazz)) return
         settings = readCcTileLayoutSettings(p)
         landscapeSettings = readCcTileLayoutLandscapeSettings(p)
+        groupSettings = readControlCenterTileGroupSettings(p)
         selectionPreferences = p
         installTileSelection(clazz.classLoader!!, p)
         installDistributor(clazz.classLoader!!)
@@ -131,10 +146,13 @@ internal class ControlCenterTileLayoutHook(
             preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
                 if (key == null || key in setOf(KEY_CC_TILE_LAYOUT, KEY_CC_TILE_LAYOUT_ENABLED, KEY_CC_MEDIA_SOURCE_ICON_HIDDEN,
                         KEY_CC_SMALL_TILE_AUTO_FILL, KEY_CC_TILE_LAYOUT_LANDSCAPE_ADAPTIVE, KEY_CC_TILE_LAYOUT_LANDSCAPE,
-                        KEY_CONTROL_CENTER_5G_TILE_MODE, KEY_CONTROL_CENTER_GMS_TILE_ENABLED)) {
+                        KEY_CONTROL_CENTER_5G_TILE_MODE, KEY_CONTROL_CENTER_GMS_TILE_ENABLED, KEY_CC_TILE_GROUP)) {
                     handler.post {
                         settings = readCcTileLayoutSettings(p)
                         landscapeSettings = readCcTileLayoutLandscapeSettings(p)
+                        val previousIds = groupSettings.presets.map { it.id }.toSet()
+                        groupSettings = readControlCenterTileGroupSettings(p)
+                        if (key == KEY_CC_TILE_GROUP && previousIds == groupSettings.presets.map { it.id }.toSet()) return@post
                         if (!settings.enabled) adapted.entries.toList().filter { it.value.id == "media" }
                             .forEach { clearMedia(it.key) }
                         panels.entries.toList().forEach { (adapter, reference) ->
@@ -247,6 +265,11 @@ internal class ControlCenterTileLayoutHook(
                     if ("wifi" !in list) list.add("wifi")
                     if ("cell" !in list) list.add("cell")
                     if (CC_CONNECTIVITY_TILE_SPEC !in list) list.add(CC_CONNECTIVITY_TILE_SPEC)
+                    if (CC_TILE_GROUP_SPEC !in list) list.add(CC_TILE_GROUP_SPEC)
+                    groupSettings.presets.forEach { preset ->
+                        val spec = "custom_${preset.id}"
+                        if (spec !in list) list.add(spec)
+                    }
                 }
                 original
             }
@@ -323,7 +346,8 @@ internal class ControlCenterTileLayoutHook(
                 val plan = if (adapter != null && manager != null) block(adapter, manager) else null
                 val id = plan?.ids?.get(position)
                 val tile = plan?.tiles?.get(position)
-                if (id != null && id != "media" && tile != null && !tile.slider && tile.w == 1 && tile.h == 1) 8453 else original
+                if (id != null && id != "media" && tile != null && !tile.slider && !tile.connectivity &&
+                    tile.w == 1 && tile.h == 1) 8453 else original
             }
         }
     }
@@ -782,7 +806,8 @@ internal class ControlCenterTileLayoutHook(
     private fun prepareChild(view: View, tile: CcTile, width: Int, height: Int) {
         adapted[view] = tile
         if (tile.connectivity && view is ViewGroup) {
-            onConnectivityCardReady(view, qsControllerRef?.get())
+            val spec = if (tile.id == "connectivity") CC_CONNECTIVITY_TILE_SPEC else "custom_${tile.id}"
+            onConnectivityCardReady(view, qsControllerRef?.get(), spec, tile.w, tile.h)
         }
         if (tile.id == "media") (view.parent as? ViewGroup)?.let { parent ->
             call(parent, "getChildViewHolder", view)?.let { mediaHolders[view] = WeakReference(it) }
@@ -811,6 +836,81 @@ internal class ControlCenterTileLayoutHook(
         }
     }
 
+    private fun resolveEnlargedCardCornerRadius(root: View): Float {
+        val d = root.resources.displayMetrics.density
+        val maxRadius = (minOf(root.width, root.height) / 2f).coerceAtLeast(0f)
+        val liveMediaRadius = mediaHolders.entries.firstOrNull { (mediaView, _) ->
+            mediaView.parent === root.parent && mediaView.width > 0 && mediaView.height > 0
+        }?.value?.get()?.let { holder ->
+            (call(holder, "getCornerRadius") as? Float)?.takeIf { it > 0f }
+        }
+        val target = if (liveMediaRadius != null) {
+            liveMediaRadius
+        } else {
+            val base = dimenPx(root.context, "control_center_universal_corner_radius", (24 * d).roundToInt()).toFloat()
+            val radiusSettings = selectionPreferences?.let { ControlCenterRadiusPreferences.read(it) }
+            if (radiusSettings != null) {
+                adjustedControlCenterRadius(base, radiusSettings.mediaCard, d, radiusSettings.enabled)
+            } else {
+                base
+            }
+        }
+        return target.coerceIn(0f, maxRadius)
+    }
+
+    private fun updateDrawableRadius(drawable: android.graphics.drawable.Drawable?, radius: Float) {
+        when (drawable) {
+            is GradientDrawable -> drawable.cornerRadius = radius
+            is android.graphics.drawable.LayerDrawable -> {
+                for (i in 0 until drawable.numberOfLayers) {
+                    updateDrawableRadius(drawable.getDrawable(i), radius)
+                }
+            }
+        }
+    }
+
+    private fun applyEnlargedCardCornerRadius(root: View) {
+        if (root.width <= 0 || root.height <= 0) return
+        EnlargedTileRadiusRegistry.setEnlarged(root, true)
+        val targetRadius = resolveEnlargedCardCornerRadius(root)
+        val previous = enlargedAppliedRadii[root]
+        if (previous != null && kotlin.math.abs(previous - targetRadius) < 0.25f &&
+            root.outlineProvider is EnlargedCardOutline
+        ) {
+            return
+        }
+        enlargedOriginalOutlines.putIfAbsent(root, root.outlineProvider to root.clipToOutline)
+        enlargedAppliedRadii[root] = targetRadius
+        runCatching {
+            set(root, "_cornerRadius", targetRadius)
+            updateDrawableRadius(root.background, targetRadius)
+            updateDrawableRadius(field(root, "enabledBg") as? android.graphics.drawable.Drawable, targetRadius)
+            updateDrawableRadius(field(root, "disabledBg") as? android.graphics.drawable.Drawable, targetRadius)
+            root.clipToOutline = true
+            root.outlineProvider = EnlargedCardOutline(targetRadius)
+            root.invalidateOutline()
+        }
+    }
+
+    private fun restoreEnlargedCardCornerRadius(root: View) {
+        if (!EnlargedTileRadiusRegistry.isEnlarged(root) && !enlargedOriginalOutlines.containsKey(root)) return
+        EnlargedTileRadiusRegistry.setEnlarged(root, false)
+        enlargedAppliedRadii.remove(root)
+        enlargedOriginalOutlines.remove(root)?.let { (provider, clip) ->
+            root.outlineProvider = provider
+            root.clipToOutline = clip
+            root.invalidateOutline()
+        }
+        runCatching { call(root, "updateCornerRadius") }
+    }
+
+    private class EnlargedCardOutline(private val radius: Float) : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            val clamped = radius.coerceIn(0f, minOf(view.width, view.height) / 2f)
+            outline.setRoundRect(0, 0, view.width, view.height, clamped)
+        }
+    }
+
     /** Keep the OEM children/listeners; resize their actual boxes instead of scaling touch targets. */
     private fun layoutCard(root: View, t: CcTile) {
         // Native 1×1 tiles own their icon frame, text mode, background and touch geometry;
@@ -820,6 +920,30 @@ internal class ControlCenterTileLayoutHook(
         val label = find(root, "label_container") ?: return
         val icon = (0 until content.childCount).map(content::getChildAt).firstOrNull { it !== label } ?: return
         val d = root.resources.displayMetrics.density
+        if (t.h >= 2) {
+            applyEnlargedCardCornerRadius(root)
+            val rtl = root.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            val padX = ((if (t.w == 1) 14 else 18) * d).roundToInt().coerceAtMost(root.width / 5)
+            val padY = (18 * d).roundToInt().coerceAtMost(root.height / 5)
+            val iconBox = minOf((44 * d).roundToInt(), (minOf(root.width, root.height) * .36f).roundToInt()).coerceAtLeast(1)
+            val iconInsetOffset = (5 * d).roundToInt()
+            val iconLeftLtr = (padX - iconInsetOffset).coerceAtLeast((8 * d).roundToInt())
+            val iconX = if (rtl) (root.width - iconLeftLtr - iconBox).coerceAtLeast(0) else iconLeftLtr
+            val iconY = (padY - iconInsetOffset).coerceAtLeast((8 * d).roundToInt())
+            box(icon, iconX, iconY, iconBox, iconBox)
+
+            val labelW = (root.width - 2 * padX).coerceAtLeast(1)
+            val maxLabelH = (root.height - (iconY + iconBox) - padY - (6 * d).roundToInt()).coerceAtLeast((24 * d).roundToInt())
+            label.measure(
+                View.MeasureSpec.makeMeasureSpec(labelW, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(maxLabelH, View.MeasureSpec.AT_MOST),
+            )
+            val labelH = label.measuredHeight.coerceIn(1, maxLabelH)
+            val labelY = (root.height - padY - labelH).coerceAtLeast(iconY + iconBox + (4 * d).roundToInt())
+            label.layout(padX, labelY, padX + labelW, labelY + labelH)
+            return
+        }
+        restoreEnlargedCardCornerRadius(root)
         if (t.w == 1) {
             val size = minOf((32 * d).roundToInt(), (root.width * .42f).roundToInt())
             val inset = (12 * d).roundToInt()
@@ -829,7 +953,7 @@ internal class ControlCenterTileLayoutHook(
             box(label, inset / 2, y + size + (6*d).roundToInt(), root.width-inset, labelHeight)
             return
         }
-        // Wide cards (2×1, 3×1, 4×1, 2×2, ...) are already laid out natively by QSCardItemView's
+        // Wide 1-row cards (2×1, 3×1, 4×1) are already laid out natively by QSCardItemView's
         // horizontal scale_content LinearLayout with qs_tile_item_icon_size (68dp) and native
         // icon/label margins. Only intervene if an unusually short row cannot fit the native icon.
         val nativeIconSize = dimenPx(root.context, "qs_tile_item_icon_size", (68 * d).roundToInt())

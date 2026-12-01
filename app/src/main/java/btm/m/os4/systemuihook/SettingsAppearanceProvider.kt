@@ -103,6 +103,10 @@ class SettingsAppearanceProvider : ContentProvider() {
     )
 
     private fun assetMime(prefs: android.content.SharedPreferences, slot: String): String {
+        if (isUpdaterAssetSlot(slot)) {
+            val updaterPrefs = requireContext().getSharedPreferences(REMOTE_PREFERENCE_GROUP, 0)
+            return readSystemUpdateUiSettings(updaterPrefs).assetMime(slot)
+        }
         if (slot in COLOR_MODE_ASSET_SLOTS && prefs.readDeviceStyleCustomization().assetsForStyle(appearanceAssetStyle(slot))) {
             return prefs.getString("${colorModeAssetKey(slot, isNight())}_mime", "").orEmpty()
         }
@@ -187,6 +191,9 @@ class SettingsAppearanceProvider : ContentProvider() {
     }
 
     private fun appearanceFile(slot: String): File {
+        if (isUpdaterAssetSlot(slot)) {
+            return File(File(requireContext().filesDir, "settings_appearance"), "$slot.bin")
+        }
         require(slot == APPEARANCE_SLOT_HOME || slot == APPEARANCE_SLOT_DEVICE || slot == APPEARANCE_SLOT_LOGO || slot == APPEARANCE_SLOT_AUDIO_LOGO || slot == APPEARANCE_SLOT_CPU_ICON || slot == APPEARANCE_SLOT_STYLE3_CPU_ICON || slot == APPEARANCE_SLOT_STYLE3_CAMERA_BRAND || slot == APPEARANCE_SLOT_DEVICE_IMAGE || slot == APPEARANCE_SLOT_CUSTOM_DEVICE_LOGO || slot == APPEARANCE_SLOT_STYLE1_UPDATE_BACKGROUND || slot == APPEARANCE_SLOT_STYLE2_DEVICE_IMAGE || slot == APPEARANCE_SLOT_STYLE2_CUSTOM_DEVICE_LOGO || slot == APPEARANCE_SLOT_STYLE2_UPDATE_BACKGROUND || slot == APPEARANCE_SLOT_STYLE3_BACKGROUND || slot == APPEARANCE_SLOT_STYLE3_LOGO || slot == APPEARANCE_SLOT_STYLE4_BACKGROUND || slot == APPEARANCE_SLOT_STYLE4_LOGO || slot == LOCKSCREEN_WIDGET_SIGNATURE_SLOT || slot == LOCKSCREEN_EDITOR_BACKGROUND_SLOT)
         if (slot == LOCKSCREEN_EDITOR_BACKGROUND_SLOT) {
             return File(requireContext().filesDir, "lockscreen_editor_background.bin")
@@ -211,7 +218,7 @@ class SettingsAppearanceProvider : ContentProvider() {
         APPEARANCE_SLOT_STYLE3_BACKGROUND, APPEARANCE_SLOT_STYLE3_LOGO -> prefs.getInt("device_interface_style", DEVICE_INTERFACE_STYLE_SYSTEM) == DEVICE_INTERFACE_STYLE_THREE
         APPEARANCE_SLOT_STYLE4_BACKGROUND, APPEARANCE_SLOT_STYLE4_LOGO -> prefs.getInt("device_interface_style", DEVICE_INTERFACE_STYLE_SYSTEM) == DEVICE_INTERFACE_STYLE_FOUR
         APPEARANCE_SLOT_AUDIO_LOGO, APPEARANCE_SLOT_CPU_ICON, APPEARANCE_SLOT_STYLE3_CPU_ICON, APPEARANCE_SLOT_STYLE3_CAMERA_BRAND -> appearanceFile(slot).isFile
-        else -> false
+        else -> if (isUpdaterAssetSlot(slot)) appearanceFile(slot).isFile else false
     }
 
     private fun opacity(prefs: android.content.SharedPreferences, slot: String) = when (slot) {

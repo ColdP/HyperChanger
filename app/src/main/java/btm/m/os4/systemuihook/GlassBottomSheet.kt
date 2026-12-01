@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package btm.m.os4.systemuihook
+
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur as backdropBlur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+@Composable
+private fun glassSheetForeground(): Color =
+    if (MiuixTheme.colorScheme.surface.luminance() > .5f) Color(0xFF191919) else Color.White
+
+@Composable
+private fun Modifier.glassSheetMaterial(backdrop: Backdrop?): Modifier {
+    val light = MiuixTheme.colorScheme.surface.luminance() > .5f
+    val solidSurface = if (light) Color(0xFFF5F5F5) else Color(0xFF202022)
+    val tint = solidSurface.copy(alpha = .86f)
+    val shape = RoundedCornerShape(topStart = 40.dp, topEnd = 40.dp)
+    val activeBackdrop = if (Build.VERSION.SDK_INT >= 33) backdrop else null
+    return if (activeBackdrop == null) {
+        clip(shape).background(tint, shape)
+    } else {
+        drawBackdrop(
+            backdrop = activeBackdrop,
+            shape = { shape },
+            effects = {
+                vibrancy()
+                backdropBlur(14.dp.toPx())
+                lens(14.dp.toPx(), 22.dp.toPx(), chromaticAberration = false)
+            },
+            highlight = { Highlight.Default.copy(alpha = .55f) },
+            onDrawSurface = { drawRect(tint) },
+        )
+    }
+}
+
+/**
+ * Frosted glass bottom sheet styled after Aura-Player's OverlayBottomSheet with
+ * elevated blur/opacity and chromatic aberration disabled.
+ */
+@Composable
+internal fun GlassBottomSheet(
+    show: Boolean,
+    title: String? = null,
+    subtitle: String? = null,
+    onDismissRequest: () -> Unit,
+    onDismissFinished: (() -> Unit)? = null,
+    headerEndAction: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val backdrop = LocalDialogBackdrop.current
+    val foreground = glassSheetForeground()
+    OverlayBottomSheet(
+        show = show,
+        onDismissRequest = onDismissRequest,
+        onDismissFinished = onDismissFinished,
+        modifier = Modifier.glassSheetMaterial(backdrop),
+        backgroundColor = Color.Transparent,
+        insideMargin = DpSize(0.dp, 0.dp),
+        dragHandleColor = foreground.copy(alpha = .45f),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp),
+        ) {
+            if (title != null || subtitle != null || headerEndAction != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        title?.let {
+                            Text(
+                                text = it,
+                                style = MiuixTheme.textStyles.title3,
+                                fontWeight = FontWeight.SemiBold,
+                                color = foreground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        subtitle?.let {
+                            Text(
+                                text = it,
+                                style = MiuixTheme.textStyles.body2,
+                                color = foreground.copy(alpha = .68f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    headerEndAction?.invoke()
+                }
+            }
+            content()
+        }
+    }
+}

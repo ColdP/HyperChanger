@@ -36,7 +36,7 @@ internal fun ccTileTitle(id: String) = CcTileCatalog.entries.firstOrNull { it.id
     ?: tr("cc_layout_title", "控制中心磁贴布局自定义")
 
 @Composable
-internal fun ControlCenterTileLayoutPage(openLandscape: () -> Unit, back: () -> Unit) = AppPage(
+internal fun ControlCenterTileLayoutPage(openLandscape: () -> Unit, openGroup: () -> Unit, back: () -> Unit) = AppPage(
     tr("cc_layout_title", "控制中心磁贴布局自定义"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI),
 ) { padding, scroll ->
     val context = LocalContext.current
@@ -51,6 +51,7 @@ internal fun ControlCenterTileLayoutPage(openLandscape: () -> Unit, back: () -> 
     val local = remember(context) { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE) }
     var available by remember { mutableStateOf(CcTileCatalog.available(local).map { it.id }) }
     val serviceIcons = remember(context) { CcTileCatalog.previewIcons(context) }
+    var groupSettings by remember(local) { mutableStateOf(readControlCenterTileGroupSettings(local)) }
     val lifecycleOwner = LocalLifecycleOwner.current
     var previewMedia by remember { mutableStateOf<CcPreviewMedia?>(null) }
     LaunchedEffect(context, lifecycleOwner) {
@@ -74,6 +75,7 @@ internal fun ControlCenterTileLayoutPage(openLandscape: () -> Unit, back: () -> 
     }
     DisposableEffect(local) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == KEY_CC_TILE_GROUP) groupSettings = readControlCenterTileGroupSettings(local)
             if (key == null || key == KEY_CONTROL_CENTER_5G_TILE_MODE || key == KEY_CONTROL_CENTER_GMS_TILE_ENABLED) {
                 available = CcTileCatalog.available(local).map { it.id }
             }
@@ -126,7 +128,7 @@ internal fun ControlCenterTileLayoutPage(openLandscape: () -> Unit, back: () -> 
                         store.update(service, settings)
                     })
                 ParameterIntSlide(
-                    title = tr("cc_connectivity_tile_corner_radius", "快捷连接磁贴圆角"),
+                    title = tr("cc_connectivity_tile_corner_radius", "快捷连接和组合磁贴圆角"),
                     value = connectivitySettings.tileCornerRadiusOffsetDp,
                     range = CC_CONNECTIVITY_CORNER_RADIUS_MIN..CC_CONNECTIVITY_CORNER_RADIUS_MAX,
                     suffix = " dp",
@@ -151,6 +153,7 @@ internal fun ControlCenterTileLayoutPage(openLandscape: () -> Unit, back: () -> 
                         onClick = openLandscape,
                     )
                 }
+                ArrowPreference(title = tr("cc_tile_group_title", "组合磁贴"), onClick = openGroup)
                 ArrowPreference(title = tr("cc_layout_reset", "还原初始布局"), onClick = { confirmReset = true })
             }
         }
@@ -161,12 +164,14 @@ internal fun ControlCenterTileLayoutPage(openLandscape: () -> Unit, back: () -> 
                 update = { editor ->
                     editor.setColors(editorColors)
                     editor.setMedia(previewMedia)
+                    editor.setGroups(groupSettings)
                     editor.onAutoScroll = { listState.dispatchRawDelta(it) }
                     editor.onCommit = { tiles, sizes ->
                         settings = settings.copy(tiles = tiles, rememberedSizes = sizes)
                         store.update(service, settings)
                     }
-                    editor.setContent(settings.tiles, available, settings.rememberedSizes, serviceIcons)
+                    editor.setContent(groupSettings.availableTiles(settings.tiles), available + groupSettings.presets.map { it.id },
+                        groupSettings.availableSizes(settings.rememberedSizes), serviceIcons)
                 },
                 onRelease = { it.release() },
             )
@@ -305,6 +310,13 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
     }
     private fun radius(r: RectF) = tileRadius
         .coerceAtMost(minOf(r.width(), r.height()) / 2)
+    private var groups = ControlCenterTileGroupSettings()
+    fun setGroups(value: ControlCenterTileGroupSettings) {
+        if (groups == value) return
+        groups = value
+        invalidate()
+    }
+    private fun tileTitle(id: String) = groups.presets.firstOrNull { it.id == id }?.name ?: ccTileTitle(id)
     fun setMedia(value: CcPreviewMedia?) {
         if (media != value) { media = value; invalidate() }
     }
@@ -383,8 +395,8 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
     private fun drawAvailable(c: Canvas, id: String, r: RectF) {
         val palette = colors ?: return
         round(c, r, radius(r), if (active?.id == id && dragging) palette.activeTile else palette.tile)
-        if (id == "connectivity") {
-            drawConnectivityPreview(c, r, compact = true)
+        if (isCcWidgetId(id)) {
+            drawConnectivityPreview(c, r, compact = true, group = groups.group(id))
         } else {
             icon(c, id, r.centerX() - 16f * density, r.centerY() - 16f * density, 32f * density)
         }
@@ -393,7 +405,8 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
         paint.textSize = 11f * density; paint.textAlign = Paint.Align.CENTER
         // Two lines keep long localized names legible below a fixed square tile.
         val textPaint = android.text.TextPaint(paint).apply { textAlign = Paint.Align.LEFT }
-        val layout = android.text.StaticLayout.Builder.obtain(ccTileTitle(id), 0, ccTileTitle(id).length,
+        val title = tileTitle(id)
+        val layout = android.text.StaticLayout.Builder.obtain(title, 0, title.length,
             textPaint, r.width().roundToInt().coerceAtLeast(1))
             .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER).setIncludePad(false)
             .setMaxLines(2).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
@@ -409,7 +422,7 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
         if (t.slider) {
             icon(c, t.id, r.centerX() - 16 * u, r.bottom - 48 * u, 32 * u)
         } else if (t.connectivity) {
-            drawConnectivityPreview(c, r, compact = false)
+            drawConnectivityPreview(c, r, compact = false, group = groups.group(t.id), gridW = t.w, gridH = t.h)
         } else if (t.id == "media") {
             val gray = palette.media
             fun block(x: Float, y: Float, w: Float, h: Float, rad: Float) = round(c, RectF(x, y, x + maxOf(0f, w), y + h), rad, gray)
@@ -462,6 +475,21 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
                     label(media?.artist, x, y + s + 44 * u, textWidth, 16 * u, (r.width() - 40 * u) * .42f, false)
                 }
             }
+        } else if (t.h >= 2) {
+            val padX = (if (t.w == 1) 12 else 16) * u
+            val padY = 16 * u
+            val iconSize = (if (t.w == 1) 28 else 32) * u
+            icon(c, t.id, r.left + padX, r.top + padY, iconSize)
+            paint.color = palette.foreground
+            paint.typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            paint.textSize = (if (t.w == 1) 12 else 17) * u
+            paint.style = Paint.Style.FILL
+            paint.textAlign = Paint.Align.LEFT
+            val available = (r.width() - 2 * padX).coerceAtLeast(0f)
+            val title = android.text.TextUtils.ellipsize(
+                ccTileTitle(t.id), android.text.TextPaint(paint), available, android.text.TextUtils.TruncateAt.END,
+            ).toString()
+            c.drawText(title, r.left + padX, r.bottom - padY - paint.descent(), paint)
         } else {
             val vertical = t.w == 1
             val small = t.w == 1 && t.h == 1
@@ -480,7 +508,7 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
                     if (vertical) y + iconSize + 17 * u else r.centerY() - (paint.ascent() + paint.descent()) / 2, paint)
             }
         }
-        if (!t.slider && !t.connectivity) {
+        if (!t.fixedSize) {
             paint.color = palette.handle; paint.style = Paint.Style.STROKE; paint.strokeWidth = 4.8f * u
             paint.strokeCap = Paint.Cap.ROUND; paint.strokeJoin = Paint.Join.ROUND
             val right = r.right - 11 * u; val bottom = r.bottom - 11 * u
@@ -520,11 +548,18 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
         drawable.draw(c)
         c.restore()
     }
-    private fun drawConnectivityPreview(c: Canvas, r: RectF, compact: Boolean) {
+    private fun drawConnectivityPreview(
+        c: Canvas,
+        r: RectF,
+        compact: Boolean,
+        group: CcTileGroup?,
+        gridW: Int = 2,
+        gridH: Int = 2,
+    ) {
         val side = minOf(r.width(), r.height())
         if (side <= 2f) return
         val inset = side * (if (compact) 0.14f else 0.105f)
-        val gap = side * (if (compact) 0.08f else 0.075f)
+        val gap = side * (group?.gapPercent?.div(100f) ?: if (compact) 0.08f else 0.075f)
         val quad = (side - 2f * inset - gap) / 2f
         if (quad <= 1f) return
         val startX = r.centerX() - side / 2f + inset
@@ -533,18 +568,46 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
         val green = 0xFF30D158.toInt()
         val muted = ((colors?.foreground ?: Color.WHITE) and 0x00FFFFFF) or 0x2B000000
 
-        fun circleIcon(cx: Float, cy: Float, diameter: Float, bg: Int, iconId: String?, iconTint: Int) {
+        fun circleIcon(
+            cx: Float, cy: Float, diameter: Float, bg: Int, iconId: String?, iconTint: Int,
+            compactCircle: Boolean = diameter != quad,
+        ) {
             paint.style = Paint.Style.FILL
             paint.color = bg
             c.drawCircle(cx, cy, diameter / 2f, paint)
             val d = iconId?.let { icons[it] } ?: return
-            val isz = (diameter * 0.54f).roundToInt().coerceAtLeast(1)
+            val iconRatio = group?.let { it.iconPercent / 100f + if (compactCircle) 0.06f else 0f } ?: 0.54f
+            val isz = (diameter * iconRatio).roundToInt().coerceAtLeast(1)
             c.save()
             c.translate(cx - isz / 2f, cy - isz / 2f)
             d.mutate().setTint(iconTint)
             d.setBounds(0, 0, isz, isz)
             d.draw(c)
             c.restore()
+        }
+
+        if (group != null) {
+            val foreground = colors?.foreground ?: Color.WHITE
+            val layout = ccGroupLayout(r.width(), r.height(), group.gapPercent, gridW, gridH, group.hideMiniCluster)
+            val placeholderBg = (muted and 0x00FFFFFF) or 0x16000000
+            layout.placements.forEach { placement ->
+                val x = if (layoutDirection == LAYOUT_DIRECTION_RTL) r.width() - placement.x - placement.size else placement.x
+                val cx = r.left + x + placement.size / 2f
+                val cy = r.top + placement.y + placement.size / 2f
+                if (placement.slotIndex < 0) {
+                    circleIcon(cx, cy, placement.size, placeholderBg, null, foreground, compactCircle = placement.compact)
+                } else {
+                    val id = group.slots[placement.slotIndex]
+                    val customColor = group.activeColors[placement.slotIndex].takeIf { id != null }
+                    val bg = customColor ?: if (id == null) placeholderBg else muted
+                    circleIcon(
+                        cx, cy, placement.size, bg, id,
+                        if (customColor == null) foreground else Color.WHITE,
+                        compactCircle = placement.compact,
+                    )
+                }
+            }
+            return
         }
 
         // Top-Left: Airplane, Top-Right: Xiaomi Share, Bottom-Left: WLAN
@@ -619,8 +682,11 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
             animateTo(if (sourceLower) CcTileLayouts.add(base, t, col, row)
                 else CcTileLayouts.solve(base, t.id, (t.col + dx / step).roundToInt(), (t.row + dy / step).roundToInt(), t.w, t.h))
         } else {
-            val w = ((t.w * step + dx) / step).roundToInt().coerceIn(1, 4)
-            val h = ((t.h * step + dy) / step).roundToInt().coerceIn(1, if (t.id == "media") 3 else 2)
+            var w = ((t.w * step + dx) / step).roundToInt().coerceIn(1, 4)
+            var h = ((t.h * step + dy) / step).roundToInt().coerceIn(1, if (t.id == "media") 3 else 2)
+            if (t.tileGroup && w == 1 && h == 1) {
+                if (t.w == 1) h = 2 else w = 2
+            }
             animateTo(CcTileLayouts.solve(base, t.id, minOf(t.col, 4-w), t.row, w, h))
         }
         invalidate()
@@ -633,7 +699,8 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
                     val r = lowerRect(it); r.bottom += labelHeight; r.contains(e.x, e.y)
                 } else null
                 val hit = upper ?: lower?.let { id ->
-                    val size = sizes[id] ?: (if (id == "media" || id == "connectivity") 2 to 2 else 1 to 1)
+                    val size = sizes[id]?.let { (sw, sh) -> if (isCcWidgetId(id) && sw == 1 && sh == 1) 2 to 2 else sw to sh }
+                        ?: (if (id == "media" || isCcWidgetId(id)) 2 to 2 else 1 to 1)
                     CcTile(id, 0, 0, size.first, size.second)
                 } ?: return false
                 animator?.end(); rects.clear()
@@ -642,7 +709,7 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
                 shapeAnimator?.cancel(); compactness = if (sourceLower) 1f else 0f
                 origin = if (sourceLower) lowerRect(hit.id) else rect(hit)
                 pointer = e.getPointerId(0); startX = e.x; startY = e.y; rawPointerY = e.rawY; dx = 0f; dy = 0f
-                resizing = !sourceLower && !hit.slider && !hit.connectivity && e.x >= origin.right - 32 * density && e.y >= origin.bottom - 32 * density
+                resizing = !sourceLower && !hit.fixedSize && e.x >= origin.right - 32 * density && e.y >= origin.bottom - 32 * density
                 if (resizing) parent?.requestDisallowInterceptTouchEvent(true) else uiHandler.postDelayed(longPress, 220)
                 invalidate(); return true
             }

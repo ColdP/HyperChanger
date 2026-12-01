@@ -14,7 +14,7 @@ internal const val KEY_CC_TILE_SIZE_MEMORY = "control_center_tile_size_memory_v1
 /** Separate persistence for sizes retained when a tile leaves the upper panel. */
 internal object CcTileSizeMemory {
     fun valid(sizes: Map<String, Pair<Int, Int>>) = sizes.all { (id, size) ->
-        id in CcTileCatalog.ids && id != "brightness" && id != "volume" &&
+        (id in CcTileCatalog.ids || isCcSavedGroupId(id)) && id != "brightness" && id != "volume" &&
             (id != "connectivity" || (size.first == 2 && size.second == 2)) &&
             size.first in 1..4 && size.second in 1..if (id == "media") 3 else 2
     }
@@ -43,7 +43,8 @@ internal object CcTileCatalog {
     val entries = listOf(
         CcCatalogTile("wlan", "WLAN", "wifi"),
         CcCatalogTile("data", "移动数据", "cell"),
-        CcCatalogTile("connectivity", "快捷连接", "custom_connectivity"),
+        CcCatalogTile("connectivity", "快捷连接", CC_CONNECTIVITY_TILE_SPEC),
+        CcCatalogTile(CC_TILE_GROUP_ID, "组合", CC_TILE_GROUP_SPEC),
         CcCatalogTile("media", "媒体播放", null),
         CcCatalogTile("brightness", "亮度", null),
         CcCatalogTile("volume", "音量", null),
@@ -114,6 +115,8 @@ internal object CcTileCatalog {
         "milinkcast" to context.getDrawable(R.drawable.hc_cc_preview_milinkcast),
         "vibrate" to context.getDrawable(R.drawable.hc_cc_preview_vibrate),
         "carsickness" to context.getDrawable(R.drawable.hc_cc_preview_carsickness),
+        "batterysaver" to context.getDrawable(R.drawable.hc_cc_preview_batterysaver),
+        "sync" to context.getDrawable(R.drawable.hc_cc_preview_sync),
         "taskmanager" to context.getDrawable(R.drawable.hc_cc_preview_taskmanager),
         "freeformhang" to context.getDrawable(R.drawable.hc_cc_preview_freeformhang),
         "scanner" to context.getDrawable(R.drawable.hc_cc_preview_scanner),
@@ -160,6 +163,6 @@ internal object CcTileCatalog {
         return available(p).mapNotNull { entry ->
             if (tiles.none { it.id == entry.id }) null
             else (entry.spec ?: services[entry.id]?.first)?.let { entry.id to it }
-        }.toMap()
+        }.toMap() + tiles.filter { isCcSavedGroupId(it.id) }.associate { it.id to "custom_${it.id}" }
     }
 }

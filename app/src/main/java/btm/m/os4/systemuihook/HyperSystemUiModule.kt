@@ -11924,7 +11924,7 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun isConnectivityCardView(view: View): Boolean {
         val state = readField(view, "state") ?: return false
-        return readField(state, "spec") == CC_CONNECTIVITY_TILE_SPEC
+        return isCcWidgetSpec(readField(state, "spec"))
     }
 
     private fun hookUnifiedRadiusSetter(targetClass: Class<*>, methodName: String, category: Int, preferences: SharedPreferences) {
@@ -11939,21 +11939,25 @@ class HyperSystemUiModule : XposedModule() {
                     val settings = controlRadiusSettings(preferences)
                     val view = controlRadiusView(target) ?: return@intercept chain.proceed()
                     if (category == 0 && isConnectivityCardView(view)) return@intercept chain.proceed()
+                    val effectiveCategory = if (category == 0 && EnlargedTileRadiusRegistry.isEnlarged(view)) 1 else category
                     val density = view.resources.displayMetrics.density
                     if (method.parameterCount == 0) {
                         // VolumePanelController's setter is empty; its getter supplies transition geometry.
                         val original = chain.proceed() as? Float ?: return@intercept null
-                        adjustedControlCenterRadius(original, controlRadiusOffset(settings, category), density, settings.enabled)
+                        adjustedControlCenterRadius(original, controlRadiusOffset(settings, effectiveCategory), density, settings.enabled)
                     } else {
-                        val active = settings.enabled && controlRadiusOffset(settings, category) != 0
+                        val active = settings.enabled && controlRadiusOffset(settings, effectiveCategory) != 0
                         val hadBaseline = synchronized(controlRadiusBaselines) { controlRadiusBaselines[target]?.containsKey(methodName) == true }
                         if (!active && !hadBaseline) return@intercept chain.proceed()
-                        val radius = resolveControlRadius(target, methodName, chain.getArg(0) as Float, density, settings, category)
+                        val rawRadius = resolveControlRadius(target, methodName, chain.getArg(0) as Float, density, settings, effectiveCategory)
+                        val radius = if (effectiveCategory != category && view.width > 0 && view.height > 0) {
+                            rawRadius.coerceIn(0f, minOf(view.width, view.height) / 2f)
+                        } else rawRadius
                         val previous = controlRadiusDispatch.get()
                         controlRadiusDispatch.set(category)
                         try {
                             val result = chain.proceedWith(target, arrayOf(radius))
-                            if (category == 0) updateControlOutline(view, radius, active)
+                            if (category == 0) updateControlOutline(view, radius, active || effectiveCategory != category)
                             if (category == 1) (view.background as? GradientDrawable)?.mutate()?.let { (it as GradientDrawable).cornerRadius = radius }
                             if (category == 2) {
                                 val originalRadius = synchronized(controlRadiusBaselines) { controlRadiusBaselines[target]?.get(methodName)?.originalRadius }

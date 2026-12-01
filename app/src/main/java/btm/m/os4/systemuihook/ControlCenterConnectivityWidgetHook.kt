@@ -58,8 +58,13 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
     private var qsControllerRef: WeakReference<Any>? = null
     private var sysUiContextRef: WeakReference<Context>? = null
     private var activeOverlay: ActiveConnectivityOverlay? = null
+    @Volatile private var activeDetailTileRef: WeakReference<Any>? = null
     private var preferenceListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     @Volatile private var widgetSettings = ControlCenterConnectivityWidgetSettings()
+    @Volatile private var groupSettings = ControlCenterTileGroupSettings()
+    private var groupPreferences: SharedPreferences? = null
+
+    private val groupsById by lazy { ccTileGroupCatalog.associateBy { it.id } }
 
     private enum class SlotKind(
         val candidates: List<String>,
@@ -133,6 +138,9 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             "NFC",
             "NFC",
         ),
+        EXTRA_2(emptyList(), 0xFF0D84FF.toInt(), false, emptyList(), "", "", ""),
+        EXTRA_3(emptyList(), 0xFF0D84FF.toInt(), false, emptyList(), "", "", ""),
+        EXTRA_4(emptyList(), 0xFF0D84FF.toInt(), false, emptyList(), "", "", ""),
     }
 
     private class CircleSlotViews(
@@ -148,6 +156,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         val icon: ImageView,
         val title: TextView,
         val status: TextView,
+        val container: View,
         var lastIconKey: Any? = null,
         var lastStateInt: Int = Int.MIN_VALUE,
         var lastTint: Int = 0,
@@ -166,6 +175,12 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
 
     private class ConnectivityCardState {
         var isConnectivityCard: Boolean = false
+        var groupId: String? = null
+        val isGroupCard get() = groupId != null
+        var boundGroup: CcTileGroup? = null
+        var gridW: Int = 2
+        var gridH: Int = 2
+        val attemptedGroupSlots = mutableSetOf<SlotKind>()
         var widgetApplied: Boolean = false
         var attachedToWindow: Boolean = false
         var originalOutlineProvider: ViewOutlineProvider? = null
@@ -175,6 +190,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         var widgetRoot: FrameLayout? = null
         var miniCluster: FrameLayout? = null
         val collapsedSlots = HashMap<SlotKind, CircleSlotViews>()
+        val placeholderCircles = mutableListOf<View>()
         val bindings = HashMap<SlotKind, BoundTileEntry>()
         val listeningToken = Any()
     }
@@ -214,7 +230,29 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
     private fun syncPreferenceState(preferences: SharedPreferences) {
         widgetSettings = readControlCenterConnectivityWidgetSettings(preferences)
         if (preferenceListener != null) return
+        groupPreferences = preferences
+        groupSettings = readControlCenterTileGroupSettings(preferences)
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            val availabilityChanged = key == null || key == KEY_CONTROL_CENTER_5G_TILE_MODE ||
+                key == KEY_CONTROL_CENTER_GMS_TILE_ENABLED
+            if (key == KEY_CC_TILE_GROUP || availabilityChanged) {
+                val settings = readControlCenterTileGroupSettings(preferences)
+                if (settings != groupSettings || availabilityChanged) {
+                    groupSettings = settings
+                    mainHandler.post {
+                        cardStates.entries.toList().forEach { (card, state) ->
+                            if (!state.isGroupCard || !state.attachedToWindow) return@forEach
+                            if (!availabilityChanged && state.boundGroup == groupSettings.group(state.groupId)) return@forEach
+                            if (activeOverlay?.cardRef?.get() === card) dismissExpandedOverlay(immediate = true)
+                            if (availabilityChanged) detachTileBindings(state)
+                            ensureTileBindings(card, state)
+                            refreshAllSlots(card, state)
+                            layoutConnectivityWidget(card, state)
+                            card.invalidate()
+                        }
+                    }
+                }
+            }
             if (key == null || key == KEY_CC_CONNECTIVITY_TILE_CORNER_RADIUS_OFFSET) {
                 widgetSettings = readControlCenterConnectivityWidgetSettings(preferences)
                 mainHandler.post {
@@ -285,6 +323,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             mainHandler.post {
                 cardStates.entries.toList().forEach { (card, state) ->
                     if (state.isConnectivityCard && state.widgetApplied) {
+                        if (state.isGroupCard) detachTileBindings(state)
                         ensureTileBindings(card, state)
                         refreshAllSlots(card, state)
                     }
@@ -293,17 +332,30 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         }
     }
 
-    fun bindConnectivityCard(card: ViewGroup, qsController: Any?) {
+    fun bindConnectivityCard(card: ViewGroup, qsController: Any?, spec: String, gridW: Int = 2, gridH: Int = 2) {
         if (qsController != null) {
             captureQsController(qsController)
         }
         installCardHooks(card.javaClass)
         val cardState = cardStates.getOrPut(card) { ConnectivityCardState() }
-        cardState.isConnectivityCard = true
+        cardState.gridW = gridW.coerceIn(1, 4)
+        cardState.gridH = gridH.coerceIn(1, 2)
+        setCardSpec(card, cardState, spec)
         syncCardAppearance(card, cardState)
         if (card.width > 0 && card.height > 0) {
             layoutConnectivityWidget(card, cardState)
         }
+    }
+
+    private fun setCardSpec(card: ViewGroup, state: ConnectivityCardState, spec: String) {
+        val groupId = ccGroupIdForSpec(spec)
+        if (state.groupId != groupId && state.isConnectivityCard && isCcWidgetSpec(spec)) {
+            if (activeOverlay?.cardRef?.get() === card) dismissExpandedOverlay(immediate = true)
+            detachTileBindings(state)
+            state.widgetApplied = false
+        }
+        state.groupId = groupId
+        state.isConnectivityCard = isCcWidgetSpec(spec)
     }
 
     private fun installCardHooks(clazz: Class<*>) {
@@ -321,7 +373,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                         field(record, "qsController")?.let(::captureQsController)
                         if (spec != null) {
                             val cardState = cardStates.getOrPut(card) { ConnectivityCardState() }
-                            cardState.isConnectivityCard = spec == CC_CONNECTIVITY_TILE_SPEC
+                            setCardSpec(card, cardState, spec)
                             syncCardAppearance(card, cardState)
                         }
                         result
@@ -339,7 +391,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                         val spec = field(stateObj, "spec") as? String
                         val cardState = cardStates.getOrPut(card) { ConnectivityCardState() }
                         if (spec != null) {
-                            cardState.isConnectivityCard = spec == CC_CONNECTIVITY_TILE_SPEC
+                            setCardSpec(card, cardState, spec)
                         }
                         syncCardAppearance(card, cardState)
                         result
@@ -456,7 +508,8 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                         val cardState = card?.let { cardStates[it] }
                         if (card != null && cardState != null) {
                             cardState.attachedToWindow = false
-                            setTileBindingsListening(cardState, false)
+                            if (cardState.isGroupCard) detachTileBindings(cardState)
+                            else setTileBindingsListening(cardState, false)
                             if (activeOverlay?.cardRef?.get() === card) {
                                 dismissExpandedOverlay(immediate = true)
                             }
@@ -500,6 +553,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         if (!state.isConnectivityCard) {
             if (state.widgetApplied) {
                 state.widgetApplied = false
+                if (activeOverlay?.cardRef?.get() === card) dismissExpandedOverlay(immediate = true)
                 state.widgetRoot?.visibility = View.GONE
                 setTileBindingsListening(state, false)
                 detachTileBindings(state)
@@ -526,6 +580,9 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         val wasApplied = state.widgetApplied
         val widgetRoot = ensureWidgetViews(card, host, state)
         widgetRoot.visibility = View.VISIBLE
+        state.miniCluster?.contentDescription = if (state.isGroupCard) {
+            UnlockIslandRuntime.tr(card.context, "cc_tile_group_expand", "展开组合")
+        } else null
         state.widgetApplied = true
         state.attachedToWindow = card.isAttachedToWindow
 
@@ -593,7 +650,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             isClickable = true
             isFocusable = true
             setOnClickListener {
-                // Consume empty-gap taps without triggering the underlying placeholder tile.
+                if (state.isGroupCard) showExpandedOverlay(card, state)
             }
             setOnLongClickListener {
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -602,7 +659,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             }
         }
 
-        fun makeCircle(kind: SlotKind, interactiveDirectToggle: Boolean): CircleSlotViews {
+        fun makeCircle(kind: SlotKind): CircleSlotViews {
             val circle = FrameLayout(context).apply {
                 clipToOutline = true
                 outlineProvider = OVAL_OUTLINE_PROVIDER
@@ -610,29 +667,25 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                     shape = GradientDrawable.OVAL
                     setColor(0x2EFFFFFF)
                 }
-                if (interactiveDirectToggle) {
-                    isClickable = true
-                    isFocusable = true
-                    setOnTouchListener { v, event ->
-                        when (event.actionMasked) {
-                            MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.91f).scaleY(0.91f).setDuration(80L).start()
-                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                                v.animate().scaleX(1f).scaleY(1f).setDuration(130L).start()
-                        }
-                        false
+                setOnTouchListener { v, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.91f).scaleY(0.91f).setDuration(80L).start()
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                            v.animate().scaleX(1f).scaleY(1f).setDuration(130L).start()
                     }
-                    setOnClickListener {
-                        it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        invokeSlotClick(card, state, kind)
-                    }
-                    setOnLongClickListener {
-                        it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    false
+                }
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    invokeSlotClick(card, state, kind)
+                }
+                setOnLongClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    if (it.parent === state.miniCluster ||
+                        state.boundGroup?.directLongPress != true || !invokeSlotLongClick(card, state, kind)) {
                         showExpandedOverlay(card, state)
-                        true
                     }
-                } else {
-                    isClickable = false
-                    isFocusable = false
+                    true
                 }
             }
             val icon = ImageView(context).apply {
@@ -643,9 +696,9 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             return CircleSlotViews(circle, icon).also { state.collapsedSlots[kind] = it }
         }
 
-        val airplaneViews = makeCircle(SlotKind.AIRPLANE, interactiveDirectToggle = true)
-        val mishareViews = makeCircle(SlotKind.MISHARE, interactiveDirectToggle = true)
-        val wifiViews = makeCircle(SlotKind.WIFI, interactiveDirectToggle = true)
+        val airplaneViews = makeCircle(SlotKind.AIRPLANE)
+        val mishareViews = makeCircle(SlotKind.MISHARE)
+        val wifiViews = makeCircle(SlotKind.WIFI)
 
         val miniCluster = FrameLayout(context).apply {
             clipChildren = false
@@ -670,15 +723,21 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                 true
             }
         }
-        val cellViews = makeCircle(SlotKind.CELL, interactiveDirectToggle = false)
-        val btViews = makeCircle(SlotKind.BLUETOOTH, interactiveDirectToggle = false)
-        val hotspotViews = makeCircle(SlotKind.HOTSPOT, interactiveDirectToggle = false)
-        val extraViews = makeCircle(SlotKind.EXTRA, interactiveDirectToggle = false)
+        val cellViews = makeCircle(SlotKind.CELL)
+        val btViews = makeCircle(SlotKind.BLUETOOTH)
+        val hotspotViews = makeCircle(SlotKind.HOTSPOT)
+        val extraViews = makeCircle(SlotKind.EXTRA)
+        val extra2Views = makeCircle(SlotKind.EXTRA_2).apply { circle.visibility = View.GONE }
+        val extra3Views = makeCircle(SlotKind.EXTRA_3).apply { circle.visibility = View.GONE }
+        val extra4Views = makeCircle(SlotKind.EXTRA_4).apply { circle.visibility = View.GONE }
 
         miniCluster.addView(cellViews.circle)
         miniCluster.addView(btViews.circle)
         miniCluster.addView(hotspotViews.circle)
         miniCluster.addView(extraViews.circle)
+        miniCluster.addView(extra2Views.circle)
+        miniCluster.addView(extra3Views.circle)
+        miniCluster.addView(extra4Views.circle)
 
         root.addView(airplaneViews.circle)
         root.addView(mishareViews.circle)
@@ -711,7 +770,8 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
 
         val side = minOf(w, h)
         val pad = (side * 0.095f).roundToInt()
-        val gap = (side * 0.078f).roundToInt()
+        val group = state.boundGroup
+        val gap = (side * (group?.gapPercent?.div(100f) ?: 0.078f)).roundToInt()
         val quad = ((side - 2 * pad - gap) / 2f).roundToInt().coerceAtLeast(1)
         val originX = (w - side) / 2 + pad
         val originY = (h - side) / 2 + pad
@@ -739,6 +799,125 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             views.icon.layout(inset, inset, inset + iconSize, inset + iconSize)
         }
 
+        fun ensureParent(view: View, targetParent: ViewGroup) {
+            if (view.parent !== targetParent) {
+                (view.parent as? ViewGroup)?.removeView(view)
+                targetParent.addView(view)
+            }
+        }
+
+        fun ensurePlaceholder(index: Int): View {
+            while (state.placeholderCircles.size <= index) {
+                val placeholder = View(root.context).apply {
+                    clipToOutline = true
+                    outlineProvider = OVAL_OUTLINE_PROVIDER
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(0x18FFFFFF)
+                    }
+                    isClickable = false
+                    isFocusable = false
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                state.placeholderCircles.add(placeholder)
+            }
+            return state.placeholderCircles[index]
+        }
+
+        if (group != null) {
+            val layout = ccGroupLayout(
+                w.toFloat(), h.toFloat(), group.gapPercent, state.gridW, state.gridH, group.hideMiniCluster,
+            )
+            val cluster = layout.cluster
+            var cx = 0
+            var cy = 0
+            if (cluster != null) {
+                miniCluster.visibility = View.VISIBLE
+                val clusterLeft = if (rtl) w - cluster.x - cluster.width else cluster.x
+                val clusterW = cluster.width.roundToInt().coerceAtLeast(1)
+                val clusterH = cluster.height.roundToInt().coerceAtLeast(1)
+                miniCluster.measure(
+                    View.MeasureSpec.makeMeasureSpec(clusterW, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(clusterH, View.MeasureSpec.EXACTLY),
+                )
+                cx = clusterLeft.roundToInt()
+                cy = cluster.y.roundToInt()
+                miniCluster.layout(cx, cy, cx + clusterW, cy + clusterH)
+            } else {
+                miniCluster.visibility = View.GONE
+            }
+
+            val placementBySlot = HashMap<Int, CcGroupSlotPlacement>(layout.placements.size)
+            val placeholders = mutableListOf<CcGroupSlotPlacement>()
+            layout.placements.forEach { placement ->
+                if (placement.slotIndex >= 0) placementBySlot[placement.slotIndex] = placement
+                else placeholders.add(placement)
+            }
+
+            SlotKind.entries.forEach { kind ->
+                val views = state.collapsedSlots[kind] ?: return@forEach
+                val placement = placementBySlot[kind.ordinal]
+                if (placement == null) {
+                    views.circle.visibility = View.GONE
+                    return@forEach
+                }
+                val targetParent = if (placement.inCluster) miniCluster else root
+                val reparented = views.circle.parent !== targetParent
+                ensureParent(views.circle, targetParent)
+                views.circle.visibility = View.VISIBLE
+                if (reparented) {
+                    val entry = state.bindings[kind]
+                    val stateInt = (field(entry?.lastState, "state") as? Int) ?: 0
+                    val direct = !placement.inCluster || group.miniDirect
+                    val canToggle = direct && entry != null && stateInt != 0
+                    views.circle.isClickable = canToggle
+                    views.circle.isLongClickable = canToggle
+                    views.circle.isFocusable = canToggle
+                }
+                val x = if (rtl) w - placement.x - placement.size else placement.x
+                layoutCircle(
+                    views,
+                    x.roundToInt() - if (placement.inCluster) cx else 0,
+                    placement.y.roundToInt() - if (placement.inCluster) cy else 0,
+                    placement.size.roundToInt().coerceAtLeast(1),
+                    group.iconPercent / 100f + if (placement.compact) .06f else 0f,
+                )
+            }
+
+            placeholders.forEachIndexed { idx, placement ->
+                val placeholder = ensurePlaceholder(idx)
+                val targetParent = if (placement.inCluster) miniCluster else root
+                ensureParent(placeholder, targetParent)
+                placeholder.visibility = View.VISIBLE
+                val sizePx = placement.size.roundToInt().coerceAtLeast(1)
+                val x = if (rtl) w - placement.x - placement.size else placement.x
+                val px = x.roundToInt() - if (placement.inCluster) cx else 0
+                val py = placement.y.roundToInt() - if (placement.inCluster) cy else 0
+                placeholder.measure(
+                    View.MeasureSpec.makeMeasureSpec(sizePx, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(sizePx, View.MeasureSpec.EXACTLY),
+                )
+                placeholder.layout(px, py, px + sizePx, py + sizePx)
+            }
+            for (idx in placeholders.size until state.placeholderCircles.size) {
+                state.placeholderCircles[idx].visibility = View.GONE
+            }
+            return
+        }
+
+        state.placeholderCircles.forEach { it.visibility = View.GONE }
+        miniCluster.visibility = View.VISIBLE
+        SlotKind.entries.forEach { kind ->
+            val views = state.collapsedSlots[kind] ?: return@forEach
+            if (kind.ordinal >= 7) {
+                views.circle.visibility = View.GONE
+                return@forEach
+            }
+            val targetParent = if (kind.ordinal < CC_TILE_GROUP_DIRECT_COUNT) root else miniCluster
+            ensureParent(views.circle, targetParent)
+            views.circle.visibility = View.VISIBLE
+        }
+
         layoutCircle(state.collapsedSlots[SlotKind.AIRPLANE], colX(0), originY, quad, 0.50f)
         layoutCircle(state.collapsedSlots[SlotKind.MISHARE], colX(1), originY, quad, 0.52f)
         layoutCircle(state.collapsedSlots[SlotKind.WIFI], colX(0), originY + quad + gap, quad, 0.50f)
@@ -763,7 +942,27 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
 
     // --- Live SystemUI QSTile Resolution & Real-Time State Sync ---
 
+    private fun groupTile(state: ConnectivityCardState, slot: SlotKind): CcCatalogTile? =
+        state.boundGroup?.slots?.get(slot.ordinal)?.let(groupsById::get)
+
+    private fun groupCandidates(tile: CcCatalogTile, card: ViewGroup): List<String> {
+        val prefs = groupPreferences ?: return emptyList()
+        return when (tile.id) {
+            "misharetile" -> SlotKind.MISHARE.candidates
+            "custom_5G" -> if (prefs.getInt(KEY_CONTROL_CENTER_5G_TILE_MODE, 0) != 0) listOfNotNull(tile.spec) else emptyList()
+            "custom_GMS" -> if (prefs.getBoolean(KEY_CONTROL_CENTER_GMS_TILE_ENABLED, false)) listOfNotNull(tile.spec) else emptyList()
+            else -> listOfNotNull(tile.spec ?: CcTileCatalog.serviceBindings(resolveSystemUiContext(card, null))[tile.id]?.first)
+        }
+    }
+
     private fun ensureTileBindings(card: ViewGroup, state: ConnectivityCardState) {
+        val group = groupSettings.group(state.groupId)
+        if (state.boundGroup?.slots != group?.slots) {
+            detachTileBindings(state)
+        }
+        state.boundGroup = group
+        if (state.isGroupCard && group == null) return
+        if (group != null && (!state.attachedToWindow || state.attemptedGroupSlots.size == CC_TILE_GROUP_SLOT_COUNT)) return
         val controller = qsControllerRef?.get() ?: return
         val pluginLoader = card.javaClass.classLoader ?: return
 
@@ -782,7 +981,12 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
 
         SlotKind.entries.forEach { kind ->
             if (state.bindings.containsKey(kind)) return@forEach
-            val resolved = resolveTile(controller, getTileMethod, createTileMethod, hostTileMap, kind.candidates) ?: return@forEach
+            val candidates = if (group == null) kind.candidates else {
+                if (!state.attemptedGroupSlots.add(kind)) return@forEach
+                val tile = groupTile(state, kind) ?: return@forEach
+                groupCandidates(tile, card)
+            }
+            val resolved = resolveTile(controller, getTileMethod, createTileMethod, hostTileMap, candidates) ?: return@forEach
             val (spec, tile, owned) = resolved
             val entry = BoundTileEntry(
                 kind = kind,
@@ -851,7 +1055,42 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                     entry.lastState = tileState
                     mainHandler.post {
                         val view = cardRef.get() ?: return@post
-                        renderSlot(view, cardState, entry.kind, tileState)
+                        if (cardState.bindings[entry.kind] === entry) renderSlot(view, cardState, entry.kind, tileState)
+                    }
+                    null
+                }
+                "onScanStateChanged" -> {
+                    val scanning = args?.firstOrNull() as? Boolean
+                    if (scanning != null && activeDetailTileRef?.get() === entry.tile) {
+                        mainHandler.post {
+                            val controller = qsControllerRef?.get() ?: return@post
+                            val delegate = field(controller, "detailController")?.let { call(it, "get") }?.let { call(it, "getDelegate") }
+                            delegate?.let { call(it, "onScanStateChanged", scanning) }
+                        }
+                    }
+                    null
+                }
+                "onToggleStateChanged" -> {
+                    val toggled = args?.firstOrNull() as? Boolean
+                    if (toggled != null && activeDetailTileRef?.get() === entry.tile) {
+                        mainHandler.post {
+                            val controller = qsControllerRef?.get() ?: return@post
+                            val delegate = field(controller, "detailController")?.let { call(it, "get") }?.let { call(it, "getDelegate") }
+                            delegate?.let { call(it, "onToggleStateChanged", toggled) }
+                        }
+                    }
+                    null
+                }
+                "onShowDetail" -> {
+                    val show = args?.firstOrNull() as? Boolean
+                    if (show == false && activeDetailTileRef?.get() === entry.tile) {
+                        activeDetailTileRef = null
+                        mainHandler.post {
+                            runCatching { call(entry.tile, "setDetailListening", false) }
+                            val controller = qsControllerRef?.get() ?: return@post
+                            val router = field(controller, "secondaryPanelRouter")?.let { call(it, "get") }
+                            router?.let { call(it, "routeToMain") }
+                        }
                     }
                     null
                 }
@@ -909,6 +1148,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             }
         }
         state.bindings.clear()
+        state.attemptedGroupSlots.clear()
     }
 
     private fun readTileState(tile: Any): Any? = runCatching { call(tile, "getState") }.getOrNull()
@@ -928,8 +1168,138 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         }
     }
 
+    private fun restoreMainPanelAfterDetail(card: ViewGroup, controller: Any) {
+        val router = field(controller, "secondaryPanelRouter")?.let { call(it, "get") }
+        val inMain = router?.let { (call(it, "getInMainPanel") as? Boolean) } ?: true
+        if (!inMain) return
+        val mainAnim = router?.let { field(it, "mainPanelAnimController") }
+        val headerCtrl = mainAnim?.let { field(it, "headerController") }?.let { call(it, "get") }
+        headerCtrl?.let { runCatching { call(it, "onMainPanelVisibleChanged", true, true) } }
+        val (_, mainPanelRoot) = resolveOverlayHostAndPanelTarget(card) ?: (null to null)
+        mainPanelRoot?.let { root ->
+            root.animate().cancel()
+            root.visibility = View.VISIBLE
+            root.alpha = 1f
+            root.scaleX = 1f
+            root.scaleY = 1f
+            find(root, "main_panel_container")?.let { container ->
+                container.visibility = View.VISIBLE
+                container.alpha = 1f
+                container.scaleX = 1f
+                container.scaleY = 1f
+            }
+        }
+        card.visibility = View.VISIBLE
+        card.alpha = 1f
+    }
+
+    private fun tryOpenTileDetailPanel(card: ViewGroup, entry: BoundTileEntry): Boolean {
+        val controller = qsControllerRef?.get() ?: return false
+        val longClickToDetail = (call(controller, "getLongClickToDetail") as? Boolean) ?: true
+        if (!longClickToDetail) return false
+        val detailAdapter = runCatching { call(entry.tile, "getDetailAdapter") }.getOrNull() ?: return false
+
+        // 1. Prefer the native QSRecord route when this tile is already bound on the main panel.
+        val existingRecord = runCatching {
+            method(controller.javaClass, "getTile", 1)?.invoke(controller, entry.spec)
+        }.getOrNull()
+        val existingHolder = existingRecord?.let { call(it, "getHolder") }
+        if (existingRecord != null && existingHolder != null) {
+            dismissExpandedOverlay(immediate = true)
+            card.post {
+                val secondary = entry.tile.javaClass.methods.firstOrNull { it.name == "secondaryClick" && it.parameterCount == 0 }
+                if (secondary != null) {
+                    runCatching { secondary.invoke(entry.tile) }
+                } else {
+                    runCatching { call(controller, "showDetail", true, existingRecord) }
+                }
+            }
+            return true
+        }
+
+        // 2. Tile lives only inside the group card: route directly to HyperOS's SecondaryPanelRouter.
+        val pluginLoader = card.javaClass.classLoader ?: return false
+        return runCatching {
+            val router = field(controller, "secondaryPanelRouter")?.let { call(it, "get") } ?: return@runCatching false
+            val detailCtrl = field(controller, "detailController")?.let { call(it, "get") }
+            val delegate = detailCtrl?.let { call(it, "getDelegate") }
+            val originalCallback = field(controller, "detailCallback")
+            val paramsClass = pluginLoader.loadClass("miui.systemui.controlcenter.panel.secondary.DetailPanelParams")
+            val fromViewClass = runCatching {
+                pluginLoader.loadClass("miui.systemui.controlcenter.panel.secondary.DetailFromView")
+            }.getOrNull()
+            val cardHolder = (card.parent as? ViewGroup)?.let { parent ->
+                runCatching { call(parent, "getChildViewHolder", card) }.getOrNull()
+            }
+            val fromView = if (fromViewClass != null && cardHolder != null && fromViewClass.isInstance(cardHolder)) {
+                cardHolder
+            } else {
+                null
+            }
+            val ctor = paramsClass.declaredConstructors.firstOrNull { it.parameterCount == 4 }
+                ?.apply { isAccessible = true } ?: return@runCatching false
+            val useSpecificHeight = entry.spec == "wifi" || entry.spec == "bt" || entry.spec == "cooling_fan"
+            val params = ctor.newInstance(detailAdapter, fromView, true, useSpecificHeight)
+
+            val callbackIface = runCatching {
+                pluginLoader.loadClass("miui.systemui.controlcenter.panel.secondary.DetailCallback")
+            }.getOrNull()
+            val cardRef = WeakReference(card)
+            val wrappedCallback = if (callbackIface != null) {
+                Proxy.newProxyInstance(callbackIface.classLoader, arrayOf(callbackIface)) { _, method, args ->
+                    if (method.name == "onDetailHidden") {
+                        if (activeDetailTileRef?.get() === entry.tile) activeDetailTileRef = null
+                        runCatching { call(entry.tile, "setDetailListening", false) }
+                        mainHandler.post {
+                            cardRef.get()?.let { restoreMainPanelAfterDetail(it, controller) }
+                        }
+                        mainHandler.postDelayed({
+                            cardRef.get()?.let { restoreMainPanelAfterDetail(it, controller) }
+                        }, 120L)
+                    }
+                    if (originalCallback != null) {
+                        runCatching { method.invoke(originalCallback, *(args ?: emptyArray())) }.getOrNull()
+                    } else {
+                        null
+                    }
+                }
+            } else {
+                originalCallback
+            }
+
+            dismissExpandedOverlay(immediate = true)
+            card.post {
+                activeDetailTileRef?.get()?.let { prev ->
+                    if (prev !== entry.tile) runCatching { call(prev, "setDetailListening", false) }
+                }
+                runCatching { call(entry.tile, "setDetailListening", true) }
+                activeDetailTileRef = WeakReference(entry.tile)
+                if (delegate != null && wrappedCallback != null) {
+                    runCatching { call(delegate, "setDetailCallBack", wrappedCallback) }
+                }
+                // Let the tile run its own secondaryClick preparation (e.g., CellularTile SIM list).
+                runCatching {
+                    val secondary0 = entry.tile.javaClass.methods.firstOrNull { it.name == "secondaryClick" && it.parameterCount == 0 }
+                    val secondary1 = entry.tile.javaClass.methods.firstOrNull { it.name == "secondaryClick" && it.parameterCount == 1 }
+                    when {
+                        secondary0 != null -> secondary0.invoke(entry.tile)
+                        secondary1 != null -> secondary1.invoke(entry.tile, null)
+                    }
+                }
+                runCatching { call(router, "routeToDetail", params) }
+                mainHandler.postDelayed({
+                    if (activeDetailTileRef?.get() === entry.tile) {
+                        runCatching { call(detailAdapter, "updateItems") }
+                    }
+                }, 80L)
+            }
+            true
+        }.getOrDefault(false)
+    }
+
     private fun invokeSlotLongClick(card: ViewGroup, state: ConnectivityCardState, kind: SlotKind): Boolean {
         val entry = state.bindings[kind] ?: return false
+        if (tryOpenTileDetailPanel(card, entry)) return true
         return runCatching {
             val long1 = entry.tile.javaClass.methods.firstOrNull { it.name == "longClick" && it.parameterCount == 1 }
             val long0 = entry.tile.javaClass.methods.firstOrNull { it.name == "longClick" && it.parameterCount == 0 }
@@ -956,8 +1326,19 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         val active = stateInt == 2
         val unavailable = stateInt == 0
 
+        val group = state.boundGroup
+        val groupTile = groupTile(state, kind)
+        val displayKind = when (groupTile?.id) {
+            "airplane" -> SlotKind.AIRPLANE
+            "misharetile" -> SlotKind.MISHARE
+            "wlan" -> SlotKind.WIFI
+            "data" -> SlotKind.CELL
+            "bt" -> SlotKind.BLUETOOTH
+            "hotspot" -> SlotKind.HOTSPOT
+            else -> if (group != null) SlotKind.EXTRA else kind
+        }
         val circleColor = when {
-            active -> kind.activeColor
+            active -> group?.activeColors?.get(kind.ordinal) ?: displayKind.activeColor
             unavailable -> 0x1EFFFFFF
             else -> 0x33FFFFFF
         }
@@ -975,7 +1356,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             }
             bg.setColor(circleColor)
             val iconObj = resolveTileIconObject(tileState)
-            val stableMiShare = kind == SlotKind.MISHARE &&
+            val stableMiShare = displayKind == SlotKind.MISHARE &&
                 views.lastStateInt == stateInt &&
                 views.lastTint == iconTint &&
                 views.icon.drawable != null
@@ -987,6 +1368,22 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                 views.lastTint = iconTint
             }
             views.circle.alpha = if (entry != null) 1f else 0.45f
+            val direct = views.circle.parent !== state.miniCluster || group?.miniDirect == true
+            val canToggle = direct && (!state.isGroupCard || (entry != null && !unavailable))
+            views.circle.isClickable = canToggle
+            views.circle.isLongClickable = canToggle
+            views.circle.isFocusable = canToggle
+            if (group != null) {
+                views.circle.importantForAccessibility =
+                    if (canToggle) View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                views.circle.contentDescription = if (canToggle && groupTile != null) {
+                    val (title, status) = resolveLocalizedTitleAndStatus(sysContext, card.context, displayKind, tileState, stateInt, groupTile)
+                    listOf(title, status).filter { it.isNotBlank() }.joinToString(" · ")
+                } else null
+            } else {
+                views.circle.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                views.circle.contentDescription = null
+            }
         }
 
         // 2. Update expanded overlay card if currently open for this card
@@ -999,7 +1396,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                 }
                 bg.setColor(circleColor)
                 val iconObj = resolveTileIconObject(tileState)
-                val stableMiShare = kind == SlotKind.MISHARE &&
+                val stableMiShare = displayKind == SlotKind.MISHARE &&
                     views.lastStateInt == stateInt &&
                     views.lastTint == iconTint &&
                     views.icon.drawable != null
@@ -1010,9 +1407,15 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                     views.lastStateInt = stateInt
                     views.lastTint = iconTint
                 }
-                val (title, status) = resolveLocalizedTitleAndStatus(sysContext, card.context, kind, tileState, stateInt)
+                val (title, status) = resolveLocalizedTitleAndStatus(sysContext, card.context, displayKind, tileState, stateInt, groupTile)
                 views.title.text = title
                 views.status.text = status
+                views.status.visibility = if (group?.showStatus == false) View.GONE else View.VISIBLE
+                if (group != null) {
+                    val enabled = entry != null && !unavailable
+                    views.circle.alpha = if (enabled) 1f else 0.45f
+                    views.container.isEnabled = enabled
+                }
             }
         }
     }
@@ -1123,12 +1526,14 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         kind: SlotKind,
         tileState: Any?,
         stateInt: Int,
+        groupTile: CcCatalogTile? = null,
     ): Pair<String, String> {
         val locale = sysContext.resources.configuration.locales[0] ?: Locale.getDefault()
         val rawLabel = (field(tileState, "label") as? CharSequence)?.toString()?.trim().orEmpty()
         val rawSecondary = (field(tileState, "secondaryLabel") as? CharSequence)?.toString()?.trim().orEmpty()
 
-        val defaultTitle = lookupSystemString(sysContext, pluginContext, kind.fallbackResNames)
+        val defaultTitle = groupTile?.let { UnlockIslandRuntime.tr(sysContext, "cc_tile_${it.id}", it.zh) }
+            ?: lookupSystemString(sysContext, pluginContext, kind.fallbackResNames)
             ?: localizedFallback(locale, kind.fallbackZh, kind.fallbackEn, kind.fallbackJa)
 
         val onText = lookupSystemString(
@@ -1155,6 +1560,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
 
         val title = rawLabel.ifBlank { defaultTitle }
         val status = when {
+            stateInt == 0 && groupTile != null -> UnlockIslandRuntime.tr(sysContext, "cc_tile_group_unavailable", "不可用")
             rawSecondary.isNotBlank() -> rawSecondary
             else -> baseStatus
         }
@@ -1251,6 +1657,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
     private fun showExpandedOverlay(card: ViewGroup, cardState: ConnectivityCardState) {
         dismissExpandedOverlay(immediate = true)
         ensureTileBindings(card, cardState)
+        if (cardState.isGroupCard && cardState.boundGroup?.slots?.none { it != null } != false) return
         setTileBindingsListening(cardState, true)
 
         val (host, hiddenPanelTarget) = resolveOverlayHostAndPanelTarget(card) ?: return
@@ -1299,11 +1706,11 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             clipToPadding = false
         }
 
-        val totalWidth = minOf(dp(344), (host.width - dp(40)).coerceAtLeast(dp(250)))
+        val totalWidth = if (cardState.isGroupCard) minOf(dp(344), (host.width - dp(32)).coerceAtLeast(1))
+            else minOf(dp(344), (host.width - dp(40)).coerceAtLeast(dp(250)))
         val rowGap = dp(12)
         val colGap = dp(12)
         val halfWidth = (totalWidth - colGap) / 2
-        val squareHeight = halfWidth
         val pillHeight = dp(72)
         val useNativeMaterial = isNativeTileMaterialEnabled(pluginLoader, context)
         val expandedSlots = HashMap<SlotKind, ExpandedSlotViews>()
@@ -1316,7 +1723,116 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             clipToPadding = false
         }
 
-        // Row 1: Full-width Airplane Mode pill
+        if (cardState.boundGroup != null) {
+            addGroupOverlayRows(card, cardState, pluginLoader, useNativeMaterial, stack, totalWidth,
+                halfWidth, pillHeight, rowGap, expandedSlots)
+        } else {
+            addConnectivityOverlayRows(card, cardState, pluginLoader, useNativeMaterial, stack, totalWidth,
+                halfWidth, pillHeight, rowGap, expandedSlots)
+        }
+
+        scrollView.addView(
+            stack,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_HORIZONTAL,
+            ),
+        )
+        overlayRoot.addView(
+            scrollView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+            ).apply {
+                topMargin = topMarginPx
+            },
+        )
+
+        updateBlurEnhanceClip(pluginLoader, overlayRoot, false)
+        updateBlurEnhanceClip(pluginLoader, scrollView, false)
+        updateBlurEnhanceClip(pluginLoader, stack, false)
+
+        host.addView(
+            overlayRoot,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        overlayRoot.requestFocus()
+
+        val overlayRecord = ActiveConnectivityOverlay(
+            cardRef = WeakReference(card),
+            host = host,
+            overlayRoot = overlayRoot,
+            stack = stack,
+            hiddenPanelTarget = hiddenPanelTarget,
+            collapseDeltaX = initialDeltaX,
+            collapseDeltaY = initialDeltaY,
+            expandedSlots = expandedSlots,
+        )
+        activeOverlay = overlayRecord
+        ControlCenterOverlayBackRouter.setActiveOverlay(
+            module = module,
+            classLoader = card.javaClass.classLoader,
+            token = overlayRecord,
+            onBackDismiss = { dismissExpandedOverlay(immediate = false) },
+            onForceClose = { dismissExpandedOverlay(immediate = true) },
+        )
+        refreshAllSlots(card, cardState)
+
+        // Match HyperOS MainPanelAnimController hide animation: alpha -> 0f, scale -> 0.95f.
+        hiddenPanelTarget?.let { target ->
+            target.animate().cancel()
+            target.pivotX = target.width / 2f
+            target.pivotY = target.height / 2f
+            target.animate()
+                .alpha(0f)
+                .scaleX(0.95f)
+                .scaleY(0.95f)
+                .setDuration(180L)
+                .setInterpolator(DecelerateInterpolator())
+                .withEndAction {
+                    if (activeOverlay === overlayRecord) {
+                        target.visibility = View.INVISIBLE
+                    }
+                }
+                .start()
+        }
+
+        stack.scaleX = 0.88f
+        stack.scaleY = 0.88f
+        stack.translationX = initialDeltaX
+        stack.translationY = initialDeltaY
+        overlayRoot.animate()
+            .alpha(1f)
+            .setDuration(200L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+        stack.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .translationX(0f)
+            .translationY(0f)
+            .setDuration(240L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+    }
+
+    private fun addConnectivityOverlayRows(
+        card: ViewGroup,
+        cardState: ConnectivityCardState,
+        pluginLoader: ClassLoader?,
+        useNativeMaterial: Boolean,
+        stack: LinearLayout,
+        totalWidth: Int,
+        halfWidth: Int,
+        pillHeight: Int,
+        rowGap: Int,
+        expandedSlots: HashMap<SlotKind, ExpandedSlotViews>,
+    ) {
+        val context = card.context
+        val squareHeight = halfWidth
+        val colGap = rowGap
         val airplanePill = buildExpandedPillCard(
             card = card,
             cardState = cardState,
@@ -1409,94 +1925,49 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             )
             stack.addView(extraPill, LinearLayout.LayoutParams(totalWidth, pillHeight).apply { topMargin = rowGap })
         }
-
-        scrollView.addView(
-            stack,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER_HORIZONTAL,
-            ),
-        )
-        overlayRoot.addView(
-            scrollView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL,
-            ).apply {
-                topMargin = topMarginPx
-            },
-        )
-
-        updateBlurEnhanceClip(pluginLoader, overlayRoot, false)
-        updateBlurEnhanceClip(pluginLoader, scrollView, false)
-        updateBlurEnhanceClip(pluginLoader, stack, false)
         updateBlurEnhanceClip(pluginLoader, row2, false)
         updateBlurEnhanceClip(pluginLoader, row3, false)
+    }
 
-        host.addView(
-            overlayRoot,
-            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
-        )
-        overlayRoot.requestFocus()
-
-        val overlayRecord = ActiveConnectivityOverlay(
-            cardRef = WeakReference(card),
-            host = host,
-            overlayRoot = overlayRoot,
-            stack = stack,
-            hiddenPanelTarget = hiddenPanelTarget,
-            collapseDeltaX = initialDeltaX,
-            collapseDeltaY = initialDeltaY,
-            expandedSlots = expandedSlots,
-        )
-        activeOverlay = overlayRecord
-        ControlCenterOverlayBackRouter.setActiveOverlay(
-            module = module,
-            classLoader = card.javaClass.classLoader,
-            token = overlayRecord,
-            onBackDismiss = { dismissExpandedOverlay(immediate = false) },
-            onForceClose = { dismissExpandedOverlay(immediate = true) },
-        )
-        refreshAllSlots(card, cardState)
-
-        // Match HyperOS MainPanelAnimController hide animation: alpha -> 0f, scale -> 0.95f.
-        hiddenPanelTarget?.let { target ->
-            target.animate().cancel()
-            target.pivotX = target.width / 2f
-            target.pivotY = target.height / 2f
-            target.animate()
-                .alpha(0f)
-                .scaleX(0.95f)
-                .scaleY(0.95f)
-                .setDuration(180L)
-                .setInterpolator(DecelerateInterpolator())
-                .withEndAction {
-                    if (activeOverlay === overlayRecord) {
-                        target.visibility = View.INVISIBLE
-                    }
+    private fun addGroupOverlayRows(
+        card: ViewGroup,
+        cardState: ConnectivityCardState,
+        pluginLoader: ClassLoader?,
+        useNativeMaterial: Boolean,
+        stack: LinearLayout,
+        totalWidth: Int,
+        halfWidth: Int,
+        pillHeight: Int,
+        rowGap: Int,
+        expandedSlots: HashMap<SlotKind, ExpandedSlotViews>,
+    ) {
+        val group = cardState.boundGroup ?: return
+        val context = card.context
+        group.expandedRows().forEachIndexed { index, slots ->
+            val row = LinearLayout(context).apply {
+                clipChildren = false
+                clipToPadding = false
+            }
+            slots.forEachIndexed { column, slotIndex ->
+                val slot = SlotKind.entries[slotIndex]
+                val style = group.expandedStyles[slotIndex]
+                val width = if (style == CcGroupExpandedStyle.PILL) totalWidth else halfWidth
+                val height = if (style == CcGroupExpandedStyle.SQUARE) halfWidth else pillHeight
+                val child = if (style == CcGroupExpandedStyle.SQUARE) {
+                    buildExpandedSquareCard(card, cardState, pluginLoader, useNativeMaterial, slot, width, expandedSlots)
+                } else {
+                    buildExpandedPillCard(card, cardState, pluginLoader, useNativeMaterial, slot, height, expandedSlots,
+                        compact = style == CcGroupExpandedStyle.COMPACT)
                 }
-                .start()
+                row.addView(child, LinearLayout.LayoutParams(width, height).apply {
+                    if (column > 0) marginStart = rowGap
+                })
+            }
+            stack.addView(row, LinearLayout.LayoutParams(totalWidth, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                if (index > 0) topMargin = rowGap
+            })
+            updateBlurEnhanceClip(pluginLoader, row, false)
         }
-
-        stack.scaleX = 0.88f
-        stack.scaleY = 0.88f
-        stack.translationX = initialDeltaX
-        stack.translationY = initialDeltaY
-        overlayRoot.animate()
-            .alpha(1f)
-            .setDuration(200L)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
-        stack.animate()
-            .scaleX(1f)
-            .scaleY(1f)
-            .translationX(0f)
-            .translationY(0f)
-            .setDuration(240L)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
     }
 
     private fun buildExpandedPillCard(
@@ -1507,6 +1978,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         kind: SlotKind,
         heightPx: Int,
         expandedSlots: HashMap<SlotKind, ExpandedSlotViews>,
+        compact: Boolean = false,
     ): FrameLayout {
         val context = card.context
         val d = context.resources.displayMetrics.density
@@ -1522,7 +1994,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                 invokeSlotClick(card, cardState, kind)
             },
             onLongClick = {
-                if (invokeSlotLongClick(card, cardState, kind)) {
+                if (invokeSlotLongClick(card, cardState, kind) && activeOverlay != null) {
                     dismissExpandedOverlay(immediate = false)
                 }
             },
@@ -1531,10 +2003,10 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         val contentRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), 0, dp(20), 0)
+            setPaddingRelative(dp(if (compact) 12 else 14), 0, dp(if (compact) 10 else 20), 0)
         }
 
-        val circleSize = dp(46)
+        val circleSize = dp(if (compact) 34 else 46)
         val circle = FrameLayout(context).apply {
             clipToOutline = true
             outlineProvider = OVAL_OUTLINE_PROVIDER
@@ -1546,14 +2018,14 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         val icon = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
-        circle.addView(icon, FrameLayout.LayoutParams(dp(23), dp(23), Gravity.CENTER))
+        circle.addView(icon, FrameLayout.LayoutParams(circleSize / 2, circleSize / 2, Gravity.CENTER))
 
         val textCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (compact) 14f else 15.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(0xF5FFFFFF.toInt())
             maxLines = 1
@@ -1575,12 +2047,12 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         contentRow.addView(
             textCol,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(14)
+                marginStart = dp(if (compact) 8 else 14)
             },
         )
 
         pill.addView(contentRow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        expandedSlots[kind] = ExpandedSlotViews(circle, icon, title, status)
+        expandedSlots[kind] = ExpandedSlotViews(circle, icon, title, status, pill)
         return pill
     }
 
@@ -1607,7 +2079,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                 invokeSlotClick(card, cardState, kind)
             },
             onLongClick = {
-                if (invokeSlotLongClick(card, cardState, kind)) {
+                if (invokeSlotLongClick(card, cardState, kind) && activeOverlay != null) {
                     dismissExpandedOverlay(immediate = false)
                 }
             },
@@ -1651,18 +2123,20 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(3), 0, 0)
         }
+        val showChevron = if (cardState.boundGroup == null) kind.showChevronInExpanded
+            else cardState.boundGroup?.showStatus == true && groupTile(cardState, kind)?.id in setOf("wlan", "bt", "misharetile")
         val status = TextView(context).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
             setTextColor(0xB8FFFFFF.toInt())
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             includeFontPadding = false
-            maxWidth = (cardWidthPx - dp(if (kind.showChevronInExpanded) 46 else 32)).coerceAtLeast(dp(48))
+            maxWidth = (cardWidthPx - dp(if (showChevron) 46 else 32)).coerceAtLeast(dp(48))
         }
         statusRow.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             weight = 0f
         })
-        if (kind.showChevronInExpanded) {
+        if (showChevron) {
             val chevron = ImageView(context).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setImageDrawable(CcFocusIcons.arrowUpDownDrawable(0x9EFFFFFF.toInt()))
@@ -1690,7 +2164,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             },
         )
 
-        expandedSlots[kind] = ExpandedSlotViews(circle, icon, title, status)
+        expandedSlots[kind] = ExpandedSlotViews(circle, icon, title, status, square)
         return square
     }
 

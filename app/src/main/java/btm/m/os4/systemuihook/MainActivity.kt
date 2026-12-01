@@ -331,9 +331,9 @@ private enum class PageId {
     CLEAR_FROST_PRESETS,
     CAMERA_WATERMARKS,
     CAMERA_SHUTTER_SOUNDS,
-    IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CONTROL_CENTER_FOCUS_MODE_EDITOR, CLASSIC_CONTROL_CENTER, CLASSIC_CONTROL_CENTER_PRESETS,
+    IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_TILE_GROUP, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CONTROL_CENTER_FOCUS_MODE_EDITOR, CLASSIC_CONTROL_CENTER, CLASSIC_CONTROL_CENTER_PRESETS,
     GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_MATERIAL,
-    ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD, STATUS, STATUS_ADJUSTMENT, STATUS_BAR_LEFT_ICONS, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL, LOCK, LOCKSCREEN_MUSIC, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER, SUPER_XIAOAI, CAMERA, CAMERA_PALETTE, SYSTEM_UPDATE, SYSTEM_SETTINGS, SYSTEM_FRAMEWORK, DEVICE_PROFILE,
+    ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD, STATUS, STATUS_ADJUSTMENT, STATUS_BAR_LEFT_ICONS, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL, LOCK, LOCKSCREEN_MUSIC, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER, SUPER_XIAOAI, CAMERA, CAMERA_PALETTE, SYSTEM_UPDATE, SYSTEM_UPDATE_UI, SYSTEM_SETTINGS, SYSTEM_FRAMEWORK, DEVICE_PROFILE,
     DEVICE_PROFILE_PRESETS, DEVICE_PROFILE_CLOUD_PRESETS, CUSTOM_DEPTH_WALLPAPER, LOCKSCREEN_CLOCK_FONT_LIBRARY,
     SETTINGS_FLOATING_SEARCH_PARAMETERS, SETTINGS_APPEARANCE_HOME, SETTINGS_APPEARANCE_DEVICE, SETTINGS_ENTRY_LABELS, SETTINGS_ENTRY_ICONS, SETTINGS_ENTRY_APPEARANCE, THEME_AND_COLOR, TUTORIAL_DEVICE_CARD, ABOUT, LICENSE, LANGUAGE, DONATE, OPEN, CONTRIBUTORS,
     LEGAL_DISCLAIMER, LEGAL_PRIVACY, LEGAL_USER_AGREEMENT,
@@ -397,6 +397,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.CONTROL_CENTER_TOP_BUTTONS,
     PageId.CONTROL_CENTER_TILE_LAYOUT,
     PageId.CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE,
+    PageId.CONTROL_CENTER_TILE_GROUP,
     PageId.CONTROL_CENTER_MULTI_PAGE,
     PageId.CONTROL_CENTER_FOCUS_MODE,
     PageId.CONTROL_CENTER_FOCUS_MODE_EDITOR,
@@ -419,7 +420,8 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.CAMERA_WATERMARKS,
     PageId.CAMERA_SHUTTER_SOUNDS,
     PageId.CAMERA_PALETTE -> R.drawable.hc_home_camera
-    PageId.SYSTEM_UPDATE -> R.drawable.hc_home_updater
+    PageId.SYSTEM_UPDATE,
+    PageId.SYSTEM_UPDATE_UI -> R.drawable.hc_home_updater
     PageId.SYSTEM_SETTINGS,
     PageId.DEVICE_PROFILE,
     PageId.DEVICE_PROFILE_PRESETS,
@@ -711,6 +713,7 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
     return listOf(
         entry("伪装版本", "伪装版本", PageId.SYSTEM_UPDATE, ScopeApplication.SYSTEM_UPDATE),
         entry("伪装 SOTA 版本", "伪装 SOTA 版本", PageId.SYSTEM_UPDATE, ScopeApplication.SYSTEM_UPDATE),
+        entry("sys_update_ui_title", "自定义系统更新界面", PageId.SYSTEM_UPDATE_UI, ScopeApplication.SYSTEM_UPDATE),
         entry("控制中心", "控制中心", PageId.CONTROL, ui),
         entry("双排信号参数微调", "双排信号参数微调", PageId.STATUS_SIGNAL_TUNING, ui),
         entry("移动网络类型参数微调", "移动网络类型参数微调", PageId.STATUS_MOBILE_NETWORK_TYPE_TUNING, ui),
@@ -745,6 +748,7 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("状态栏信号自定义", "状态栏信号自定义", PageId.STATUS_SIGNAL_CUSTOMIZATION, ui),
         entry("控制中心顶部按钮", "控制中心顶部按钮", PageId.CONTROL_CENTER_TOP_BUTTONS, ui),
         entry("cc_layout_title", "控制中心磁贴布局自定义", PageId.CONTROL_CENTER_TILE_LAYOUT, ui),
+        entry("cc_tile_group_title", "组合磁贴", PageId.CONTROL_CENTER_TILE_GROUP, ui),
         entry("classic_cc_title", "经典控制中心优化", PageId.CLASSIC_CONTROL_CENTER, ui),
         entry("classic_cc_presets", "经典控制中心预设", PageId.CLASSIC_CONTROL_CENTER_PRESETS, ui),
         entry("音乐锁屏", "音乐锁屏", PageId.LOCKSCREEN_MUSIC, ui),
@@ -837,6 +841,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.CONTROL_CENTER_TOP_BUTTONS -> "控制中心 顶部按钮 玻璃 control center top buttons glass"
     PageId.CONTROL_CENTER_TILE_LAYOUT,
     PageId.CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE -> "控制中心 磁贴 布局 横屏 自适应 control center tiles layout landscape adaptive"
+    PageId.CONTROL_CENTER_TILE_GROUP -> "控制中心 磁贴 组合 预设 control center tile group preset"
     PageId.CONTROL_CENTER_MULTI_PAGE -> if (CONTROL_CENTER_MULTI_PAGE_FEATURE_ENABLED) {
         "控制中心 多页 媒体 连接 快捷控制 指示条 control center multi page media connectivity controls indicator"
     } else ""
@@ -863,7 +868,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.SUPER_XIAOAI -> "超级小爱 输入法 悬浮窗口 super xiaoai assistant ime keyboard"
     PageId.PORTAL, PageId.PORTAL_MATERIAL -> "传送门 背景 卡片 识屏 portal background card ocr"
     PageId.CAMERA, PageId.CAMERA_PALETTE -> "相机 相册 编辑 调色板 camera gallery editor palette"
-    PageId.SYSTEM_UPDATE -> "系统更新 自动更新 伪装版本 版本伪装 伪装SOTA版本 禁用更新 移除OTA限制 ota system updater version spoof fake version"
+    PageId.SYSTEM_UPDATE, PageId.SYSTEM_UPDATE_UI -> "系统更新 自动更新 伪装版本 版本伪装 伪装SOTA版本 禁用更新 移除OTA限制 自定义系统更新界面 ColorOS iOS OneUI ota system updater ui custom style version spoof fake version"
     PageId.REAR_SCREEN, PageId.REAR_CUSTOM_CENTER -> "背屏 副屏 自定义 中心 rear subscreen display custom center"
     PageId.REAR_MUSIC_APPS -> "背屏 音乐 白名单 rear music whitelist"
     PageId.REAR_MINI_PLAYER -> "背屏 迷你 播放器 rear mini player"
@@ -1412,6 +1417,7 @@ private fun Root(
                 NotificationStackBlurSettingsStore(context).syncRemote(it)
                 ControlCenterHeaderHeightSettingsStore(context).syncRemote(it)
                 ControlCenterTileLayoutSettingsStore(context).syncRemote(it)
+                ControlCenterTileGroupStore(context).syncRemote(it)
                 ControlCenterTileLayoutLandscapeSettingsStore(context).syncRemote(it)
                 ControlCenterMultiPageSettingsStore(context).syncRemote(it)
                 ControlCenterMediaBigCoverSettingsStore(context).syncRemote(it)
@@ -1453,6 +1459,7 @@ private fun Root(
                 SettingsLayoutSettingsStore(context).syncRemote(it)
                 superXiaoAiStore.syncRemote(it)
                 systemUpdateStore.syncRemote(it)
+                SystemUpdateUiStore(context).syncRemote(it)
                 settings = hooks.settings
                 navigationSettings = navigation.settings
                 lockscreenCapsuleSettings = lockscreenCapsules.settings
@@ -6369,7 +6376,12 @@ private fun Detail(
         PageId.NOTIFICATION_RESTRICTIONS -> NotificationRestrictions(back)
         PageId.NOTIFICATION_MEDIA_CARD -> NotificationMediaCard(back)
         PageId.CONTROL_CENTER_TOP_BUTTONS -> ControlCenterTopButtonsPage(back)
-        PageId.CONTROL_CENTER_TILE_LAYOUT -> ControlCenterTileLayoutPage({ openPage(PageId.CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE) }, back)
+        PageId.CONTROL_CENTER_TILE_LAYOUT -> ControlCenterTileLayoutPage(
+            { openPage(PageId.CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE) },
+            { openPage(PageId.CONTROL_CENTER_TILE_GROUP) },
+            back,
+        )
+        PageId.CONTROL_CENTER_TILE_GROUP -> ControlCenterTileGroupPage(back)
         PageId.CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE -> ControlCenterTileLayoutLandscapePage(back)
         PageId.CONTROL_CENTER_MULTI_PAGE -> ControlCenterMultiPagePage(back)
         PageId.CONTROL_CENTER_FOCUS_MODE -> ControlCenterFocusModePage(
@@ -6408,7 +6420,8 @@ private fun Detail(
         PageId.CAMERA_WATERMARKS -> CameraWatermarkPage(cameras.watermark, cameras.customWatermarkModel, { transform -> updateCamera { it.copy(watermark = transform(it.watermark)) } }, back)
         PageId.CAMERA_SHUTTER_SOUNDS -> CameraShutterPage(cameras.shutter, { transform -> updateCamera { it.copy(shutter = transform(it.shutter)) } }, back)
         PageId.CAMERA_PALETTE -> CameraPalette(cameras, updateCamera, back)
-        PageId.SYSTEM_UPDATE -> SystemUpdate(systemUpdate, updateSystemUpdate, back)
+        PageId.SYSTEM_UPDATE -> SystemUpdate(systemUpdate, updateSystemUpdate, { openPage(PageId.SYSTEM_UPDATE_UI) }, back)
+        PageId.SYSTEM_UPDATE_UI -> SystemUpdateUiPage(back)
         PageId.SYSTEM_FRAMEWORK -> FrameworkPage(back)
         PageId.SETTINGS_FLOATING_SEARCH_PARAMETERS -> SettingsFloatingSearchPage(back)
     PageId.SYSTEM_SETTINGS -> SystemSettings(settingsApp, updateSettingsApp, deviceProfile, updateDeviceProfile, appearance, updateAppearance, openPage, onPickAppearanceLogo, onClearAppearanceLogo, back)
@@ -7083,10 +7096,20 @@ private fun SuperXiaoAi(
 private fun SystemUpdate(
     systemUpdate: SystemUpdatePreferences,
     update: ((SystemUpdatePreferences) -> SystemUpdatePreferences) -> Unit,
+    onOpenCustomUi: () -> Unit,
     back: () -> Unit,
 ) = AppPage(tr("\u7cfb\u7edf\u66f4\u65b0", "\u7cfb\u7edf\u66f4\u65b0"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UPDATE)) { padding, scroll ->
     var editingVersion by remember { mutableStateOf<SystemUpdateVersionField?>(null) }
     AppList(padding, scroll, 28) {
+        item {
+            Group(tr("界面自定义", "界面自定义")) {
+                SharedViewArrowPreference(
+                    title = tr("sys_update_ui_title", "自定义系统更新界面"),
+                    summary = tr("sys_update_ui_entry_summary", "自定义系统更新界面样式（ColorOS / iOS / OneUI）与布局细节"),
+                    onClick = onOpenCustomUi,
+                )
+            }
+        }
         item {
             Group(tr("\u66f4\u65b0\u63a7\u5236", "\u66f4\u65b0\u63a7\u5236")) {
                 SwitchPreference(
