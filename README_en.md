@@ -65,11 +65,12 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 
 ### Lock screen, music, and wallpapers
 
-- Customize the lock-screen clock appearance, horizontal position, and depth effects. Import, preview, and apply TTF/OTF fonts, with an option to convert imported fonts to digits-only fonts. Imported fonts also appear in the lock-screen clock editor. “Clock Avoidance” adaptively stretches large clock digits around the wallpaper subject's contour and resolves depth conflicts.
+- Customize the lock-screen clock appearance, horizontal position, and depth effects. “Clock Avoidance” adaptively stretches large clock digits around the wallpaper subject's contour and resolves depth conflicts.
+- **Custom lock-screen clock fonts.** Import and preview local TTF or OTF fonts in the clock font library, or convert imported fonts to digits-only fonts. Select them from the font list in the always-on display and lock-screen editors.
 - Customize charging text, custom bottom text, bottom shortcuts, bottom gesture line (with material, width/height scaling, vertical offset, and unlock hint animation), fingerprint icon, and PIN entry appearance.
 - Configure the lock-screen editor background, template-count limit, lock-screen capsule, and face-unlock island; integrate AMap navigation with the lock-screen capsule.
 - Lock-screen widgets: arrange up to 2 rows and 8 slots (wide and tall variants span multiple slots), combining world clock, countdown, notes, activity rings, flashlight, weather, battery, sunrise/sunset, steps, alarms, schedules, and signature images. Reorder widgets, follow the clock bottom, adjust scale and vertical position, tune colors and materials, and tap to toggle the flashlight or ringer mode. Widgets automatically hide when entering the music-cover or lyrics lock screen and restore upon exit.
-- Use music-cover lock screens (including vinyl record style with rotation animation, tonearm, custom colors, and kept wallpaper with blur), a mini player, and full or compact lyrics; manage local lyrics in the lyrics library.
+- Use music covers, a mini player, and full or compact lyrics on the lock screen. The vinyl cover supports record rotation, a tonearm, custom colors, and keeping the wallpaper with blur. Compact lyrics work with any cover style. Manage local lyrics in the lyrics library.
 - Configure raster-effect live wallpapers and export the current home and lock-screen wallpapers.
 - Import, manage, preview, and activate HyperChanger depth-wallpaper packs.
 - Preserve soft-glass effects after applying global themes and remove OTA conversion restrictions on glass and overlay AOD clock materials.
