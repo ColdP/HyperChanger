@@ -335,6 +335,8 @@ private enum class PageId {
     SHADE_PRESETS,
     SOFT_GLASS_PARAMETERS,
     SOFT_GLASS_PRESETS,
+    HOME_LAUNCH_ANIMATION_PARAMETERS,
+    HOME_LAUNCH_ANIMATION_PRESETS,
     CLEAR_FROST_PARAMETERS,
     CLEAR_FROST_PRESETS,
     CAMERA_WATERMARKS,
@@ -380,6 +382,8 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.SHADE_PRESETS,
     PageId.SOFT_GLASS_PARAMETERS,
     PageId.SOFT_GLASS_PRESETS,
+    PageId.HOME_LAUNCH_ANIMATION_PARAMETERS,
+    PageId.HOME_LAUNCH_ANIMATION_PRESETS,
     PageId.CLEAR_FROST_PARAMETERS,
     PageId.CLEAR_FROST_PRESETS,
     PageId.GESTURE_HANDLE_STYLE -> R.drawable.hc_home_systemui_material
@@ -732,6 +736,8 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("歌词库", "歌词库", PageId.LYRIC_LIBRARY, ui),
         entry("softGlassParameters", "柔光玻璃参数", PageId.SOFT_GLASS_PARAMETERS, ui),
         entry("softGlassPresets", "柔光玻璃预设", PageId.SOFT_GLASS_PRESETS, ui),
+        entry("homeLaunchCurveAdvancedTitle", "动画曲线高级设置", PageId.HOME_LAUNCH_ANIMATION_PARAMETERS, ScopeApplication.DESKTOP),
+        entry("homeLaunchCurvePresetLibraryTitle", "动画曲线预设库", PageId.HOME_LAUNCH_ANIMATION_PRESETS, ScopeApplication.DESKTOP),
         entry("clearFrostTitle", "清透磨砂材质参数调整", PageId.CLEAR_FROST_PARAMETERS, ui),
         entry("clearFrostPresets", "清透磨砂材质预设", PageId.CLEAR_FROST_PRESETS, ui),
         entry("导航与通知预设", "导航与通知预设", PageId.SHADE_PRESETS, ui),
@@ -1456,6 +1462,7 @@ private fun Root(
                 musicStore.syncRemote(it)
                 HomeFolderBackgroundSettingsStore(context).syncRemote(it)
                 HomeFolderViewportSettingsStore(context).syncRemote(it)
+                HomeLaunchAnimationSettingsStore(context).syncRemote(it)
                 HomeGlassSettingsStore(context).syncRemote(it)
                 dockStore.syncRemote(it)
                 homeRecentsStore.syncRemote(it)
@@ -4755,6 +4762,14 @@ private fun Desktop(
             }
         }
         item {
+            Group(tr("homeLaunchMotionGroup", "应用启动与返回动效")) {
+                HomeLaunchAnimationPreference(
+                    openParameters = { openPage(PageId.HOME_LAUNCH_ANIMATION_PARAMETERS) },
+                    openPresets = { openPage(PageId.HOME_LAUNCH_ANIMATION_PRESETS) },
+                )
+            }
+        }
+        item {
             Group(tr("多任务", "多任务")) {
                 OverlayDropdownPreference(
                     title = tr("隐藏多任务界面的清除按钮", "隐藏多任务界面的清除按钮"),
@@ -6405,6 +6420,11 @@ private fun Detail(
         PageId.SHADE_PRESETS -> ShadePresets(settings, update, presetActions, back)
         PageId.SOFT_GLASS_PARAMETERS -> SoftGlassParametersPage(openPage, back)
         PageId.SOFT_GLASS_PRESETS -> SoftGlassPresetsPage(back)
+        PageId.HOME_LAUNCH_ANIMATION_PARAMETERS -> HomeLaunchAnimationParametersPage(
+            openPresets = { openPage(PageId.HOME_LAUNCH_ANIMATION_PRESETS) },
+            back = back,
+        )
+        PageId.HOME_LAUNCH_ANIMATION_PRESETS -> HomeLaunchAnimationPresetsPage(back)
         PageId.CLEAR_FROST_PARAMETERS -> ClearFrostParametersPage({ openPage(PageId.CLEAR_FROST_PRESETS) }, back)
         PageId.CLEAR_FROST_PRESETS -> ClearFrostPresetsPage(back)
         PageId.GESTURE_HANDLE_STYLE -> GestureHandleStylePage(back)
@@ -15691,7 +15711,7 @@ private fun openProjects() = listOf(
     OpenProject(
         tr("MIUIX", "MIUIX"),
         tr("miuixVersion", "0.9.5-rc03"),
-        tr("miuixAttribution", "提供 HyperOS 风格界面组件、偏好设置、图标与模糊效果，构成本模块设置界面的基础。感谢 MIUIX 作者与贡献者。"),
+        tr("miuixAttribution", "提供 HyperOS 风格界面组件、偏好设置、可变符号图标、模糊与玻璃材质组件，构成本模块设置界面的基础。感谢 MIUIX 作者与贡献者。"),
         "https://github.com/compose-miuix-ui/miuix",
     ),
     OpenProject(
@@ -15701,7 +15721,7 @@ private fun openProjects() = listOf(
     ),
     OpenProject("LSPosed API", "102", tr("LSPosed \u6a21\u5757 API \u4e0e\u670d\u52a1\u901a\u4fe1", "LSPosed \u6a21\u5757 API \u4e0e\u670d\u52a1\u901a\u4fe1"), "https://github.com/LSPosed/LSPosed"),
     OpenProject("Backdrop / AndroidLiquidGlass", "2.0.0", tr("\u6db2\u6001\u73bb\u7483\u6e32\u67d3\u4e0e\u5e95\u90e8\u5bfc\u822a\u4ea4\u4e92", "\u6db2\u6001\u73bb\u7483\u6e32\u67d3\u4e0e\u5e95\u90e8\u5bfc\u822a\u4ea4\u4e92"), "https://github.com/Kyant0/AndroidLiquidGlass"),
-    OpenProject("Compose Multiplatform", "1.11.x", tr("\u58f0\u660e\u5f0f\u754c\u9762\u3001\u5e03\u5c40\u4e0e\u52a8\u753b", "\u58f0\u660e\u5f0f\u754c\u9762\u3001\u5e03\u5c40\u4e0e\u52a8\u753b"), "https://github.com/JetBrains/compose-multiplatform"),
+    OpenProject("Compose Multiplatform", "1.13.0-rc01", tr("\u58f0\u660e\u5f0f\u754c\u9762\u3001\u5e03\u5c40\u4e0e\u52a8\u753b", "\u58f0\u660e\u5f0f\u754c\u9762\u3001\u5e03\u5c40\u4e0e\u52a8\u753b"), "https://github.com/JetBrains/compose-multiplatform"),
     OpenProject("AndroidX", tr("\u591a\u4e2a\u7ec4\u4ef6", "\u591a\u4e2a\u7ec4\u4ef6"), tr("Activity\u3001Lifecycle\u3001Core \u7b49 Android \u57fa\u7840\u5e93", "Activity\u3001Lifecycle\u3001Core \u7b49 Android \u57fa\u7840\u5e93"), "https://github.com/androidx/androidx"),
     OpenProject(tr("HyperMusicCover", "HyperMusicCover"), tr("hmcSnapshot", "源码快照 2026-10-30"), tr("hmcAttribution", "音乐锁屏、歌词与锁屏胶囊；保留旧通知中心实现"), "https://github.com/zyl6932/HyperMusicCover", tr("hmcLicense", "AGPL-3.0-only；部分代码为 Apache-2.0 / GPL-3.0")),
     OpenProject(

@@ -125,8 +125,8 @@ HyperChanger 是面向小米 HyperOS 4 的现代 Xposed 模块，通过配套应
 ### 应用底部导航
 
 - 支持 QQ、Apple Music、微博、小红书、小米商城、小米钱包、小米运动健康、瑞幸咖啡、腾讯会议、抖省省、美团、美团外卖、招商银行、微信、拼多多、京东、支付宝、Instagram、Pinterest、Reddit、X 和 GitHub，按应用选择样式、标签和颜色；未读提示等选项随适配能力提供。
-- 提供液态玻璃、HyperOS 贴边、HyperOS 悬浮和 HarmonyOS 悬浮四种样式。HyperOS 贴边液态玻璃为默认关闭的实验选项，确认后同时用于模块与目标应用。
-- 三种悬浮样式可逐应用独立缩放宽高（-100.00%～100.00%，精度 0.01%），设置垂直偏移和圆角（-96～0；0 为默认胶囊，-96 为直角）。背景及已有选中胶囊同步调整圆角；贴边样式隐藏缩放与圆角控制。
+- 提供液态玻璃、HyperOS 底部导航栏（基于 MIUIX `GlassNavigationBar` 悬浮玻璃胶囊与独立按钮）、HyperOS 悬浮和 HarmonyOS 悬浮样式。
+- 三种悬浮样式可逐应用独立缩放宽高（-100.00%～100.00%，精度 0.01%），设置垂直偏移和圆角（-96～0；0 为默认胶囊，-96 为直角）。背景及已有选中胶囊同步调整圆角。
 - 导航栏材质支持全局配方与单应用独立调整，包含模糊、不透明度、折射、高光和色散等参数；可预览并选择让模块导航栏同步使用全局配方。支持全局垂直偏移与单应用覆盖，以及小红书独立发布按钮、微信头像圆角和钱包标签筛选等专用选项。
 - 应用底部导航页支持列表与 iOS 风格网格视图切换；主列表仅展示已安装应用及其版本名称，未安装应用移至独立展示页，仅显示应用名与包名。
 - 支持停用指定应用的导航适配，并在独立列表恢复；提供 Reddit 独立创建按钮，完善 Reddit、拼多多导航栏滑动进出动画。
@@ -144,7 +144,7 @@ HyperChanger 是面向小米 HyperOS 4 的现代 Xposed 模块，通过配套应
 
 ### 模块应用、语言与更新
 
-- 基于 MIUIX（并结合 COUI 组件）的设置界面，支持 Hyper / Harmony / ColorOS 界面风格切换、浅色/深色/跟随系统、多种底部导航样式、全局无极 3D 倾斜共享过渡动画与预测性返回动画；可启用 Monet 取色与首页莫奈图标，并在系统配色、10 种内置主题和自定义颜色之间选择。
+- 基于 MIUIX（并结合 COUI 组件）的设置界面，支持 Hyper / Harmony / ColorOS 界面风格切换、Glass / HyperOS Glass 材质切换、浅色/深色/跟随系统、多种底部导航样式、全局无极 3D 倾斜共享过渡动画与预测性返回动画；可启用 Monet 取色与首页莫奈图标，并在系统配色、10 种内置主题和自定义颜色之间选择。
 - 通过悬浮玻璃搜索入口，按设置项名称、描述、关键词或应用包名搜索（带分类图标展示），直达具体设置页面；可选择是否在结果中包含模块自身设置。
 - 内置简体中文、英文和日文，支持语言包导入、导出与编辑。
 - 通过 JSON 或包含支持资源的 ZIP 导入、导出模块设置，导入前预览配置与资源，并在应用内管理需要重启的作用域应用。
@@ -332,7 +332,7 @@ HyperChanger 是社区开发的实验性模块，与小米无隶属或官方授�
 - 省电与电池、视频工具箱温控去除相关代码参考并适配自 [HyperCeiler](https://github.com/ReChronoRain/HyperCeiler)（多个版本 · AGPL-3.0 / MIT，Copyright 2023–2026 HyperCeiler Contributions）。具体文件遵循各自的许可声明，本次电池与视频工具箱适配源文件为 AGPL-3.0-or-later；详见 [NOTICE](NOTICE)，上游 MIT 声明见 [HyperCeiler-MIT.txt](app/src/main/assets/licenses/HyperCeiler-MIT.txt)。
 - 系统设置标题栏渐变模糊适配自 [HyperBackground 1.4.5-beta2](https://github.com/Solomonstery/HyperBackground)（MIT）；完整声明见 [HyperBackground-MIT.txt](app/src/main/assets/licenses/HyperBackground-MIT.txt)。
 - 小部件白名单、堆叠与玻璃背景兼容性实现适配自 HyperModifier（GPL-3.0）；完整声明见 [HyperModifier-GPL-3.0.txt](app/src/main/assets/licenses/HyperModifier-GPL-3.0.txt) 和 [NOTICE](NOTICE)。
-- 模块设置界面基于 [MIUIX 0.9.4](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）构建，使用其 HyperOS 风格界面组件、偏好设置、图标和模糊效果（`miuix-ui`、`miuix-preference`、`miuix-icons`、`miuix-blur`），并集成 COUI 组件支持 ColorOS 界面风格。感谢 MIUIX 作者与贡献者提供的界面基础；详见 [官方文档](https://compose-miuix-ui.github.io/miuix/) 和 [NOTICE](NOTICE)。
+- 模块设置界面基于 [MIUIX 0.9.5-rc03](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）构建，使用其 HyperOS 风格界面组件、偏好设置、可变符号图标、模糊与玻璃材质组件（`miuix-ui`、`miuix-preference`、`miuix-icons-symbol`、`miuix-blur`、`miuix-material`、`miuix-glass`），并集成 COUI 组件支持 ColorOS 界面风格。感谢 MIUIX 作者与贡献者提供的界面基础；详见 [官方文档](https://compose-miuix-ui.github.io/miuix/) 和 [NOTICE](NOTICE)。
 - 感谢 AndroidLiquidGlass / Backdrop 及其他依赖项目；更多信息见应用内开源代码声明。
 
 ## Star History

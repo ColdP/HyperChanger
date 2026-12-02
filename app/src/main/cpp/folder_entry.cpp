@@ -17,6 +17,7 @@ struct NativeApiEntries { uint32_t version; Hook hook_func; Unhook unhook_func; 
 void start_folder_spacing();
 void refresh_home_effects_on_load();
 void start_dock_native_reveal(Hook);
+void start_home_launch_tilt(Hook);
 
 namespace {
 void (*original_name)(const char *) = nullptr;
@@ -45,6 +46,7 @@ void start_in_child() {
         if (!hc_native_features_allowed()) return;
         start_folder_spacing();
         start_dock_native_reveal(reveal_hook);
+        start_home_launch_tilt(reveal_hook);
     }
 }
 void process_name(const char *name) {

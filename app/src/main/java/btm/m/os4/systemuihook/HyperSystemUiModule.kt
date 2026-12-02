@@ -490,6 +490,13 @@ class HyperSystemUiModule : XposedModule() {
             return runCatching { block(readFrameworkPreferences(prefs)) }.getOrDefault(false)
         }
 
+        // ---- Predictive back-to-home ----
+        runCatching {
+            PredictiveBackToHomeHook.install(this, loader, prefs)
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install predictive back-to-home hook", error)
+        }
+
         // ---- Small window ----
         runCatching {
             val cls = loadFrameworkClass(loader, miuiLoader, "com.android.server.wm.MiuiFreeFormStackDisplayStrategy")
@@ -1139,11 +1146,17 @@ class HyperSystemUiModule : XposedModule() {
         }
         if (param.packageName == "com.miui.home") {
             runCatching {
+                HomeLaunchAnimationHook.installLauncherTapTracker(this, param.defaultClassLoader)
+            }.onFailure { error ->
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install launcher tap tracker", error)
+            }
+            runCatching {
                 val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
                 syncHomeRecentsNativeConfig(
                     param, readHomeRecentsSettings(preferences), readHomeFolderSettings(preferences), readHomeMaterialSettings(preferences), readHomeNativeDockSettings(preferences), readHomeMultiSplitSettings(preferences), resolveHomeGlassNativeSettings(preferences), readWidgetSettings(preferences),
                     folderBackground = readHomeFolderBackground(preferences),
                     folderViewport = readHomeFolderViewport(preferences),
+                    launchAnimation = readHomeLaunchAnimationSettings(preferences),
                 )
             }.onFailure { error ->
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not sync native desktop recents config", error)
@@ -1324,6 +1337,11 @@ class HyperSystemUiModule : XposedModule() {
                             installFocusIslandWhitelistSystemUiHooks(param.defaultClassLoader, preferences)
                     }
                     if (param.packageName == SYSTEM_UI) {
+                        runCatching {
+                            HomeLaunchAnimationHook.install(this, param.defaultClassLoader, preferences)
+                        }.onFailure { error ->
+                            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install Home launch animation hook", error)
+                        }
                         notificationHooks.installNotificationRestrictions(param.defaultClassLoader, preferences)
                         notificationHooks.installNotificationTextHooks(param.defaultClassLoader, preferences)
                         notificationHooks.installNotificationStackBlurHooks(param.defaultClassLoader, preferences)

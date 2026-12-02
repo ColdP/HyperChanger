@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
+import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
@@ -20,12 +22,16 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
+import android.os.LocaleList
+import org.json.JSONArray
+import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.text.Collator
 import java.util.Locale
 import java.util.regex.Pattern
 import java.util.zip.ZipEntry
@@ -40,6 +46,7 @@ import kotlin.math.sin
 
 internal const val HOME_THEME_ICONS_PATH = "/data/system/theme/icons"
 internal const val HOME_THEME_ICONS_BACKUP_PATH = "/data/system/theme/icons.hc_backup"
+internal const val HOME_CUSTOMIZED_ICONS_DIR = "/data/system/theme_magic/customized_icons"
 internal const val HOME_DEFAULT_THEME_ICONS_PATH = "/product/media/theme/default/icons"
 internal const val HOME_PROVISION_THEME_ICONS_PATH = "/product/media/theme/provision/icons"
 internal const val HOME_LAUNCHER_PACKAGE = "com.miui.home"
@@ -103,8 +110,82 @@ internal data class HomeCustomIconsApplyResult(
 internal object HomeCustomIconEngine {
     private val componentPattern = Pattern.compile("ComponentInfo\\{([^/}]+)/([^}]+)\\}")
 
+    fun modulePreferredLocales(context: Context): LocaleList {
+        val prefs = context.applicationContext.getSharedPreferences("languages", Context.MODE_PRIVATE)
+        val selected = prefs.getString("selected", "system").orEmpty().ifBlank { "system" }
+        val tag = when (selected) {
+            "system" -> ""
+            "zh" -> "zh-Hans-CN,zh-CN,zh"
+            "en" -> "en-US,en"
+            "ja" -> "ja-JP,ja"
+            else -> runCatching {
+                val raw = prefs.getString("packs", null) ?: return@runCatching ""
+                val arr = JSONArray(raw)
+                var found = ""
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    if (obj.optString("name") == selected) {
+                        val packJson = obj.optString("json")
+                        found = runCatching { JSONObject(packJson).optString("locale") }.getOrDefault("")
+                        break
+                    }
+                }
+                found
+            }.getOrDefault("")
+        }
+        if (tag.isNotBlank()) {
+            val parsed = runCatching { LocaleList.forLanguageTags(tag) }.getOrNull()
+            if (parsed != null && !parsed.isEmpty) return parsed
+        }
+        return applicationLabelLocales(context)
+    }
+
+    private fun resolveLocalizedLabel(
+        context: Context,
+        ri: ResolveInfo,
+        locales: LocaleList,
+    ): String {
+        val ai = ri.activityInfo
+        val appInfo = ai?.applicationInfo
+        val pkg = ai?.packageName ?: appInfo?.packageName.orEmpty()
+        if (pkg.isBlank()) return ""
+
+        val labelRes = when {
+            ri.labelRes != 0 -> ri.labelRes
+            ai != null && ai.labelRes != 0 -> ai.labelRes
+            appInfo != null && appInfo.labelRes != 0 -> appInfo.labelRes
+            else -> 0
+        }
+        if (labelRes != 0) {
+            runCatching {
+                val pkgContext = context.createPackageContext(pkg, 0)
+                val config = Configuration(pkgContext.resources.configuration).apply {
+                    setLocales(locales)
+                }
+                pkgContext.createConfigurationContext(config).resources.getText(labelRes).toString().trim()
+            }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        if (appInfo != null) {
+            return localizedApplicationLabel(context, appInfo, locales)
+        }
+        return runCatching { ri.loadLabel(context.packageManager).toString().trim() }
+            .getOrNull()?.takeIf { it.isNotEmpty() } ?: pkg
+    }
+
+    fun resolveLocalizedAppLabel(context: Context, packageName: String, fallback: String = packageName): String {
+        val locales = modulePreferredLocales(context)
+        val appInfo = runCatching { context.packageManager.getApplicationInfo(packageName, 0) }.getOrNull()
+        if (appInfo != null) {
+            return localizedApplicationLabel(context, appInfo, locales).ifBlank { fallback.ifBlank { packageName } }
+        }
+        return fallback.ifBlank { packageName }
+    }
+
     fun queryLaunchableApps(context: Context): List<HomeLaunchableApp> {
         val pm = context.packageManager
+        val locales = modulePreferredLocales(context)
+        val primaryLocale = if (!locales.isEmpty) locales[0] else Locale.getDefault()
+        val collator = Collator.getInstance(primaryLocale)
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val resolved = pm.queryIntentActivities(intent, 0)
         val byPackage = LinkedHashMap<String, HomeLaunchableApp>()
@@ -112,7 +193,7 @@ internal object HomeCustomIconEngine {
             val ai = ri.activityInfo ?: continue
             val pkg = ai.packageName ?: continue
             if (byPackage.containsKey(pkg)) continue
-            val label = runCatching { ri.loadLabel(pm).toString() }.getOrNull().orEmpty().ifBlank { pkg }
+            val label = resolveLocalizedLabel(context, ri, locales).ifBlank { pkg }
             val flags = ai.applicationInfo?.flags ?: 0
             val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0
             byPackage[pkg] = HomeLaunchableApp(
@@ -123,14 +204,20 @@ internal object HomeCustomIconEngine {
             )
         }
         return byPackage.values.sortedWith(
-            compareBy<HomeLaunchableApp> { it.isSystemApp }
-                .thenBy { it.label.lowercase(Locale.getDefault()) }
-                .thenBy { it.packageName },
+            Comparator { a, b ->
+                val sysCmp = a.isSystemApp.compareTo(b.isSystemApp)
+                if (sysCmp != 0) return@Comparator sysCmp
+                val labelCmp = collator.compare(a.label, b.label)
+                if (labelCmp != 0) labelCmp else a.packageName.compareTo(b.packageName)
+            },
         )
     }
 
     fun queryInstalledIconPacks(context: Context): List<InstalledIconPack> {
         val pm = context.packageManager
+        val locales = modulePreferredLocales(context)
+        val primaryLocale = if (!locales.isEmpty) locales[0] else Locale.getDefault()
+        val collator = Collator.getInstance(primaryLocale)
         val found = LinkedHashMap<String, InstalledIconPack>()
         for (action in ICON_PACK_INTENT_ACTIONS) {
             val matches = runCatching {
@@ -140,7 +227,9 @@ internal object HomeCustomIconEngine {
                 val ai = ri.activityInfo ?: continue
                 val pkg = ai.packageName ?: continue
                 if (found.containsKey(pkg)) continue
-                val label = runCatching { ai.applicationInfo.loadLabel(pm).toString() }.getOrNull().orEmpty().ifBlank { pkg }
+                val label = ai.applicationInfo?.let { localizedApplicationLabel(context, it, locales) }
+                    ?.ifBlank { null }
+                    ?: resolveLocalizedLabel(context, ri, locales).ifBlank { pkg }
                 val iconBmp = runCatching {
                     drawableToBitmap(ai.applicationInfo.loadIcon(pm), 128)
                 }.getOrNull()
@@ -151,7 +240,7 @@ internal object HomeCustomIconEngine {
                 )
             }
         }
-        return found.values.sortedBy { it.label.lowercase(Locale.getDefault()) }
+        return found.values.sortedWith(Comparator { a, b -> collator.compare(a.label, b.label) })
     }
 
     fun loadIconPackCatalog(context: Context, packPackage: String): IconPackCatalog? {
@@ -252,11 +341,13 @@ internal object HomeCustomIconEngine {
     ): List<HomeCustomAppIconEntry> {
         if (!packEnabled || catalog == null) {
             return apps.map { entry ->
-                if (entry.selectionType == HomeIconSelectionType.ICON_PACK) {
+                // Preserve manually assigned per-app icon pack icons even when global icon pack is off.
+                if (entry.selectionType == HomeIconSelectionType.ICON_PACK && entry.packAutoSelected) {
                     val hasValidCustom = entry.selectedCustomImageId.isNotBlank() &&
                         entry.customImages.any { it.id == entry.selectedCustomImageId }
                     entry.copy(
                         selectionType = if (hasValidCustom) HomeIconSelectionType.CUSTOM_IMAGE else HomeIconSelectionType.SYSTEM,
+                        packAutoSelected = false,
                     )
                 } else {
                     entry
@@ -270,23 +361,25 @@ internal object HomeCustomIconEngine {
             if (matched != null) {
                 entry.copy(
                     selectionType = HomeIconSelectionType.ICON_PACK,
+                    selectedPackPackage = catalog.packageName,
                     selectedPackDrawable = matched,
+                    packAutoSelected = true,
                 )
-            } else if (entry.selectionType == HomeIconSelectionType.ICON_PACK) {
+            } else if (entry.selectionType == HomeIconSelectionType.ICON_PACK && entry.packAutoSelected) {
                 if (entry.selectedPackDrawable.isNotBlank() && entry.selectedPackDrawable in drawableSet) {
-                    entry
+                    entry.copy(selectedPackPackage = catalog.packageName)
                 } else {
                     val hasValidCustom = entry.selectedCustomImageId.isNotBlank() &&
                         entry.customImages.any { it.id == entry.selectedCustomImageId }
                     entry.copy(
                         selectionType = if (hasValidCustom) HomeIconSelectionType.CUSTOM_IMAGE else HomeIconSelectionType.SYSTEM,
+                        selectedPackPackage = "",
                         selectedPackDrawable = "",
+                        packAutoSelected = false,
                     )
                 }
             } else {
-                entry.copy(
-                    selectedPackDrawable = if (entry.selectedPackDrawable in drawableSet) entry.selectedPackDrawable else "",
-                )
+                entry
             }
         }
     }
@@ -608,17 +701,34 @@ internal object HomeCustomIconEngine {
     ): HomeCustomIconsApplyResult {
         ensureRootAvailable()
 
+        val catalogCache = HashMap<String, IconPackCatalog?>()
+        fun catalogFor(packPkg: String): IconPackCatalog? {
+            if (packPkg.isBlank()) return null
+            return catalogCache.getOrPut(packPkg) { loadIconPackCatalog(context, packPkg) }
+        }
         val catalog = if (settings.iconPackEnabled && settings.iconPackPackage.isNotBlank()) {
-            loadIconPackCatalog(context, settings.iconPackPackage)
+            catalogFor(settings.iconPackPackage)
         } else {
             null
         }
 
+        val pm = context.packageManager
+        val allResolved = pm.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+            0,
+        )
+        val activitiesByPkg = LinkedHashMap<String, LinkedHashSet<String>>()
+        for (ri in allResolved) {
+            val ai = ri.activityInfo ?: continue
+            val pkg = ai.packageName ?: continue
+            val act = ai.name.orEmpty()
+            val set = activitiesByPkg.getOrPut(pkg) { LinkedHashSet() }
+            if (act.isNotBlank()) set.add(act)
+        }
         val launchableApps = queryLaunchableApps(context)
-        val launchableByPkg = launchableApps.associateBy { it.packageName }
         val cardsByPkg = settings.apps.associateBy { it.packageName }
 
-        // Build complete target map: packageName -> activityName
+        // Build complete target map: packageName -> primary activityName
         val targets = LinkedHashMap<String, String>()
         launchableApps.forEach { targets[it.packageName] = it.activityName }
         settings.apps.forEach { entry ->
@@ -627,11 +737,14 @@ internal object HomeCustomIconEngine {
             } else if (entry.activityName.isNotBlank() && targets[entry.packageName].isNullOrBlank()) {
                 targets[entry.packageName] = entry.activityName
             }
+            if (entry.activityName.isNotBlank()) {
+                activitiesByPkg.getOrPut(entry.packageName) { LinkedHashSet() }.add(entry.activityName)
+            }
         }
 
         data class PreparedIcon(
             val packageName: String,
-            val activityName: String,
+            val activityNames: List<String>,
             val pngBytes: ByteArray,
             val nightPngBytes: ByteArray?,
             val fromCard: Boolean,
@@ -644,7 +757,7 @@ internal object HomeCustomIconEngine {
         var processed = 0
 
         val renderSize = settings.renderParams.outputSizePx
-        for ((pkg, activityName) in targets) {
+        for ((pkg, primaryActivity) in targets) {
             processed++
             onProgress(processed, totalTargets)
 
@@ -666,16 +779,18 @@ internal object HomeCustomIconEngine {
                         }
                     }
                     HomeIconSelectionType.ICON_PACK -> {
-                        if (settings.iconPackEnabled && settings.iconPackPackage.isNotBlank()) {
+                        val packPkg = card.selectedPackPackage.ifBlank { settings.iconPackPackage }
+                        if (packPkg.isNotBlank()) {
+                            val packCatalog = catalogFor(packPkg)
                             val drawableName = card.selectedPackDrawable.ifBlank {
-                                catalog?.resolveDrawable(
+                                packCatalog?.resolveDrawable(
                                     pkg,
-                                    card.activityName.ifBlank { activityName },
+                                    card.activityName.ifBlank { primaryActivity },
                                     settings.preferActivityMatch,
                                 ).orEmpty()
                             }
                             if (drawableName.isNotBlank()) {
-                                rawBitmap = loadPackBitmap(context, settings.iconPackPackage, drawableName, renderSize)
+                                rawBitmap = loadPackBitmap(context, packPkg, drawableName, renderSize)
                                 fromCard = rawBitmap != null
                                 fromPack = rawBitmap != null
                             }
@@ -683,7 +798,7 @@ internal object HomeCustomIconEngine {
                     }
                 }
             } else if (settings.iconPackEnabled && settings.iconPackScope == HomeIconPackScope.ALL_APPS && catalog != null) {
-                val drawableName = catalog.resolveDrawable(pkg, activityName, settings.preferActivityMatch)
+                val drawableName = catalog.resolveDrawable(pkg, primaryActivity, settings.preferActivityMatch)
                 if (!drawableName.isNullOrBlank()) {
                     rawBitmap = loadPackBitmap(context, settings.iconPackPackage, drawableName, renderSize)
                     fromPack = rawBitmap != null
@@ -717,13 +832,14 @@ internal object HomeCustomIconEngine {
             }
             rawBitmap.recycle()
 
-            val effectiveActivity = card?.activityName?.ifBlank { activityName }
-                ?: launchableByPkg[pkg]?.activityName
-                ?: activityName
+            val allActs = LinkedHashSet<String>()
+            if (!card?.activityName.isNullOrBlank()) allActs.add(card!!.activityName)
+            if (primaryActivity.isNotBlank()) allActs.add(primaryActivity)
+            activitiesByPkg[pkg]?.let { allActs.addAll(it) }
 
             prepared += PreparedIcon(
                 packageName = pkg,
-                activityName = effectiveActivity,
+                activityNames = allActs.toList(),
                 pngBytes = pngBytes,
                 nightPngBytes = nightBytes,
                 fromCard = fromCard,
@@ -738,27 +854,38 @@ internal object HomeCustomIconEngine {
 
         val overriddenKeys = HashSet<String>()
         val overriddenPkgs = HashSet<String>()
+        val iconKeysByItem = ArrayList<Pair<PreparedIcon, Set<String>>>(prepared.size)
         prepared.forEach { item ->
+            val keys = LinkedHashSet<String>()
             overriddenPkgs.add(item.packageName)
-            overriddenKeys.add(item.packageName)
-            if (item.activityName.isNotBlank()) {
-                val clsKey = themeClassEntryName(item.packageName, item.activityName)
-                overriddenKeys.add(clsKey)
+            keys.add(item.packageName)
+            item.activityNames.forEach { act ->
+                if (act.isNotBlank()) {
+                    keys.add(themeClassEntryName(item.packageName, act))
+                    keys.add("${item.packageName}#$act")
+                }
             }
+            overriddenKeys.addAll(keys)
+            iconKeysByItem += item to keys
         }
 
         val tempZip = File(context.cacheDir, "hc_home_icons_stage.zip")
+        val tempCustomDir = File(context.cacheDir, "hc_customized_icons_stage")
+        val tempBaseCopy = File(context.cacheDir, "hc_default_icons_copy.zip")
         try {
+            if (tempCustomDir.exists()) tempCustomDir.deleteRecursively()
+            tempCustomDir.mkdirs()
+
             val writtenNames = HashSet<String>()
+            val densityDirs = listOf("res/drawable-xxxhdpi", "res/drawable-xxhdpi", "res/drawable-xhdpi", "res/drawable")
+            val nightDensityDirs = listOf("nightmode/res/drawable-xxxhdpi", "nightmode/res/drawable-xxhdpi")
+
             ZipOutputStream(FileOutputStream(tempZip)).use { zip ->
                 if (settings.preserveDefaultTheme) {
-                    val defaultZipFile = listOf(
-                        File(HOME_DEFAULT_THEME_ICONS_PATH),
-                        File(HOME_PROVISION_THEME_ICONS_PATH),
-                    ).firstOrNull { it.isFile && it.canRead() }
-                    if (defaultZipFile != null) {
+                    val baseZipFile = resolveReadableBaseThemeZip(tempBaseCopy)
+                    if (baseZipFile != null) {
                         runCatching {
-                            ZipFile(defaultZipFile).use { baseZip ->
+                            ZipFile(baseZipFile).use { baseZip ->
                                 val entries = baseZip.entries()
                                 while (entries.hasMoreElements()) {
                                     val entry = entries.nextElement()
@@ -785,39 +912,50 @@ internal object HomeCustomIconEngine {
                     }
                 }
 
-                for (item in prepared) {
-                    val fileKeys = LinkedHashSet<String>()
-                    if (item.activityName.isNotBlank()) {
-                        fileKeys.add(themeClassEntryName(item.packageName, item.activityName))
-                    }
-                    fileKeys.add(item.packageName)
-
+                for ((item, fileKeys) in iconKeysByItem) {
                     for (key in fileKeys) {
-                        val dayPath = "res/drawable-xxhdpi/$key.png"
-                        if (writtenNames.add(dayPath)) {
-                            zip.putNextEntry(ZipEntry(dayPath))
-                            zip.write(item.pngBytes)
-                            zip.closeEntry()
-                        }
-                        if (item.nightPngBytes != null) {
-                            val nightPath = "nightmode/res/drawable-xxhdpi/$key.png"
-                            if (writtenNames.add(nightPath)) {
-                                zip.putNextEntry(ZipEntry(nightPath))
-                                zip.write(item.nightPngBytes)
+                        for (dir in densityDirs) {
+                            val dayPath = "$dir/$key.png"
+                            if (writtenNames.add(dayPath)) {
+                                zip.putNextEntry(ZipEntry(dayPath))
+                                zip.write(item.pngBytes)
                                 zip.closeEntry()
                             }
+                        }
+                        if (item.nightPngBytes != null) {
+                            for (dir in nightDensityDirs) {
+                                val nightPath = "$dir/$key.png"
+                                if (writtenNames.add(nightPath)) {
+                                    zip.putNextEntry(ZipEntry(nightPath))
+                                    zip.write(item.nightPngBytes)
+                                    zip.closeEntry()
+                                }
+                            }
+                        }
+                        // Also stage direct PNGs for /data/system/theme_magic/customized_icons/
+                        val directFile = File(tempCustomDir, "$key.png")
+                        if (!directFile.exists()) {
+                            directFile.writeBytes(item.pngBytes)
+                            directFile.setReadable(true, false)
                         }
                     }
                 }
             }
 
+            tempZip.setReadable(true, false)
+            tempCustomDir.setReadable(true, false)
+            tempCustomDir.setExecutable(true, false)
+
             installThemeIconsArchive(
                 archiveFile = tempZip,
+                customizedIconsStageDir = tempCustomDir,
                 clearCache = settings.clearLauncherCache,
                 restartLauncher = settings.autoRestartLauncher,
             )
         } finally {
             runCatching { tempZip.delete() }
+            runCatching { tempCustomDir.deleteRecursively() }
+            runCatching { tempBaseCopy.delete() }
         }
 
         return HomeCustomIconsApplyResult(
@@ -827,21 +965,57 @@ internal object HomeCustomIconEngine {
         )
     }
 
+    private fun resolveReadableBaseThemeZip(copyTarget: File): File? {
+        val direct = listOf(
+            File(HOME_DEFAULT_THEME_ICONS_PATH),
+            File(HOME_PROVISION_THEME_ICONS_PATH),
+        ).firstOrNull { it.isFile && it.canRead() && it.length() > 0L }
+        if (direct != null) return direct
+
+        // Fallback via root if SELinux/permissions prevent direct read of default theme archive.
+        val targetPath = copyTarget.absolutePath
+        val script =
+            "for p in '$HOME_THEME_ICONS_BACKUP_PATH' '$HOME_DEFAULT_THEME_ICONS_PATH' '$HOME_PROVISION_THEME_ICONS_PATH'; do " +
+                "if [ -f \"\$p\" ] && [ -s \"\$p\" ]; then cp -f \"\$p\" '$targetPath' && chmod 0644 '$targetPath' && exit 0; fi; " +
+                "done; exit 1"
+        val res = runSuCommand(script)
+        return if (res.exitCode == 0 && copyTarget.isFile && copyTarget.length() > 0L) copyTarget else null
+    }
+
     fun restoreSystemIcons(clearCache: Boolean, restartLauncher: Boolean) {
         ensureRootAvailable()
         val script = buildString {
             append("set -e; ")
+            if (restartLauncher) {
+                append("(am force-stop --user current $HOME_LAUNCHER_PACKAGE 2>/dev/null || am force-stop $HOME_LAUNCHER_PACKAGE 2>/dev/null || true); ")
+            }
             append("if [ -f '$HOME_THEME_ICONS_BACKUP_PATH' ]; then ")
             append("mv -f '$HOME_THEME_ICONS_BACKUP_PATH' '$HOME_THEME_ICONS_PATH'; ")
-            append("(chown system_theme:system_theme '$HOME_THEME_ICONS_PATH' 2>/dev/null || chown system:system '$HOME_THEME_ICONS_PATH' 2>/dev/null || true); ")
+            append("(chown system_theme:system_theme '$HOME_THEME_ICONS_PATH' 2>/dev/null || chown 9801:9801 '$HOME_THEME_ICONS_PATH' 2>/dev/null || chown system:system '$HOME_THEME_ICONS_PATH' 2>/dev/null || true); ")
             append("chmod 0644 '$HOME_THEME_ICONS_PATH'; ")
-            append("(restorecon '$HOME_THEME_ICONS_PATH' 2>/dev/null || true); ")
+            append("(chcon --reference=/data/system/theme '$HOME_THEME_ICONS_PATH' 2>/dev/null || chcon u:object_r:theme_data_file:s0 '$HOME_THEME_ICONS_PATH' 2>/dev/null || restorecon '$HOME_THEME_ICONS_PATH' 2>/dev/null || true); ")
             append("else rm -f '$HOME_THEME_ICONS_PATH'; fi; ")
+            // Restore / clean managed customized_icons entries
+            append("CDIR='$HOME_CUSTOMIZED_ICONS_DIR'; ")
+            append("if [ -f \"\$CDIR/.hc_manifest\" ]; then ")
+            append("while IFS= read -r fn; do ")
+            append("[ -n \"\$fn\" ] || continue; ")
+            append("rm -f \"\$CDIR/\$fn\"; ")
+            append("if [ -f \"\$CDIR/.hc_backup/\$fn\" ]; then ")
+            append("mv -f \"\$CDIR/.hc_backup/\$fn\" \"\$CDIR/\$fn\"; ")
+            append("(chown system_theme:system_theme \"\$CDIR/\$fn\" 2>/dev/null || chown 9801:9801 \"\$CDIR/\$fn\" 2>/dev/null || true); ")
+            append("chmod 0644 \"\$CDIR/\$fn\" 2>/dev/null || true; ")
+            append("(chcon u:object_r:theme_data_file:s0 \"\$CDIR/\$fn\" 2>/dev/null || restorecon \"\$CDIR/\$fn\" 2>/dev/null || true); ")
+            append("fi; ")
+            append("done < \"\$CDIR/.hc_manifest\"; ")
+            append("rm -rf \"\$CDIR/.hc_manifest\" \"\$CDIR/.hc_backup\"; ")
+            append("fi; ")
             if (clearCache) {
-                append("rm -rf /data/user/0/$HOME_LAUNCHER_PACKAGE/cache/* /data/user/0/$HOME_LAUNCHER_PACKAGE/code_cache/* 2>/dev/null || true; ")
+                append("rm -rf /data/user/0/$HOME_LAUNCHER_PACKAGE/cache/* /data/user/0/$HOME_LAUNCHER_PACKAGE/code_cache/* /data/user_de/0/$HOME_LAUNCHER_PACKAGE/cache/* /data/user_de/0/$HOME_LAUNCHER_PACKAGE/code_cache/* 2>/dev/null || true; ")
             }
             if (restartLauncher) {
-                append("am force-stop $HOME_LAUNCHER_PACKAGE; ")
+                append("(am force-stop --user current $HOME_LAUNCHER_PACKAGE 2>/dev/null || am force-stop $HOME_LAUNCHER_PACKAGE 2>/dev/null || true); ")
+                append("PIDS=\$(pidof $HOME_LAUNCHER_PACKAGE 2>/dev/null || true); [ -n \"\$PIDS\" ] && kill -15 \$PIDS 2>/dev/null || true; ")
             }
         }
         val result = runSuCommand(script)
@@ -874,7 +1048,10 @@ internal object HomeCustomIconEngine {
             return true
         }
         if (overrideDynamic) {
-            if (entryName.startsWith("fancy_icons/") || entryName.startsWith("layer_animating_icons/")) {
+            if (entryName.startsWith("fancy_icons/") ||
+                entryName.startsWith("layer_animating_icons/") ||
+                entryName.startsWith("maml_adaptive_icons/")
+            ) {
                 val remainder = entryName.substringAfter('/')
                 val folderOrFile = remainder.substringBefore('/').removeSuffix(".png")
                 if (folderOrFile in overriddenPkgs || folderOrFile in overriddenKeys) {
@@ -887,50 +1064,97 @@ internal object HomeCustomIconEngine {
             if (stem in overriddenKeys || stem in overriddenPkgs) {
                 return true
             }
+            if (overrideDynamic) {
+                // Also skip layered icon slices like <pkg>_0.png, <pkg>_1.png
+                val layerStem = stem.replace(Regex("_[0-9]+$"), "")
+                if (layerStem != stem && (layerStem in overriddenKeys || layerStem in overriddenPkgs)) {
+                    return true
+                }
+            }
         }
         return false
     }
 
     private fun installThemeIconsArchive(
         archiveFile: File,
+        customizedIconsStageDir: File,
         clearCache: Boolean,
         restartLauncher: Boolean,
     ) {
+        val expectedSize = archiveFile.length()
+        require(expectedSize > 22L) { "Generated icons archive is empty" }
         val tmpTarget = "$HOME_THEME_ICONS_PATH.hc_tmp"
+        val srcZipPath = archiveFile.absolutePath
+        val srcCustomDirPath = customizedIconsStageDir.absolutePath
+
         val script = buildString {
             append("set -e; ")
+            if (restartLauncher) {
+                append("(am force-stop --user current $HOME_LAUNCHER_PACKAGE 2>/dev/null || am force-stop $HOME_LAUNCHER_PACKAGE 2>/dev/null || true); ")
+            }
             append("mkdir -p /data/system/theme; ")
             append("if [ -f '$HOME_THEME_ICONS_PATH' ] && [ ! -f '$HOME_THEME_ICONS_BACKUP_PATH' ]; then ")
             append("cp -p '$HOME_THEME_ICONS_PATH' '$HOME_THEME_ICONS_BACKUP_PATH'; fi; ")
-            append("cat > '$tmpTarget'; ")
-            append("(chown system_theme:system_theme '$tmpTarget' 2>/dev/null || chown system:system '$tmpTarget' 2>/dev/null || true); ")
+            // Prefer direct copy from cache; fall back to stdin stream only if unreadable.
+            append("if [ -r '$srcZipPath' ]; then cp -f '$srcZipPath' '$tmpTarget'; else cat > '$tmpTarget'; fi; ")
+            append("ACTUAL=\$(wc -c < '$tmpTarget' | tr -d ' '); ")
+            append("if [ \"\$ACTUAL\" != '$expectedSize' ]; then rm -f '$tmpTarget'; echo \"Archive size mismatch: \$ACTUAL != $expectedSize\"; exit 2; fi; ")
+            append("(chown system_theme:system_theme '$tmpTarget' 2>/dev/null || chown 9801:9801 '$tmpTarget' 2>/dev/null || chown system:system '$tmpTarget' 2>/dev/null || true); ")
             append("chmod 0644 '$tmpTarget'; ")
             append("mv -f '$tmpTarget' '$HOME_THEME_ICONS_PATH'; ")
-            append("(restorecon '$HOME_THEME_ICONS_PATH' 2>/dev/null || true); ")
+            append("(chcon --reference=/data/system/theme '$HOME_THEME_ICONS_PATH' 2>/dev/null || chcon u:object_r:theme_data_file:s0 '$HOME_THEME_ICONS_PATH' 2>/dev/null || restorecon '$HOME_THEME_ICONS_PATH' 2>/dev/null || true); ")
+            append("touch '$HOME_THEME_ICONS_PATH' 2>/dev/null || true; ")
+
+            // Sync direct PNG overrides into /data/system/theme_magic/customized_icons/
+            append("CDIR='$HOME_CUSTOMIZED_ICONS_DIR'; ")
+            append("mkdir -p \"\$CDIR\"; ")
+            append("(chown system_theme:system_theme \"\$CDIR\" 2>/dev/null || chown 9801:9801 \"\$CDIR\" 2>/dev/null || true); ")
+            append("chmod 0775 \"\$CDIR\" 2>/dev/null || true; ")
+            append("(chcon u:object_r:theme_data_file:s0 \"\$CDIR\" 2>/dev/null || restorecon \"\$CDIR\" 2>/dev/null || true); ")
+            // Clean previously managed icons first (restoring backed up originals if present)
+            append("if [ -f \"\$CDIR/.hc_manifest\" ]; then ")
+            append("while IFS= read -r oldfn; do ")
+            append("[ -n \"\$oldfn\" ] || continue; ")
+            append("rm -f \"\$CDIR/\$oldfn\"; ")
+            append("if [ -f \"\$CDIR/.hc_backup/\$oldfn\" ]; then mv -f \"\$CDIR/.hc_backup/\$oldfn\" \"\$CDIR/\$oldfn\"; fi; ")
+            append("done < \"\$CDIR/.hc_manifest\"; ")
+            append("rm -f \"\$CDIR/.hc_manifest\"; ")
+            append("fi; ")
+            append("mkdir -p \"\$CDIR/.hc_backup\"; ")
+            append(": > \"\$CDIR/.hc_manifest\"; ")
+            append("if [ -d '$srcCustomDirPath' ]; then ")
+            append("for f in '$srcCustomDirPath'/*.png; do ")
+            append("[ -f \"\$f\" ] || continue; ")
+            append("bn=\$(basename \"\$f\"); ")
+            append("if [ -f \"\$CDIR/\$bn\" ] && [ ! -f \"\$CDIR/.hc_backup/\$bn\" ]; then cp -p \"\$CDIR/\$bn\" \"\$CDIR/.hc_backup/\$bn\" 2>/dev/null || true; fi; ")
+            append("cp -f \"\$f\" \"\$CDIR/\$bn\"; ")
+            append("(chown system_theme:system_theme \"\$CDIR/\$bn\" 2>/dev/null || chown 9801:9801 \"\$CDIR/\$bn\" 2>/dev/null || true); ")
+            append("chmod 0644 \"\$CDIR/\$bn\"; ")
+            append("(chcon --reference=\"\$CDIR\" \"\$CDIR/\$bn\" 2>/dev/null || chcon u:object_r:theme_data_file:s0 \"\$CDIR/\$bn\" 2>/dev/null || restorecon \"\$CDIR/\$bn\" 2>/dev/null || true); ")
+            append("echo \"\$bn\" >> \"\$CDIR/.hc_manifest\"; ")
+            append("done; ")
+            append("fi; ")
+
             if (clearCache) {
-                append("rm -rf /data/user/0/$HOME_LAUNCHER_PACKAGE/cache/* /data/user/0/$HOME_LAUNCHER_PACKAGE/code_cache/* 2>/dev/null || true; ")
+                append("rm -rf /data/user/0/$HOME_LAUNCHER_PACKAGE/cache/* /data/user/0/$HOME_LAUNCHER_PACKAGE/code_cache/* /data/user_de/0/$HOME_LAUNCHER_PACKAGE/cache/* /data/user_de/0/$HOME_LAUNCHER_PACKAGE/code_cache/* 2>/dev/null || true; ")
             }
             if (restartLauncher) {
-                append("am force-stop $HOME_LAUNCHER_PACKAGE; ")
+                append("(am force-stop --user current $HOME_LAUNCHER_PACKAGE 2>/dev/null || am force-stop $HOME_LAUNCHER_PACKAGE 2>/dev/null || true); ")
+                append("PIDS=\$(pidof $HOME_LAUNCHER_PACKAGE 2>/dev/null || true); [ -n \"\$PIDS\" ] && kill -15 \$PIDS 2>/dev/null || true; ")
             }
         }
-        val process = ProcessBuilder("su", "-c", script)
-            .redirectErrorStream(true)
-            .start()
-        try {
-            process.outputStream.use { out ->
-                archiveFile.inputStream().use { input ->
-                    input.copyTo(out)
-                }
-                out.flush()
+
+        val result = runSuCommand(script)
+        if (result.exitCode != 0) {
+            // Fallback with stdin stream if direct path was not accessible in su namespace.
+            val streamResult = runSuCommandWithStdin(script, archiveFile)
+            if (streamResult.exitCode != 0) {
+                error(
+                    streamResult.output.trim().ifBlank {
+                        result.output.trim().ifBlank { "Exit code ${streamResult.exitCode}" }
+                    },
+                )
             }
-        } catch (_: Exception) {
-            // Process may exit early on permission errors; capture stderr below.
-        }
-        val output = process.inputStream.bufferedReader().use { it.readText() }
-        val exitCode = process.waitFor()
-        if (exitCode != 0) {
-            error(output.trim().ifBlank { "Exit code $exitCode" })
         }
     }
 
@@ -941,10 +1165,40 @@ internal object HomeCustomIconEngine {
         }
     }
 
-    private fun runSuCommand(command: String): SuResult = runCatching {
+    private fun runSuCommand(command: String): SuResult {
+        val globalNs = runCatching {
+            val process = ProcessBuilder("su", "-M", "-c", command)
+                .redirectErrorStream(true)
+                .start()
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            val code = process.waitFor()
+            SuResult(code, output)
+        }.getOrNull()
+        if (globalNs != null && globalNs.exitCode == 0) return globalNs
+
+        return runCatching {
+            val process = ProcessBuilder("su", "-c", command)
+                .redirectErrorStream(true)
+                .start()
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            val code = process.waitFor()
+            SuResult(code, output)
+        }.getOrElse { error ->
+            globalNs ?: SuResult(-1, error.message ?: error.javaClass.simpleName)
+        }
+    }
+
+    private fun runSuCommandWithStdin(command: String, stdinFile: File): SuResult = runCatching {
         val process = ProcessBuilder("su", "-c", command)
             .redirectErrorStream(true)
             .start()
+        try {
+            process.outputStream.use { out ->
+                stdinFile.inputStream().use { input -> input.copyTo(out) }
+                out.flush()
+            }
+        } catch (_: Exception) {
+        }
         val output = process.inputStream.bufferedReader().use { it.readText() }
         val code = process.waitFor()
         SuResult(code, output)

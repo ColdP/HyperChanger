@@ -26,15 +26,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -42,11 +38,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kyant.shapes.RoundedCornerStyle
@@ -57,9 +54,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.AddCircle
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Hd
+import top.yukonga.miuix.kmp.icon.symbol.MoreCircle
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import btm.m.os4.systemuihook.InterfaceArrowPreference as ArrowPreference
 import btm.m.os4.systemuihook.InterfaceSwitchPreference as SwitchPreference
@@ -123,6 +124,7 @@ internal fun HomeCustomIconsPage(
     var packPickerTargetPkg by remember { mutableStateOf<String?>(null) }
     var uploadTargetPkg by remember { mutableStateOf<String?>(null) }
     var confirmRestore by remember { mutableStateOf(false) }
+    var pendingDeleteApp by remember { mutableStateOf<HomeCustomAppIconEntry?>(null) }
     var expandedOverridePkgs by remember { mutableStateOf(setOf<String>()) }
 
     // Keep state synchronized when returning from the Icon Pack Manager subpage.
@@ -382,7 +384,7 @@ internal fun HomeCustomIconsPage(
                                 title = tr("home_custom_icons_pack_enable", "启用图标包"),
                                 summary = tr(
                                     "home_custom_icons_pack_enable_summary",
-                                    "启用后，下方已自定义的应用若在图标包内将自动选择图标包图标",
+                                    "全局应用图标包并自动匹配下方卡片；关闭时仍可在单应用卡片或管理图标包中为单个应用选用图标包图标",
                                 ),
                                 checked = settings.iconPackEnabled,
                                 enabled = !busy,
@@ -484,18 +486,11 @@ internal fun HomeCustomIconsPage(
                         }
                     }
                     item(key = "custom_apps_header") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            SmallTitle(
-                                text = tr("home_custom_icons_cards_section", "自定义应用图标 (%d)").format(settings.apps.size),
-                                insideMargin = PaddingValues(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 4.dp),
-                                modifier = Modifier.weight(1f),
-                            )
-                            GlassDialogButton(
+                        Group(tr("home_custom_icons_cards_section", "自定义应用图标 (%d)").format(settings.apps.size)) {
+                            ArrowPreference(
+                                title = tr("home_custom_icons_add_app", "添加应用"),
+                                summary = tr("home_custom_icons_add_app_summary", "选择已安装的应用并创建独立图标卡片"),
+                                enabled = !busy,
                                 onClick = {
                                     showAddAppDialog = true
                                     if (!appsLoaded) {
@@ -507,14 +502,7 @@ internal fun HomeCustomIconsPage(
                                         }
                                     }
                                 },
-                                enabled = !busy,
-                                colors = ButtonDefaults.buttonColorsPrimary(),
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Text(tr("home_custom_icons_add_app", "添加应用"))
-                                }
-                            }
+                            )
                         }
                     }
                     if (settings.apps.isEmpty()) {
@@ -522,19 +510,15 @@ internal fun HomeCustomIconsPage(
                             Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(18.dp)) {
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    horizontalAlignment = Alignment.Start,
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Image,
-                                        contentDescription = null,
-                                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                        modifier = Modifier.size(30.dp),
-                                    )
                                     Text(
                                         text = tr("home_custom_icons_empty_cards", "还没有添加自定义图标的应用"),
                                         style = MiuixTheme.textStyles.body1,
                                         fontWeight = FontWeight.Medium,
+                                        textAlign = TextAlign.Start,
+                                        modifier = Modifier.fillMaxWidth(),
                                     )
                                     Text(
                                         text = tr(
@@ -543,6 +527,8 @@ internal fun HomeCustomIconsPage(
                                         ),
                                         style = MiuixTheme.textStyles.body2,
                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        textAlign = TextAlign.Start,
+                                        modifier = Modifier.fillMaxWidth(),
                                     )
                                 }
                             }
@@ -569,12 +555,14 @@ internal fun HomeCustomIconsPage(
                                         it.copy(selectionType = HomeIconSelectionType.SYSTEM)
                                     }
                                 },
-                                onSelectIconPack = { matchedDrawable ->
-                                    if (matchedDrawable.isNotBlank()) {
+                                onSelectIconPack = { packPkg, matchedDrawable ->
+                                    if (packPkg.isNotBlank() && matchedDrawable.isNotBlank()) {
                                         updateAppEntry(entry.packageName) {
                                             it.copy(
                                                 selectionType = HomeIconSelectionType.ICON_PACK,
+                                                selectedPackPackage = packPkg,
                                                 selectedPackDrawable = matchedDrawable,
+                                                packAutoSelected = false,
                                             )
                                         }
                                     } else {
@@ -627,11 +615,7 @@ internal fun HomeCustomIconsPage(
                                     }
                                 },
                                 onRemoveCard = {
-                                    entry.customImages.forEach { store.deleteAsset(it.id) }
-                                    expandedOverridePkgs = expandedOverridePkgs - entry.packageName
-                                    update { current ->
-                                        current.copy(apps = current.apps.filterNot { it.packageName == entry.packageName })
-                                    }
+                                    pendingDeleteApp = entry
                                 },
                             )
                         }
@@ -986,7 +970,9 @@ internal fun HomeCustomIconsPage(
                 activityName = app.activityName,
                 appLabel = app.label,
                 selectionType = if (matchedDrawable.isNotBlank()) HomeIconSelectionType.ICON_PACK else HomeIconSelectionType.SYSTEM,
+                selectedPackPackage = if (matchedDrawable.isNotBlank()) settings.iconPackPackage else "",
                 selectedPackDrawable = matchedDrawable,
+                packAutoSelected = matchedDrawable.isNotBlank(),
             )
             update { current ->
                 if (current.apps.any { it.packageName == app.packageName }) current
@@ -997,19 +983,22 @@ internal fun HomeCustomIconsPage(
         onDismiss = { showAddAppDialog = false },
     )
 
+    val pickerEntry = settings.apps.firstOrNull { it.packageName == packPickerTargetPkg }
     HomeIconPackDrawablePickerSheet(
         show = packPickerTargetPkg != null,
-        packPackage = settings.iconPackPackage,
-        packLabel = settings.iconPackLabel.ifBlank { settings.iconPackPackage },
-        catalog = activeCatalog,
-        onSelectDrawable = { drawableName ->
+        installedPacks = installedPacks,
+        initialPackPackage = pickerEntry?.selectedPackPackage?.ifBlank { settings.iconPackPackage }
+            ?: settings.iconPackPackage,
+        onSelectDrawable = { chosenPackPkg, drawableName ->
             val targetPkg = packPickerTargetPkg
             packPickerTargetPkg = null
             if (!targetPkg.isNullOrBlank()) {
                 updateAppEntry(targetPkg) {
                     it.copy(
                         selectionType = HomeIconSelectionType.ICON_PACK,
+                        selectedPackPackage = chosenPackPkg,
                         selectedPackDrawable = drawableName,
+                        packAutoSelected = false,
                     )
                 }
             }
@@ -1041,6 +1030,47 @@ internal fun HomeCustomIconsPage(
                 enabled = !busy,
                 colors = ButtonDefaults.buttonColorsPrimary(),
             ) { Text(tr("确认", "确认")) }
+        }
+    }
+
+    pendingDeleteApp?.let { target ->
+        val displayName = target.appLabel.ifBlank { target.packageName }
+        WindowDialog(show = true, onDismissRequest = { if (!busy) pendingDeleteApp = null }) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    tr("home_custom_icons_delete_card_title", "删除自定义应用"),
+                    style = MiuixTheme.textStyles.title3,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    tr("home_custom_icons_delete_card_confirm", "确定删除「%s」的自定义图标卡片及已上传的图片？").format(displayName),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    GlassDialogButton(
+                        onClick = { pendingDeleteApp = null },
+                        modifier = Modifier.weight(1f),
+                        enabled = !busy,
+                    ) { Text(tr("取消", "取消")) }
+                    GlassDialogButton(
+                        onClick = {
+                            target.customImages.forEach { store.deleteAsset(it.id) }
+                            expandedOverridePkgs = expandedOverridePkgs - target.packageName
+                            update { current ->
+                                current.copy(apps = current.apps.filterNot { it.packageName == target.packageName })
+                            }
+                            pendingDeleteApp = null
+                        },
+                        modifier = Modifier.weight(1f),
+                        enabled = !busy,
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                    ) { Text(tr("删除", "删除")) }
+                }
+            }
         }
     }
 }
@@ -1081,9 +1111,9 @@ private fun HomeCustomIconsStatusCard(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (usePackIcon) {
+                    if (usePackIcon && activePackIcon != null) {
                         Image(
-                            bitmap = activePackIcon!!.asImageBitmap(),
+                            bitmap = activePackIcon.asImageBitmap(),
                             contentDescription = settings.iconPackLabel,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,
@@ -1154,7 +1184,7 @@ private fun HomeCustomAppIconCard(
     overrideExpanded: Boolean,
     onToggleOverrideExpanded: () -> Unit,
     onSelectSystem: () -> Unit,
-    onSelectIconPack: (String) -> Unit,
+    onSelectIconPack: (packPackage: String, drawableName: String) -> Unit,
     onBrowseIconPack: () -> Unit,
     onSelectCustomImage: (String) -> Unit,
     onAddCustomImage: () -> Unit,
@@ -1163,9 +1193,16 @@ private fun HomeCustomAppIconCard(
     onRemoveCard: () -> Unit,
 ) {
     val context = LocalContext.current
-    val resolvedPackDrawable = remember(entry.selectedPackDrawable, catalog, entry.packageName, entry.activityName, settings.preferActivityMatch) {
+    val effectivePackPkg = remember(entry.selectedPackPackage, settings.iconPackPackage) {
+        entry.selectedPackPackage.ifBlank { settings.iconPackPackage }
+    }
+    val resolvedPackDrawable = remember(entry.selectedPackDrawable, catalog, entry.packageName, entry.activityName, settings.preferActivityMatch, effectivePackPkg, settings.iconPackPackage) {
         entry.selectedPackDrawable.ifBlank {
-            catalog?.resolveDrawable(entry.packageName, entry.activityName, settings.preferActivityMatch).orEmpty()
+            if (effectivePackPkg == settings.iconPackPackage) {
+                catalog?.resolveDrawable(entry.packageName, entry.activityName, settings.preferActivityMatch).orEmpty()
+            } else {
+                ""
+            }
         }
     }
 
@@ -1175,10 +1212,10 @@ private fun HomeCustomAppIconCard(
         }
     }
 
-    val packBitmap by produceState<Bitmap?>(null, settings.iconPackPackage, resolvedPackDrawable) {
-        value = if (settings.iconPackPackage.isNotBlank() && resolvedPackDrawable.isNotBlank()) {
+    val packBitmap by produceState<Bitmap?>(null, effectivePackPkg, resolvedPackDrawable) {
+        value = if (effectivePackPkg.isNotBlank() && resolvedPackDrawable.isNotBlank()) {
             withContext(Dispatchers.IO) {
-                HomeCustomIconEngine.loadPackBitmap(context, settings.iconPackPackage, resolvedPackDrawable, 144)
+                HomeCustomIconEngine.loadPackBitmap(context, effectivePackPkg, resolvedPackDrawable, 144)
             }
         } else {
             null
@@ -1189,9 +1226,8 @@ private fun HomeCustomAppIconCard(
         null,
         entry.selectionType,
         entry.selectedCustomImageId,
+        effectivePackPkg,
         resolvedPackDrawable,
-        settings.iconPackEnabled,
-        settings.iconPackPackage,
         settings.renderParams,
         entry.overrideParams,
         systemBitmap,
@@ -1201,8 +1237,8 @@ private fun HomeCustomAppIconCard(
             val raw: Bitmap? = when (entry.selectionType) {
                 HomeIconSelectionType.SYSTEM -> return@withContext systemBitmap
                 HomeIconSelectionType.ICON_PACK -> {
-                    if (settings.iconPackEnabled && settings.iconPackPackage.isNotBlank() && resolvedPackDrawable.isNotBlank()) {
-                        packBitmap ?: HomeCustomIconEngine.loadPackBitmap(context, settings.iconPackPackage, resolvedPackDrawable, 160)
+                    if (effectivePackPkg.isNotBlank() && resolvedPackDrawable.isNotBlank()) {
+                        packBitmap ?: HomeCustomIconEngine.loadPackBitmap(context, effectivePackPkg, resolvedPackDrawable, 160)
                     } else {
                         null
                     }
@@ -1228,7 +1264,11 @@ private fun HomeCustomAppIconCard(
         }
     }
 
-    val appTitle = entry.appLabel.ifBlank { entry.packageName }
+    val appTitle by produceState(entry.appLabel.ifBlank { entry.packageName }, entry.packageName, entry.appLabel) {
+        value = withContext(Dispatchers.IO) {
+            HomeCustomIconEngine.resolveLocalizedAppLabel(context, entry.packageName, entry.appLabel)
+        }
+    }
     val previewShape = remember { RoundedRectangle(14.dp, RoundedCornerStyle.Continuous) }
 
     Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(14.dp)) {
@@ -1305,7 +1345,7 @@ private fun HomeCustomAppIconCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Tune,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.MoreCircle),
                         contentDescription = tr("home_custom_icons_app_override_enable", "独立渲染参数"),
                         modifier = Modifier.size(18.dp),
                         tint = if (overrideExpanded || entry.overrideParams.enabled) {
@@ -1325,7 +1365,7 @@ private fun HomeCustomAppIconCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
                         contentDescription = tr("删除", "删除"),
                         modifier = Modifier.size(18.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -1349,7 +1389,7 @@ private fun HomeCustomAppIconCard(
                     )
                 }
 
-                if (settings.iconPackEnabled && settings.iconPackPackage.isNotBlank()) {
+                if (effectivePackPkg.isNotBlank() && (resolvedPackDrawable.isNotBlank() || settings.iconPackEnabled)) {
                     item(key = "pack_matched") {
                         IconOptionTile(
                             label = if (resolvedPackDrawable.isNotBlank()) {
@@ -1361,17 +1401,17 @@ private fun HomeCustomAppIconCard(
                             fallbackIcon = Icons.Rounded.Palette,
                             selected = entry.selectionType == HomeIconSelectionType.ICON_PACK,
                             enabled = !busy,
-                            onClick = { onSelectIconPack(resolvedPackDrawable) },
+                            onClick = { onSelectIconPack(effectivePackPkg, resolvedPackDrawable) },
                         )
                     }
-                    item(key = "pack_browse") {
-                        ActionIconTile(
-                            label = tr("home_custom_icons_tile_browse_pack", "换图标"),
-                            icon = Icons.Rounded.Apps,
-                            enabled = !busy,
-                            onClick = onBrowseIconPack,
-                        )
-                    }
+                }
+                item(key = "pack_browse") {
+                    ActionIconTile(
+                        label = tr("home_custom_icons_tile_browse_pack", "换图标"),
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Hd),
+                        enabled = !busy,
+                        onClick = onBrowseIconPack,
+                    )
                 }
 
                 items(entry.customImages, key = { it.id }) { asset ->
@@ -1394,7 +1434,7 @@ private fun HomeCustomAppIconCard(
                 item(key = "add_custom_image") {
                     ActionIconTile(
                         label = tr("home_custom_icons_tile_add", "新增"),
-                        icon = Icons.Rounded.AddPhotoAlternate,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.AddCircle),
                         enabled = !busy,
                         onClick = onAddCustomImage,
                     )
@@ -1632,7 +1672,7 @@ private fun IconOptionTile(
 @Composable
 private fun ActionIconTile(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    painter: Painter,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
@@ -1652,7 +1692,7 @@ private fun ActionIconTile(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = icon,
+                painter = painter,
                 contentDescription = label,
                 tint = MiuixTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp),
@@ -1683,10 +1723,11 @@ private fun HomeCustomIconsRenderPreviewCard(
                 store.loadAssetBitmap(firstCustom.selectedCustomImageId, 192)
             } else {
                 val firstPack = settings.apps.firstOrNull {
-                    settings.iconPackEnabled && it.selectionType == HomeIconSelectionType.ICON_PACK && it.selectedPackDrawable.isNotBlank()
+                    it.selectionType == HomeIconSelectionType.ICON_PACK && it.selectedPackDrawable.isNotBlank()
                 }
-                if (firstPack != null && settings.iconPackPackage.isNotBlank()) {
-                    HomeCustomIconEngine.loadPackBitmap(context, settings.iconPackPackage, firstPack.selectedPackDrawable, 192)
+                val firstPackPkg = firstPack?.selectedPackPackage?.ifBlank { settings.iconPackPackage }.orEmpty()
+                if (firstPack != null && firstPackPkg.isNotBlank()) {
+                    HomeCustomIconEngine.loadPackBitmap(context, firstPackPkg, firstPack.selectedPackDrawable, 192)
                 } else {
                     HomeCustomIconEngine.loadAppSystemBitmap(context, context.packageName, 192)
                 }

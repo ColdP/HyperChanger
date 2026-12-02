@@ -110,7 +110,9 @@ internal data class HomeCustomAppIconEntry(
     val appLabel: String = "",
     val selectionType: HomeIconSelectionType = HomeIconSelectionType.SYSTEM,
     val selectedCustomImageId: String = "",
+    val selectedPackPackage: String = "",
     val selectedPackDrawable: String = "",
+    val packAutoSelected: Boolean = false,
     val customImages: List<HomeCustomIconAsset> = emptyList(),
     val overrideParams: HomeIconAppOverride = HomeIconAppOverride(),
 )
@@ -271,7 +273,9 @@ internal fun encodeHomeCustomApps(apps: List<HomeCustomAppIconEntry>): String {
                 .put("appLabel", entry.appLabel)
                 .put("selectionType", entry.selectionType.id)
                 .put("selectedCustomImageId", entry.selectedCustomImageId)
+                .put("selectedPackPackage", entry.selectedPackPackage)
                 .put("selectedPackDrawable", entry.selectedPackDrawable)
+                .put("packAutoSelected", entry.packAutoSelected)
                 .put("customImages", imagesArray)
                 .put("overrideParams", overrideJson),
         )
@@ -329,7 +333,9 @@ internal fun decodeHomeCustomApps(raw: String?): List<HomeCustomAppIconEntry> {
                 appLabel = obj.optString("appLabel"),
                 selectionType = HomeIconSelectionType.fromId(obj.optString("selectionType")),
                 selectedCustomImageId = obj.optString("selectedCustomImageId"),
+                selectedPackPackage = obj.optString("selectedPackPackage"),
                 selectedPackDrawable = obj.optString("selectedPackDrawable"),
+                packAutoSelected = obj.optBoolean("packAutoSelected", false),
                 customImages = images,
                 overrideParams = overrideParams,
             )

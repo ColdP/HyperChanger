@@ -125,8 +125,8 @@ HyperChanger は、Xiaomi HyperOS 4 向けのモダンな Xposed モジュール
 ### アプリの下部ナビゲーション
 
 - QQ、Apple Music、Weibo、小紅書、Xiaomi ショップ、Mi Wallet、Mi Fitness、Luckin Coffee、Tencent Meeting、抖省省、美団、美団外売、招商銀行、WeChat、Pinduoduo、JD.com、Alipay、Instagram、Pinterest、Reddit、X、GitHub に対応しています。アプリごとにスタイル、ラベル、色を選択でき、未読表示などの設定は各アプリの対応状況によって異なります。
-- 液体ガラス、HyperOS の画面下端固定型、HyperOS のフローティング型、HarmonyOS のフローティング型から選べます。HyperOS の下端固定型に液体ガラスを適用する機能は、既定で無効の実験的な設定です。確認後、モジュールと対象アプリに適用されます。
-- 3 種類のフローティング型では、アプリごとに幅と高さを個別調整（-100.00%～100.00%、0.01% 単位）し、上下位置と角丸（-96～0）を変更できます。0 は標準のカプセル形状、-96 は直角です。背景と既存の選択カプセルの角丸を同じ割合で変更し、下端固定型では倍率と角丸の設定を非表示にします。
+- 液体ガラス、HyperOS 下部ナビゲーション（MIUIX `GlassNavigationBar` のフローティングガラスカプセルおよび独立ボタンを採用）、HyperOS フローティング型、HarmonyOS フローティング型から選べます。
+- 3 種類のフローティング型では、アプリごとに幅と高さを個別調整（-100.00%～100.00%、0.01% 単位）し、上下位置と角丸（-96～0）を変更できます。0 は標準のカプセル形状、-96 は直角です。背景と既存の選択カプセルの角丸を同じ割合で変更します。
 - ぼかし、不透明度、屈折、ハイライト、色分散などのマテリアルをグローバル設定またはアプリ別に調整し、プレビューできます。モジュールのナビゲーションにグローバル設定を適用することもできます。上下位置は全体設定とアプリ別の上書きに対応し、小紅書の独立投稿ボタン、WeChat のアバター角丸、Mi Wallet のタブ選択なども設定できます。
 - 一覧表示と iOS 風グリッド表示を切り替えられます。メイン一覧にはインストール済みアプリとバージョン名を表示し、未インストールのアプリは別の表示専用ページでアプリ名とパッケージ名のみを表示します。
 - 指定アプリのナビゲーション適用を無効にし、専用一覧から再び有効にできます。Reddit の独立作成ボタン、Reddit と Pinduoduo のナビゲーションバーのスライド表示・非表示にも対応しています。
@@ -144,7 +144,7 @@ HyperChanger は、Xiaomi HyperOS 4 向けのモダンな Xposed モジュール
 
 ### モジュールアプリ、言語、更新
 
-- MIUIX（および COUI コンポーネント）ベースの設定画面で、Hyper・Harmony・ColorOS のインターフェーススタイル切り替え、ライト・ダーク・システム連動テーマ、複数の下部ナビゲーション、全体的なシームレス 3D チルト遷移、予測型「戻る」アニメーションに対応しています。Monet の配色とホーム項目の Monet アイコンを有効にし、システム配色、10 種類の内蔵テーマ、カスタム色から選べます。
+- MIUIX（および COUI コンポーネント）ベースの設定画面で、Hyper・Harmony・ColorOS のインターフェーススタイル切り替え、Glass / HyperOS Glass マテリアル切り替え、ライト・ダーク・システム連動テーマ、複数の下部ナビゲーション、全体的なシームレス 3D チルト遷移、予測型「戻る」アニメーションに対応しています。Monet の配色とホーム項目の Monet アイコンを有効にし、システム配色、10 種類の内蔵テーマ、カスタム色から選べます。
 - フローティングガラスの検索ボタンから、設定名、説明、キーワード、アプリのパッケージ名で検索（カテゴリアイコン付きで表示）し、該当ページへ直接移動できます。モジュール自体の設定を検索結果に含めるかも選択できます。
 - 簡体字中国語、英語、日本語を内蔵し、言語パックのインポート、エクスポート、編集ができます。
 - モジュール設定を JSON または対応リソースを含む ZIP で入出力し、読み込み前に設定とリソースを確認できます。スコープ対象アプリの再起動も管理できます。
@@ -332,7 +332,7 @@ HyperChanger はコミュニティが開発する実験的なモジュールで�
 - 省電力とバッテリー、動画ツールボックスの温度制限解除に関するコードは [HyperCeiler](https://github.com/ReChronoRain/HyperCeiler)（複数のバージョン · AGPL-3.0 / MIT、Copyright 2023–2026 HyperCeiler Contributions）を参考に移植・調整しています。各ファイルにはそれぞれのライセンスが適用され、今回移植したバッテリーと動画ツールボックスの元ファイルは AGPL-3.0-or-later です。[NOTICE](NOTICE) と上流の MIT 表記 [HyperCeiler-MIT.txt](app/src/main/assets/licenses/HyperCeiler-MIT.txt) を参照してください。
 - システム設定タイトルバーのグラデーションぼかしは [HyperBackground 1.4.5-beta2](https://github.com/Solomonstery/HyperBackground)（MIT）から移植しています。全文は [HyperBackground-MIT.txt](app/src/main/assets/licenses/HyperBackground-MIT.txt) を参照してください。
 - ウィジェットのホワイトリスト、スタック、ガラス背景の互換対応は HyperModifier（GPL-3.0）から移植しています。詳細は [HyperModifier-GPL-3.0.txt](app/src/main/assets/licenses/HyperModifier-GPL-3.0.txt) および [NOTICE](NOTICE) を参照してください。
-- モジュールの設定画面は [MIUIX 0.9.4](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）を基盤に、HyperOS スタイルの UI コンポーネント、設定項目、アイコン、ぼかし効果（`miuix-ui`、`miuix-preference`、`miuix-icons`、`miuix-blur`）を使用し、ColorOS スタイル向けに COUI コンポーネントも統合しています。画面の基盤を提供する MIUIX の作者と貢献者に感謝します。[公式ドキュメント](https://compose-miuix-ui.github.io/miuix/) と [NOTICE](NOTICE) を参照してください。
+- モジュールの設定画面は [MIUIX 0.9.5-rc03](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）を基盤に、HyperOS スタイルの UI コンポーネント、設定項目、可変シンボルアイコン、ぼかし・マテリアル・ガラスコンポーネント（`miuix-ui`、`miuix-preference`、`miuix-icons-symbol`、`miuix-blur`、`miuix-material`、`miuix-glass`）を使用し、ColorOS スタイル向けに COUI コンポーネントも統合しています。画面の基盤を提供する MIUIX の作者と貢献者に感謝します。[公式ドキュメント](https://compose-miuix-ui.github.io/miuix/) と [NOTICE](NOTICE) を参照してください。
 - AndroidLiquidGlass / Backdrop、および各依存プロジェクトに感謝します。詳細はアプリ内のオープンソース表記を参照してください。
 
 ## Star History
