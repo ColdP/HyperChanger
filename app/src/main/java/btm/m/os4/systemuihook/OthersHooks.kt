@@ -57,6 +57,7 @@ internal class OthersHooks(
     private val rearMiniPlayerHooks by lazy { RearMiniPlayerHooks(module) }
     private val rearMusicWhitelistHooks by lazy { RearMusicWhitelistHooks(module, hookDeoptimized, logTag) }
     private val screenshotHooks by lazy { ScreenshotHooks(module, hookDeoptimized, logTag) }
+    private val miSmartCardHooks by lazy { MiSmartCardHooks(module, hookDeoptimized) }
     private val contactsDialerHooks by lazy { ContactsDialerHooks(module, hookDeoptimized, logTag) }
     private val portalHooks by lazy { PortalHooks(module, hookDeoptimized, logTag) }
     private val sidebarHooks by lazy { SidebarHooks(module, hookDeoptimized, logTag) }
@@ -126,6 +127,12 @@ internal class OthersHooks(
 
     fun installContactsDialerHooks(classLoader: ClassLoader, preferences: SharedPreferences) =
         contactsDialerHooks.install(classLoader, preferences)
+
+    fun installMiSmartCardHooks(classLoader: ClassLoader, preferences: SharedPreferences) =
+        miSmartCardHooks.install(classLoader, preferences)
+
+    fun installMiWalletCardHooks(classLoader: ClassLoader, preferences: SharedPreferences) =
+        miSmartCardHooks.installWallet(classLoader, preferences)
 
     fun installScreenshotHooks(classLoader: ClassLoader, preferences: SharedPreferences) =
         screenshotHooks.install(classLoader, preferences)

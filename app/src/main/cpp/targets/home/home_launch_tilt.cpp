@@ -44,6 +44,7 @@ using TxApplyFn = int (*)(void *tx, bool synchronous, bool one_way);
 
 using RefIncStrongFn = void (*)(const void *ref, const void *id);
 using RefDecStrongFn = void (*)(const void *ref, const void *id);
+using OnSfAnimStatusFn = void (*)(void *listener, int status, int anim_id);
 
 struct LaunchCurveConfig {
     bool enabled = false;
@@ -56,6 +57,8 @@ struct LaunchCurveConfig {
     float corner_scale = 1.20f;
     float max_duration_sec = 0.46f;
     float velocity_boost = 1.35f;
+    float display_w = 0.0f;
+    float display_h = 0.0f;
 };
 
 StartSfAnimFn g_orig_start_sf = nullptr;
@@ -69,6 +72,7 @@ TxApplyFn g_tx_apply = nullptr;
 
 RefIncStrongFn g_inc_strong = nullptr;
 RefDecStrongFn g_dec_strong = nullptr;
+OnSfAnimStatusFn g_orig_on_sf_status = nullptr;
 
 std::mutex g_init_mutex;
 std::mutex g_cfg_mutex;
@@ -77,6 +81,8 @@ std::atomic<int64_t> g_last_cfg_check_ms{0};
 std::atomic<uint64_t> g_start_calls{0};
 std::atomic<uint64_t> g_hw_rewrites{0};
 std::atomic<uint64_t> g_tilt_takeovers{0};
+std::atomic<float> g_display_w{0.0f};
+std::atomic<float> g_display_h{0.0f};
 LaunchCurveConfig g_cfg{};
 
 // --- Direct ELF64 .dynsym resolver via dl_iterate_phdr ---
@@ -357,9 +363,13 @@ LaunchCurveConfig load_curve_config_from_disk() {
     int max_dur_ms = 460;
     int vel_pct = 135;
 
-    if (std::sscanf(buf, "v2 %d %d %d %d %d %d %d %d %d",
+    int disp_w = 0;
+    int disp_h = 0;
+    const int parsed_fields = std::sscanf(buf, "v2 %d %d %d %d %d %d %d %d %d %d %d",
                     &tilt_flag, &sys_flag, &damping_x1000, &response_ms,
-                    &tilt_deg_x10, &tilt_env_x100, &corner_pct, &max_dur_ms, &vel_pct) == 9) {
+                    &tilt_deg_x10, &tilt_env_x100, &corner_pct, &max_dur_ms, &vel_pct,
+                    &disp_w, &disp_h);
+    if (parsed_fields >= 9) {
         cfg.enabled = true;
         cfg.tilt_enabled = (tilt_flag != 0);
         cfg.use_system_spring = (sys_flag != 0);
@@ -370,6 +380,10 @@ LaunchCurveConfig load_curve_config_from_disk() {
         cfg.corner_scale = std::clamp(static_cast<float>(corner_pct) / 100.0f, 0.20f, 2.50f);
         cfg.max_duration_sec = std::clamp(static_cast<float>(max_dur_ms) / 1000.0f, 0.24f, 1.40f);
         cfg.velocity_boost = std::clamp(static_cast<float>(vel_pct) / 100.0f, 0.50f, 2.20f);
+        if (parsed_fields >= 11 && disp_w >= 400 && disp_h >= 600) {
+            cfg.display_w = static_cast<float>(disp_w);
+            cfg.display_h = static_cast<float>(disp_h);
+        }
         return cfg;
     }
 
@@ -413,7 +427,9 @@ struct ParsedSfAnim {
     SpringProp alpha;
     SpringProp corner;
     bool has_valid_icon_dim = false;
+    float valid_icon_width = 0.0f;
     float valid_icon_height = 0.0f;
+    int tile_type = 0;
     int anim_type = 0;
     int anim_id = 0;
 };
@@ -483,6 +499,7 @@ bool parse_and_rewrite_sf_animation_params(void *raw_params, const LaunchCurveCo
 
     if (node == nullptr || map_size == 0 || map_size > 64) return false;
 
+    uint8_t *alpha_prop_ptr = nullptr;
     uint32_t visited = 0;
     while (node != nullptr && node != end_node && visited < 64) {
         ++visited;
@@ -500,18 +517,17 @@ bool parse_and_rewrite_sf_animation_params(void *raw_params, const LaunchCurveCo
             std::memcpy(&sp.response, prop_ptr + 0x24, sizeof(float));
 
             if (rewrite_in_place) {
-                if (!cfg.use_system_spring) {
+                if (!cfg.use_system_spring && key != "alpha") {
                     const float new_damping = cfg.damping;
-                    const float new_response = (key == "alpha")
-                        ? std::min(cfg.response_sec * 0.65f, 0.24f)
-                        : cfg.response_sec;
+                    const float new_response = cfg.response_sec;
                     std::memcpy(prop_ptr + 0x20, &new_damping, sizeof(float));
                     std::memcpy(prop_ptr + 0x24, &new_response, sizeof(float));
-                    if (std::fabs(cfg.velocity_boost - 1.0f) > 0.01f && key != "alpha") {
+                    if (std::fabs(cfg.velocity_boost - 1.0f) > 0.01f) {
                         const float delta = sp.end - sp.start;
                         const float new_vel = sp.velocity * cfg.velocity_boost +
                             (cfg.velocity_boost - 1.0f) * delta * 0.65f;
                         std::memcpy(prop_ptr + 0x1c, &new_vel, sizeof(float));
+                        sp.velocity = new_vel;
                     }
                 }
                 if (std::fabs(cfg.corner_scale - 1.0f) > 0.01f && is_corner_key(key)) {
@@ -526,10 +542,23 @@ bool parse_and_rewrite_sf_animation_params(void *raw_params, const LaunchCurveCo
             else if (key == "centerY") out.center_y = sp;
             else if (key == "width") out.width = sp;
             else if (key == "height") out.height = sp;
-            else if (key == "alpha") out.alpha = sp;
+            else if (key == "alpha") {
+                out.alpha = sp;
+                alpha_prop_ptr = prop_ptr;
+            }
             else if (key == "cornerTLX" || key == "radius") out.corner = sp;
         }
         node = rb_next(node, end_node);
+    }
+
+    // Restore clean native alpha spring timing (no artificial negative/overshoot alpha hacks),
+    // since BOTH app (animType == 2) and icon (animType == 1) layers now share an identical
+    // constant screen-space perspective depth and stay locked on the exact same 3D plane.
+    if (rewrite_in_place && alpha_prop_ptr != nullptr && out.width.present && !cfg.use_system_spring) {
+        const float a_damp = cfg.damping;
+        const float a_resp = std::min(cfg.response_sec * 0.65f, 0.24f);
+        std::memcpy(alpha_prop_ptr + 0x20, &a_damp, sizeof(float));
+        std::memcpy(alpha_prop_ptr + 0x24, &a_resp, sizeof(float));
     }
 
     // Inspect extra float map (+0x28) to identify icon layers (`validIconWidth`).
@@ -543,11 +572,14 @@ bool parse_and_rewrite_sf_animation_params(void *raw_params, const LaunchCurveCo
         while (fnode != nullptr && fnode != fend && fvisited < 64) {
             ++fvisited;
             const std::string_view key = read_libcxx_string(fnode + 0x20);
-            if (key == "validIconWidth" || key == "validIconHeight") {
+            if (key == "validIconWidth" || key == "validIconHeight" || key == "tileType") {
                 float val = 0.0f;
                 std::memcpy(&val, fnode + 0x38, sizeof(float));
-                if (val > 0.5f) {
+                if (key == "tileType") {
+                    out.tile_type = static_cast<int>(val);
+                } else if (val > 0.5f) {
                     out.has_valid_icon_dim = true;
+                    if (key == "validIconWidth") out.valid_icon_width = val;
                     if (key == "validIconHeight") out.valid_icon_height = val;
                 }
             }
@@ -565,10 +597,16 @@ struct ActiveAnim {
     int64_t start_ms = 0;
     float full_w = 1080.0f;
     float full_h = 2400.0f;
+    float display_w = 1080.0f;
+    float display_h = 2400.0f;
+    float icon_ref_w = 192.0f;
+    float icon_ref_h = 192.0f;
+    int tile_type = 0;
     bool is_open = true;
+    bool is_icon_layer = false; // animType == 1 (executeIconAnim) vs animType == 2 (executeAppAnim)
     float norm_x = 0.0f;
     float norm_y = 0.3f;
-    float space_depth = 2800.0f;
+    float screen_depth = 2500.0f; // constant screen-space perspective depth D_screen = space_depth * scaleY
 };
 
 std::mutex g_anim_mutex;
@@ -622,6 +660,11 @@ void reset_surface_rotation(void *tx_buf, void *raw_sc) {
         0.0f, 0.0f);
 }
 
+void restore_layer_state(void *tx_buf, const ActiveAnim &a) {
+    if (tx_buf == nullptr || a.raw_sc == nullptr) return;
+    reset_surface_rotation(tx_buf, a.raw_sc);
+}
+
 void apply_tilt_3d_frame(void *tx_buf, const ActiveAnim &a, float p, float t_sec, float response_sec, bool is_done) {
     if (tx_buf == nullptr || a.raw_sc == nullptr || g_tx_set_surface_rotation == nullptr) return;
     if (is_done || !a.curve.tilt_enabled || a.curve.tilt_max_rad <= 0.0001f) {
@@ -630,10 +673,10 @@ void apply_tilt_3d_frame(void *tx_buf, const ActiveAnim &a, float p, float t_sec
     }
 
     const float clamped_p = std::clamp(p, 0.0f, 1.0f);
+
     // On open: blend spring + time (0.45/0.55) so 3D tilt stays visible as the window expands.
-    // On exit: track spring progress tightly (0.75/0.25) so tilt finishes cleanly before the
-    // window collapses into the icon and never outlives the native SFAnimation.
-    const float hold_dur = std::clamp(response_sec * (a.is_open ? 1.20f : 0.95f), 0.22f, 0.54f);
+    // On exit: track spring progress cleanly so tilt finishes smoothly as the window lands.
+    const float hold_dur = std::clamp(response_sec * (a.is_open ? 1.20f : 0.90f), 0.22f, 0.54f);
     const float t_norm = std::clamp(t_sec / hold_dur, 0.0f, 1.0f);
     const float u = a.is_open
         ? std::clamp(0.45f * clamped_p + 0.55f * t_norm, 0.0f, 1.0f)
@@ -641,15 +684,22 @@ void apply_tilt_3d_frame(void *tx_buf, const ActiveAnim &a, float p, float t_sec
 
     const float raw_env = std::clamp(std::sin(kPi * std::pow(u, a.curve.tilt_power)), 0.0f, 1.0f);
     // Cubic Hermite smoothstep (3s^2 - 2s^3): wide plateau in the middle for vivid visibility,
-    // with C1 zero-slope takeoff and landing at u=0 and u=1 (eliminates 1-frame edge tearing/snaps).
+    // with C1 zero-slope takeoff and landing at u=0 and u=1 (eliminates 1-frame snaps).
     float envelope = raw_env * raw_env * (3.0f - 2.0f * raw_env);
 
-    // On exit, ramp in smoothly only after the window pulls ~10% clear of the screen edges so
-    // perspective projection never clips/tears a protruding full-screen border against viewport bounds.
+    // On exit, ease in only after clearing screen edges so full-screen borders never clip.
     if (!a.is_open) {
         const float edge_clear = std::clamp(clamped_p / 0.14f, 0.0f, 1.0f);
         envelope *= edge_clear * edge_clear * (3.0f - 2.0f * edge_clear);
     }
+
+    // Current animated width & height. Fade 3D tilt smoothly to 0 identically on BOTH layers
+    // below 22%..40% of full_h so tilt finishes cleanly before reaching small icon scale.
+    const float cur_w = std::max(40.0f, a.params.width.start + (a.params.width.end - a.params.width.start) * clamped_p);
+    const float cur_h = std::max(40.0f, a.params.height.start + (a.params.height.end - a.params.height.start) * clamped_p);
+    const float h_frac = cur_h / std::max(a.full_h, 1.0f);
+    const float size_fade = std::clamp((h_frac - 0.22f) / 0.18f, 0.0f, 1.0f);
+    envelope *= size_fade * size_fade * (3.0f - 2.0f * size_fade);
 
     if (envelope <= 0.0005f) {
         reset_surface_rotation(tx_buf, a.raw_sc);
@@ -657,12 +707,32 @@ void apply_tilt_3d_frame(void *tx_buf, const ActiveAnim &a, float p, float t_sec
     }
 
     const float dir = a.is_open ? 1.0f : -1.0f;
-    // Cap effective radians so even on a square icon (w == h) with simultaneous rot_x + rot_y,
-    // z_max / (0.85 * cur_h) <= 0.474 -> w' >= 0.526 (strictly free of w' -> 0 spikes).
-    const float eff_x = std::min(a.curve.tilt_max_rad * 1.25f, 0.45f);
-    const float eff_y = std::min(a.curve.tilt_max_rad * 1.05f, 0.38f);
+    // Cap effective angles and keep screen_depth >= 1.05 * display_h (~2780px) so even a 4x
+    // transient scaleY lag between worker and SurfaceFlinger stays strictly w' > 0.30 (zero spikes).
+    const float eff_x = std::min(a.curve.tilt_max_rad * 1.25f, 0.36f);
+    const float eff_y = std::min(a.curve.tilt_max_rad * 1.05f, 0.30f);
     const float rot_x = -dir * a.norm_y * envelope * eff_x;
     const float rot_y = dir * a.norm_x * envelope * eff_y;
+
+    // Exact scaleY equations verified statically in /system_ext/lib64/libsurfaceflinger.so:
+    //   - executeAppAnim  (@ 0x411558..0x411598 & 0x411690):
+    //       scaleX = scaleY = max(cur_w / display_w, cur_h / display_h)
+    //     (On portrait phones, cur_w / display_w exceeds cur_h / display_h by 8%..120% throughout
+    //      the morph; dividing by cur_h/display_h alone caused the 10%..25% bottom-edge peek!)
+    //   - executeIconAnim (@ 0x4106cc..0x4106f4 & 0x4108e0):
+    //       scaleX = scaleY = (tileType == 0) ? (cur_h / validIconHeight) : (cur_w / validIconWidth)
+    // Matching both formulas identically guarantees M[3][2] = -1 / screen_depth on BOTH layers.
+    float est_scale_y = 1.0f;
+    if (a.is_icon_layer) {
+        est_scale_y = (a.tile_type == 0)
+            ? std::max(0.10f, cur_h / std::max(a.icon_ref_h, 40.0f))
+            : std::max(0.10f, cur_w / std::max(a.icon_ref_w, 40.0f));
+    } else {
+        const float sx = cur_w / std::max(a.display_w, 100.0f);
+        const float sy = cur_h / std::max(a.display_h, 100.0f);
+        est_scale_y = std::max(0.06f, std::max(sx, sy));
+    }
+    const float dyn_space_depth = a.screen_depth / est_scale_y;
 
     void *sp_sc_storage = a.raw_sc;
     g_tx_set_surface_rotation(
@@ -670,7 +740,7 @@ void apply_tilt_3d_frame(void *tx_buf, const ActiveAnim &a, float p, float t_sec
         rot_x, rot_y, 0.0f,
         0.0f, 0.0f,
         0.0f, 0.0f, 0.0f,
-        45.0f, a.space_depth);
+        45.0f, dyn_space_depth);
 }
 
 void *anim_worker_thread(void *) {
@@ -697,7 +767,7 @@ void *anim_worker_thread(void *) {
                 const float p = eval_spring_curve(t_sec, d, r, v);
                 const float p_next = eval_spring_curve(t_sec + 0.008f, d, r, v);
                 const float effective_max_dur = std::max(it->curve.max_duration_sec, r * 1.65f);
-                const float hold_dur = std::clamp(r * (it->is_open ? 1.20f : 0.95f), 0.22f, 0.54f);
+                const float hold_dur = std::clamp(r * (it->is_open ? 1.20f : 0.90f), 0.22f, 0.54f);
                 const bool settled = (std::fabs(1.0f - p) < 0.002f && std::fabs(p_next - p) < 0.0012f && t_sec >= hold_dur);
                 const bool done = settled || (t_sec >= effective_max_dur);
                 apply_tilt_3d_frame(tx_buf, *it, done ? 1.0f : p, t_sec, r, done);
@@ -754,12 +824,55 @@ void cancel_active_for(void *tx, void *raw_sc) {
         }
     }
     if (!removed.empty()) {
-        reset_surface_rotation(tx, raw_sc);
         for (auto &r : removed) {
+            restore_layer_state(tx, r);
             if (g_dec_strong != nullptr && r.raw_sc != nullptr) {
                 g_dec_strong(r.raw_sc, &g_started);
             }
         }
+    }
+}
+
+void cancel_active_by_anim_id(int anim_id) {
+    if (anim_id <= 0) return;
+    std::vector<ActiveAnim> removed;
+    {
+        std::lock_guard<std::mutex> lock(g_anim_mutex);
+        auto it = g_active_anims.begin();
+        while (it != g_active_anims.end()) {
+            if (it->params.anim_id == anim_id) {
+                removed.push_back(*it);
+                it = g_active_anims.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    if (!removed.empty() && g_tx_ctor != nullptr && g_tx_clear != nullptr && g_tx_apply != nullptr) {
+        alignas(16) uint8_t tx_buf[1024]{};
+        g_tx_ctor(tx_buf);
+        for (auto &r : removed) {
+            restore_layer_state(tx_buf, r);
+        }
+        g_tx_apply(tx_buf, false, true);
+        g_tx_clear(tx_buf);
+    }
+    for (auto &r : removed) {
+        if (g_dec_strong != nullptr && r.raw_sc != nullptr) {
+            g_dec_strong(r.raw_sc, &g_started);
+        }
+    }
+}
+
+void hooked_on_sf_anim_status(void *listener, int status, int anim_id) {
+    // status == 0 is End in HyperOS 4 (verified statically in libapp_launcher.so @ 0x74c7a0).
+    // Immediately cancel and flatten 3D rotation when SF ends the animation so our async worker
+    // never applies a stale dyn_space_depth after SF resets scaleY to 1.0.
+    if (status == 0) {
+        cancel_active_by_anim_id(anim_id);
+    }
+    if (g_orig_on_sf_status != nullptr) {
+        g_orig_on_sf_status(listener, status, anim_id);
     }
 }
 
@@ -798,7 +911,10 @@ void *hooked_start_sf_animation(void *tx, const void *sp_sc, const void *sp_para
     void *result = g_orig_start_sf(tx, sp_sc, sp_params);
     g_hw_rewrites.fetch_add(1, std::memory_order_relaxed);
 
-    // Apply 3D perspective tilt to BOTH app and icon layers with matched (space_depth * scaleY).
+    // Apply constant screen-space perspective depth (dyn_space_depth = D_screen / est_scale_y)
+    // to BOTH app (animType == 2) and icon (animType == 1) layers so:
+    //   - Both layers share the exact same M[3][2] = -1 / D_screen (zero icon overhang), AND
+    //   - D_screen stays ~1750px even when cur_h shrinks to icon size (zero w'->0 spikes).
     const bool use_3d_tilt = is_app_or_icon_anim &&
         cfg.tilt_enabled && cfg.tilt_max_rad > 0.001f &&
         dw >= 120.0f && dh >= 120.0f &&
@@ -819,21 +935,34 @@ void *hooked_start_sf_animation(void *tx, const void *sp_sc, const void *sp_para
     anim.start_ms = monotonic_ms();
     anim.full_w = std::max(parsed.width.start, parsed.width.end);
     anim.full_h = std::max(parsed.height.start, parsed.height.end);
-    anim.is_open = is_open;
-    // Match (space_depth * scaleY) = 0.85 * cur_h identically across BOTH layers:
-    //   animType == 1 (icon): scaleY = cur_h / validIconHeight -> space_depth = 0.85 * validIconHeight
-    //   animType == 2 (app):  scaleY = cur_h / full_h          -> space_depth = 0.85 * full_h
-    // With K = 0.85 and capped eff_x/eff_y, w' stays >= 0.526 even on square icons (zero spikes)
-    // while keeping icon backdrop and app content locked to the exact same 3D perspective plane.
-    constexpr float kPerspectiveDepthRatio = 0.85f;
-    if (is_icon_layer) {
-        const float icon_ref_h = (parsed.valid_icon_height > 40.0f)
-            ? parsed.valid_icon_height
-            : std::min(parsed.height.start, parsed.height.end);
-        anim.space_depth = std::max(icon_ref_h, 100.0f) * kPerspectiveDepthRatio;
-    } else {
-        anim.space_depth = std::max(anim.full_h, 1600.0f) * kPerspectiveDepthRatio;
+    const float cfg_dw = (cfg.display_w >= 400.0f) ? cfg.display_w : anim.full_w;
+    const float cfg_dh = (cfg.display_h >= 600.0f) ? cfg.display_h : anim.full_h;
+    const float cand_dw = std::max(anim.full_w, cfg_dw);
+    const float cand_dh = std::max(anim.full_h, cfg_dh);
+    float prev_dw = g_display_w.load(std::memory_order_relaxed);
+    while (cand_dw > prev_dw &&
+           !g_display_w.compare_exchange_weak(prev_dw, cand_dw, std::memory_order_relaxed)) {
     }
+    float prev_dh = g_display_h.load(std::memory_order_relaxed);
+    while (cand_dh > prev_dh &&
+           !g_display_h.compare_exchange_weak(prev_dh, cand_dh, std::memory_order_relaxed)) {
+    }
+    // Use orientation-matched display dimensions (handles portrait & landscape cleanly).
+    const float short_side = std::min(g_display_w.load(std::memory_order_relaxed), g_display_h.load(std::memory_order_relaxed));
+    const float long_side = std::max(g_display_w.load(std::memory_order_relaxed), g_display_h.load(std::memory_order_relaxed));
+    const bool landscape = anim.full_w > anim.full_h;
+    anim.display_w = std::max(anim.full_w, landscape ? long_side : short_side);
+    anim.display_h = std::max(anim.full_h, landscape ? short_side : long_side);
+    anim.is_open = is_open;
+    anim.is_icon_layer = is_icon_layer;
+    anim.tile_type = parsed.tile_type;
+    anim.icon_ref_w = (parsed.valid_icon_width > 40.0f)
+        ? parsed.valid_icon_width
+        : std::min(parsed.width.start, parsed.width.end);
+    anim.icon_ref_h = (parsed.valid_icon_height > 40.0f)
+        ? parsed.valid_icon_height
+        : std::min(parsed.height.start, parsed.height.end);
+    anim.screen_depth = std::max(anim.display_h, 2000.0f) * 1.05f;
 
     const float icon_cx = anim.is_open ? parsed.center_x.start : parsed.center_x.end;
     const float icon_cy = anim.is_open ? parsed.center_y.start : parsed.center_y.end;
@@ -871,6 +1000,7 @@ void *hooked_start_sf_animation(void *tx, const void *sp_sc, const void *sp_para
                 anim.norm_y = existing.norm_y;
                 anim.params.width.damping = existing.params.width.damping;
                 anim.params.width.response = existing.params.width.response;
+                anim.params.height.velocity = existing.params.height.velocity;
                 break;
             }
         }
@@ -927,6 +1057,8 @@ void start_home_launch_tilt(HookFn hook_func) {
         "_ZN7android21SurfaceComposerClient11Transaction17adjustSFAnimationERKNS_2spINS_14SurfaceControlEEERKNS2_INS_3gui17SfAnimationParamsEEE");
     void *sym_stop = resolve_symbol(gui_elf,
         "_ZN7android21SurfaceComposerClient11Transaction15stopSFAnimationERKNS_2spINS_14SurfaceControlEEEi");
+    void *sym_on_status = resolve_symbol(gui_elf,
+        "_ZN7android19SFAnimationListener19onSFAnimationStatusEii");
 
     g_tx_ctor = reinterpret_cast<TxCtorFn>(resolve_symbol(gui_elf,
         "_ZN7android21SurfaceComposerClient11TransactionC1Ev"));
@@ -959,6 +1091,10 @@ void start_home_launch_tilt(HookFn hook_func) {
     if (sym_stop != nullptr) {
         hook_func(sym_stop, reinterpret_cast<void *>(hooked_stop_sf_animation),
             reinterpret_cast<void **>(&g_orig_stop_sf));
+    }
+    if (sym_on_status != nullptr) {
+        hook_func(sym_on_status, reinterpret_cast<void *>(hooked_on_sf_anim_status),
+            reinterpret_cast<void **>(&g_orig_on_sf_status));
     }
 
     g_started.store(true, std::memory_order_release);

@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.PorterDuff
 import android.graphics.Paint
+import android.graphics.Matrix
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.Shader
@@ -334,20 +335,44 @@ private data class SystemWeatherSnapshot(
 private data class LockscreenClockTarget(
     val clock: View,
     val container: View,
-    val timeContent: View?,
+    val timeLayers: List<ClockTimeLayer>,
     val dateContent: View?,
     val movementRoot: View,
 )
+
+private data class ClockTimeLayer(val view: View, val bounds: RectF)
+
+private data class ClockAvoidanceBounds(
+    val target: LockscreenClockTarget,
+    val bottom: Float,
+    val timeTop: Float?,
+    val timeBottom: Float?,
+)
+
+private class ClockViewSlots(val getter: java.lang.reflect.Method, val slots: Map<String, Any>) {
+    fun read(clock: View, name: String): View? {
+        val slot = slots[name] ?: return null
+        return runCatching { getter.invoke(clock, slot) as? View }.getOrNull()
+    }
+}
+
+private val clockViewSlots = object : ClassValue<ClockViewSlots?>() {
+    override fun computeValue(type: Class<*>): ClockViewSlots? = runCatching {
+        val slotType = Class.forName("com.miui.clock.module.ClockViewType", false, type.classLoader)
+        val slots = slotType.enumConstants.orEmpty().filterIsInstance<Enum<*>>().associateBy { it.name }
+        ClockViewSlots(type.getMethod("getIClockView", slotType), slots)
+    }.getOrNull()
+}
 
 /** The transform contributed by widget avoidance to a time-only clock layer. */
 private data class ClockScaleTransform(
     val previousScaleX: Float,
     val previousScaleY: Float,
-    val previousPivotY: Float,
+    val previousTranslationX: Float,
     val previousTranslationY: Float,
     val appliedScaleX: Float,
     val appliedScaleY: Float,
-    val appliedPivotY: Float,
+    val appliedTranslationX: Float,
     val appliedTranslationY: Float,
 )
 
@@ -2629,144 +2654,125 @@ internal class LockscreenWidgetController(
         return minOf(desiredTop, latestWidgetTop ?: desiredTop) - widget.top - pivotOffset
     }
 
-    /**
-     * MIUI's depth clock may split the visible hour and minute into a primary clock and a
-     * foreground-clock copy. Keep every active time layer clear of the widget, while preserving
-     * each layer's own gesture and AOD translation.
-     */
+    /** Keeps the primary and depth clock layers on the same scale and screen-space anchor. */
     private fun adjustClockForWidget(desiredBottom: Float): Float? {
-        // Read every frame from the OEM's unmodified geometry. This also restores clock layers
-        // that disappeared during a template/depth transition before resolving the new ones.
-        // Keep doing this during full-AOD transitions: SystemUI changes the underlying glyph
-        // geometry every frame, and mapping that live geometry avoids fighting or stepping over
-        // its own lockscreen/AOD interpolation.
+        // Read the live OEM geometry after removing the previous frame's widget transforms.
         restoreClockPosition()
-        val targets = findLockscreenClockTargets(host.rootView)
-            .filter { target ->
-                target.clock.isAttachedToWindow && isVisibleForNotificationAvoidance(target.clock)
+        val targets = findLockscreenClockTargets(host.rootView).mapNotNull { target ->
+            val rendered = target.clock.getRenderedClockContentRect()?.let {
+                target.clock.clockBoundsOnScreen(RectF(it))
             }
-        var lowestClockBottom: Float? = null
-        var remainingTranslation = 0f
-        val dateScaleOffsets = LinkedHashMap<View, Float>()
-        targets.forEach { target ->
-            val clockBottom = target.clockBottomOnScreen()
-                ?: target.timeContent?.takeIf { currentFollowClockBottom && it.isAttachedToWindow && it.height > 0 }
-                    ?.let { time ->
-                        val location = IntArray(2).also(time::getLocationOnScreen)
-                        location[1] + time.height * kotlin.math.abs(time.scaleY)
-                    }
-                ?: return@forEach
-            val overlap = (clockBottom - desiredBottom).coerceAtLeast(0f)
-            if (overlap <= 0f) {
-                lowestClockBottom = maxOf(lowestClockBottom ?: clockBottom, clockBottom)
-                return@forEach
-            }
+            val layers = target.timeLayers
+            val timeBottom = layers.maxOfOrNull { it.bounds.bottom }
+            val visibleBottom = rendered?.bottom ?: timeBottom
+            val clockBottom = target.clockBottomOnScreen(visibleBottom)
+                ?: return@mapNotNull null
+            ClockAvoidanceBounds(
+                target,
+                clockBottom,
+                if (layers.isEmpty()) null else rendered?.top ?: layers.minOf { it.bounds.top },
+                timeBottom?.let { minOf(it, clockBottom, rendered?.bottom ?: clockBottom) },
+            )
+        }
+        val lowestBottom = targets.maxOfOrNull { it.bottom } ?: return null
+        if (lowestBottom <= desiredBottom) return lowestBottom
 
-            var compressedBy = 0f
-            target.timeContent
-                ?.takeIf { it !== target.clock && it.isAttachedToWindow && it.height > 0 }
-                ?.let { timeContent ->
-                    val timeLocation = IntArray(2).also(timeContent::getLocationOnScreen)
-                    // Only the part of this layer above the reported visible clock bottom can
-                    // contribute to avoidance. mClockViewRect is especially important here for
-                    // all-in-one clocks whose root itself spans the full keyguard.
-                    val compressibleHeight = (clockBottom - timeLocation[1])
-                        .coerceIn(0f, timeContent.height * kotlin.math.abs(timeContent.scaleY))
-                    if (compressibleHeight > 0f) {
-                        val requestedFactor = 1f - overlap / compressibleHeight
-                        val factor = requestedFactor.coerceIn(MIN_CLOCK_AVOIDANCE_SCALE, 1f)
-                        if (factor < 1f) {
-                            val clockLocation = IntArray(2).also(target.clock::getLocationOnScreen)
-                            val glyphTop = target.clock.getRenderedClockContentRect()
-                                ?.let { clockLocation[1].toFloat() + it.top.toFloat() }
-                            val glyphTopOffset = glyphTop
-                                ?.let { (it - timeLocation[1].toFloat()).coerceAtLeast(0f) }
-                                ?: 0f
-                            applyClockScale(timeContent, factor)
-                            compressedBy = compressibleHeight * (1f - factor)
-                            target.dateContent
-                                ?.takeUnless { it === timeContent }
-                                ?.let { date ->
-                                    // Scaling around the time-group top also moves glyph ink
-                                    // above that top. Follow that real top-edge displacement,
-                                    // not the much larger amount removed from the bottom.
-                                    val offset = glyphTopOffset * (factor - 1f)
-                                    dateScaleOffsets[date] = minOf(dateScaleOffsets[date] ?: 0f, offset)
-                                }
-                        }
-                    }
-                }
-            remainingTranslation = minOf(remainingTranslation, -(overlap - compressedBy).coerceAtLeast(0f))
-            val fittedBottom = clockBottom - compressedBy
-            lowestClockBottom = maxOf(lowestClockBottom ?: fittedBottom, fittedBottom)
-        }
-        if (remainingTranslation != 0f || dateScaleOffsets.values.any { it != 0f }) {
-            // clock_animation_container is also driven by the OEM's AOD/unlock animator. Apply
-            // our remaining offset to its children instead: the date follows the time without
-            // moving the entire large-clock root or competing for the animator's property.
-            targets.forEach { target ->
-                val timeContent = target.timeContent
-                if (timeContent != null) {
-                    val scaleTransform = appliedClockAvoidanceScales[timeContent]
-                    if (scaleTransform != null) {
-                        timeContent.translationY += remainingTranslation
-                        appliedClockAvoidanceScales[timeContent] = scaleTransform.copy(
-                            appliedTranslationY = timeContent.translationY,
-                        )
-                    } else {
-                        applyClockTranslation(timeContent, remainingTranslation)
-                    }
-                }
-                val moveRoot = timeContent == null && (currentFollowClockBottom || target.dateContent == null)
-                target.dateContent
-                    ?.takeUnless { it === timeContent || (moveRoot && it.isDescendantOf(target.movementRoot)) }
-                    ?.let { date ->
-                        val offset = (dateScaleOffsets[date] ?: 0f) + remainingTranslation
-                        if (offset != 0f) applyClockTranslation(date, offset)
-                    }
-                if (moveRoot) {
-                    applyClockTranslation(target.movementRoot, remainingTranslation)
-                }
+        val layers = targets.flatMap { it.target.timeLayers }.distinctBy { it.view }
+        val anchorY = layers.minOfOrNull { it.bounds.top } ?: 0f
+        val scale = targets.minOf { bounds ->
+            val compressibleHeight = (bounds.timeBottom ?: anchorY) - anchorY
+            val overlap = bounds.bottom - desiredBottom
+            if (compressibleHeight > 0f && overlap > 0f) {
+                (1f - overlap / compressibleHeight).coerceIn(MIN_CLOCK_AVOIDANCE_SCALE, 1f)
+            } else {
+                1f
             }
         }
-        return lowestClockBottom?.plus(remainingTranslation)
+        // OEM notification bounds can include a gap after the rendered glyphs. Only the
+        // visible time extent contracts. Any remaining overlap needs a common translation.
+        val fittedBottom = targets.maxOf { bounds ->
+            val compressibleHeight = ((bounds.timeBottom ?: anchorY) - anchorY).coerceAtLeast(0f)
+            bounds.bottom - compressibleHeight * (1f - scale)
+        }
+        val translationY = (desiredBottom - fittedBottom).coerceAtMost(0f)
+        val anchorX = if (layers.size > 1) {
+            (layers.minOf { it.bounds.left } + layers.maxOf { it.bounds.right }) / 2f
+        } else {
+            null
+        }
+        layers.forEach { layer ->
+            if (scale < 1f) {
+                applyClockScale(layer.view, scale, anchorX, anchorY, translationY)
+            } else {
+                applyClockTranslation(layer.view, translationY)
+            }
+        }
+        targets.forEach { bounds ->
+            val target = bounds.target
+            val timeTopOffset = ((bounds.timeTop ?: anchorY) - anchorY).coerceAtLeast(0f) * (scale - 1f)
+            val moveRoot = target.timeLayers.isEmpty()
+            if (moveRoot) applyClockTranslation(target.movementRoot, translationY)
+            target.dateContent
+                ?.takeUnless { moveRoot && (it === target.movementRoot || it.isDescendantOf(target.movementRoot)) }
+                ?.let { applyClockTranslation(it, timeTopOffset + translationY) }
+        }
+        return fittedBottom + translationY
     }
 
     private fun applyClockTranslation(view: View, offset: Float) {
-        if (view in appliedClockAvoidanceOffsets) return
+        if (offset == 0f || view in appliedClockAvoidanceOffsets || view in appliedClockAvoidanceScales) return
         val previous = view.translationY
-        val applied = previous + offset
-        view.translationY = applied
-        appliedClockAvoidanceOffsets[view] = ClockTranslationTransform(
-            previousTranslationY = previous,
-            appliedTranslationY = applied,
+        val localOffset = view.clockOffsetInParent(0f, offset)[1]
+        view.translationY = previous + localOffset
+        appliedClockAvoidanceOffsets[view] = ClockTranslationTransform(previous, view.translationY)
+    }
+
+    private fun applyClockScale(time: View, factor: Float, anchorX: Float?, anchorY: Float, offsetY: Float) {
+        val pivot = floatArrayOf(time.pivotX, time.pivotY)
+        time.clockTransformToScreen().mapPoints(pivot)
+        val offset = time.clockOffsetInParent(
+            ((anchorX ?: pivot[0]) - pivot[0]) * (1f - factor),
+            (anchorY - pivot[1]) * (1f - factor) + offsetY,
+        )
+        val previousScaleX = time.scaleX
+        val previousScaleY = time.scaleY
+        val previousTranslationX = time.translationX
+        val previousTranslationY = time.translationY
+        // Keep the OEM pivots. Shift each pivot by the amount a common screen-space scale
+        // would move it so split digits preserve spacing under the widget transform.
+        time.translationX = previousTranslationX + offset[0]
+        time.translationY = previousTranslationY + offset[1]
+        time.scaleX = previousScaleX * factor
+        time.scaleY = previousScaleY * factor
+        appliedClockAvoidanceScales[time] = ClockScaleTransform(
+            previousScaleX, previousScaleY, previousTranslationX, previousTranslationY,
+            time.scaleX, time.scaleY, time.translationX, time.translationY,
         )
     }
 
-    /** Uniformly contracts the time layer, keeping its visual top fixed and the date unscaled. */
-    private fun applyClockScale(timeContent: View, factor: Float) {
-        if (timeContent in appliedClockAvoidanceScales) return
-        val previousScaleY = timeContent.scaleY
-        val previousScaleX = timeContent.scaleX
-        val previousPivotY = timeContent.pivotY
-        val previousTranslationY = timeContent.translationY
-        // Changing the pivot to the top would normally move a layer already scaled by the OEM.
-        // Compensate that existing transform so only the lower edge moves during avoidance.
-        val translationOffset = previousPivotY * (1f - previousScaleY)
-        timeContent.pivotY = 0f
-        timeContent.translationY = previousTranslationY + translationOffset
-        timeContent.scaleX = previousScaleX * factor
-        timeContent.scaleY = previousScaleY * factor
-        appliedClockAvoidanceScales[timeContent] = ClockScaleTransform(
-            previousScaleX = previousScaleX,
-            previousScaleY = previousScaleY,
-            previousPivotY = previousPivotY,
-            previousTranslationY = previousTranslationY,
-            appliedScaleX = timeContent.scaleX,
-            appliedScaleY = timeContent.scaleY,
-            appliedPivotY = timeContent.pivotY,
-            appliedTranslationY = timeContent.translationY,
-        )
+    private fun View.clockOffsetInParent(x: Float, y: Float): FloatArray {
+        val offset = floatArrayOf(x, y)
+        (parent as? View)?.let {
+            val inverse = Matrix()
+            it.transformMatrixToLocal(inverse)
+            inverse.mapVectors(offset)
+        }
+        return offset
+    }
+
+    private fun View.clockTransformToScreen(): Matrix {
+        val matrix = Matrix()
+        transformMatrixToGlobal(matrix)
+        val origin = FloatArray(2)
+        matrix.mapPoints(origin)
+        val location = IntArray(2).also(::getLocationOnScreen)
+        matrix.postTranslate(location[0] - origin[0], location[1] - origin[1])
+        return matrix
+    }
+
+    private fun View.clockBoundsOnScreen(bounds: RectF = RectF(0f, 0f, width.toFloat(), height.toFloat())): RectF {
+        clockTransformToScreen().mapRect(bounds)
+        return bounds
     }
 
     private fun restoreClockPosition() {
@@ -2782,8 +2788,8 @@ internal class LockscreenWidgetController(
             if (timeContent.translationY.approximatelyEquals(transform.appliedTranslationY)) {
                 timeContent.translationY = transform.previousTranslationY
             }
-            if (timeContent.pivotY.approximatelyEquals(transform.appliedPivotY)) {
-                timeContent.pivotY = transform.previousPivotY
+            if (timeContent.translationX.approximatelyEquals(transform.appliedTranslationX)) {
+                timeContent.translationX = transform.previousTranslationX
             }
         }
         appliedClockAvoidanceScales.clear()
@@ -2882,56 +2888,53 @@ internal class LockscreenWidgetController(
         return findViewByIdName(root, clockIds)
     }
 
-    /** Locates the large lock-screen template, excluding the status-bar's small clock. */
-    private fun findPrimaryLockscreenClock(root: View?): LockscreenClockTarget? {
-        if (root == null) return null
-        val container = findViewByClassName(root, "com.android.keyguard.clock.KeyguardClockContainer")
-        return container?.let { containerView ->
-            readMiuiClockView(containerView)?.let { clock ->
-                val timeContent = findClockTimeContent(clock)
-                val dateContent = findClockDateContent(clock, containerView)
-                LockscreenClockTarget(
-                    clock = clock,
-                    container = containerView,
-                    timeContent = timeContent,
-                    dateContent = dateContent,
-                    movementRoot = findClockMovementRoot(clock, timeContent, dateContent),
-                )
+    private fun findLockscreenClockTargets(root: View?): List<LockscreenClockTarget> {
+        if (root == null) return emptyList()
+        val primary = findViewByClassName(root, "com.android.keyguard.clock.KeyguardClockContainer")
+        val secondary = primary?.let { findViewField(it, arrayOf("mKeyguardSecondaryClockContainer")) }
+            ?: findViewByIdName(
+                root,
+                setOf("miui_keyguard_foreground_clock_container", "keyguard_foreground_clock_container"),
+            )
+        val primaryClock = primary?.let { readMiuiClockView(it, "mMiuiClockController") }
+        val secondaryClock = secondary?.let { container ->
+            primary?.let { readMiuiClockView(it, "mMiuiSecondaryClockController") }
+                ?.takeIf { it.isDescendantOf(container) }
+                ?: findVendorClockRoot(container)
+        }
+        return buildList {
+            if (primary != null && primaryClock != null && primaryClock.isDescendantOf(primary)) {
+                resolveClockTarget(primaryClock, primary)?.let(::add)
+            }
+            if (secondary != null && secondaryClock != null && secondaryClock !== primaryClock) {
+                resolveClockTarget(secondaryClock, secondary)?.let(::add)
             }
         }
     }
 
-    /**
-     * In depth mode, MIUI renders the portion in front of the subject in the normal clock
-     * container and the portion behind it in a separate foreground-clock container. Both roots
-     * can carry a text_area, so translating both also keeps the date and lunar date aligned with
-     * the visible time when the entire clock is behind the subject.
-     */
-    private fun findLockscreenClockTargets(root: View?): List<LockscreenClockTarget> {
-        if (root == null) return emptyList()
-        val targets = LinkedHashMap<View, LockscreenClockTarget>()
-        findPrimaryLockscreenClock(root)?.let { target -> targets[target.clock] = target }
-        findViewByIdName(
-            root,
-            setOf("miui_keyguard_foreground_clock_container", "keyguard_foreground_clock_container"),
-        )?.let { container ->
-            findVendorClockRoot(container)?.let { clock ->
-                val timeContent = findClockTimeContent(clock)
-                val dateContent = findClockDateContent(clock, container)
-                targets[clock] = LockscreenClockTarget(
-                    clock = clock,
-                    container = container,
-                    timeContent = timeContent,
-                    dateContent = dateContent,
-                    movementRoot = findClockMovementRoot(clock, timeContent, dateContent),
-                )
-            }
+    private fun resolveClockTarget(clock: View, container: View): LockscreenClockTarget? {
+        if (!isVisibleClockLayer(clock)) return null
+        val slots = clockViewSlots.get(clock.javaClass)
+        val metadata = listOf("TEXT_AREA", "NOTIFICATION_DATE", "FULL_DATE_WEEK", "FULL_DATE", "DATE", "WEEK")
+            .mapNotNull { slots?.read(clock, it) }
+            .filter { it.isDescendantOf(clock) }
+        val date = findClockDateContent(clock, container)
+            ?: metadata.firstOrNull(::isVisibleClockLayer)
+        val timeLayers = findClockTimeLayers(clock, slots, metadata + listOfNotNull(date))
+        val movementRoot = if (timeLayers.isEmpty()) {
+            findViewField(clock, arrayOf("mAnimationContainer"))
+                ?: findViewByIdName(clock, setOf("clock_animation_container"))
+                ?: clock
+        } else {
+            clock
         }
-        return targets.values.toList()
+        return LockscreenClockTarget(clock, container, timeLayers, date, movementRoot)
     }
 
     private fun findVendorClockRoot(root: View): View? {
-        if (root.javaClass.name.startsWith("com.miui.clock.")) return root
+        if (root.javaClass.name.startsWith("com.miui.clock.") && clockViewSlots.get(root.javaClass) != null) {
+            return root
+        }
         if (root is ViewGroup) {
             for (index in 0 until root.childCount) {
                 findVendorClockRoot(root.getChildAt(index))?.let { return it }
@@ -2940,27 +2943,45 @@ internal class LockscreenWidgetController(
         return null
     }
 
-    /**
-     * Finds a layer that contains the time glyphs but not the date above them. HyperOS' current
-     * all-in-one clocks expose mTimeGroup; classic and oversized templates expose mTimeView.
-     * Resource-name fallbacks keep this working when those private fields are renamed.
-     */
-    private fun findClockTimeContent(clock: View): View? {
-        val fieldNames = arrayOf("mTimeGroup", "mTimeView", "mTimeContainer")
-        fieldNames.forEach { fieldName ->
-            var type: Class<*>? = clock.javaClass
-            while (type != null) {
-                val value = runCatching {
-                    type.getDeclaredField(fieldName).apply { isAccessible = true }.get(clock) as? View
-                }.getOrNull()
-                if (value != null && value !== clock) return value
-                type = type.superclass
+    private fun findClockTimeLayers(clock: View, slots: ClockViewSlots?, metadata: List<View>): List<ClockTimeLayer> {
+        fun isTimeLayer(candidate: View): Boolean = candidate.isDescendantOf(clock) &&
+            isVisibleClockLayer(candidate) && (candidate !is TextView || candidate.length() > 0) &&
+            metadata.none { it === candidate || it.isDescendantOf(candidate) || candidate.isDescendantOf(it) }
+
+        val candidates = buildSet {
+            // Some templates expose a whole time group, while others publish each row or
+            // digit. Use the outermost time-only view for each branch of the hierarchy.
+            for (slot in listOf(
+                "TIME_GROUP", "FULL_TIME", "TIME_AREA", "TIME_AREA2", "FULL_HOUR", "FULL_MINUTE",
+                "FULL_COLON", "HOUR1", "HOUR2", "MIN1", "MIN2", "COLON1", "COLON2",
+            )) {
+                slots?.read(clock, slot)?.let(::add)
             }
+        }.filter(::isTimeLayer).ifEmpty {
+            buildSet {
+                findViewField(clock, arrayOf("mTimeGroup", "mTimeView", "mTimeContainer", "mTimeText"))?.let(::add)
+                findViewField(clock, arrayOf("mTimeView2"))?.let(::add)
+                findVisibleViewByIdName(
+                    clock, setOf("time_group", "time_view", "clock_time", "time_container", "current_time"),
+                )?.let(::add)
+                findVisibleViewByIdName(clock, setOf("local_time"))?.let(::add)
+                findVisibleViewByIdName(clock, setOf("resident_time"))?.let(::add)
+            }.filter(::isTimeLayer)
         }
-        return findViewByIdName(
-            clock,
-            setOf("time_group", "time_view", "clock_time", "time_container"),
-        )?.takeUnless { it === clock }
+        return candidates
+            .filter { candidate -> candidates.none { candidate.isDescendantOf(it) } }
+            .map { ClockTimeLayer(it, it.clockBoundsOnScreen()) }
+    }
+
+    private fun isVisibleClockLayer(view: View): Boolean {
+        if (!view.isAttachedToWindow || view.width <= 0 || view.height <= 0 ||
+            view.scaleX <= 0f || view.scaleY <= 0f || !view.isShown) return false
+        var ancestor: View? = view
+        while (ancestor != null) {
+            if (ancestor.alpha <= 0.01f) return false
+            ancestor = ancestor.parent as? View
+        }
+        return true
     }
 
     /** Finds the unscaled date line, including templates that place it beside mClockView. */
@@ -2980,18 +3001,6 @@ internal class LockscreenWidgetController(
             .firstOrNull()
     }
 
-    /** OEM root whose descendants include both the date line and the scalable time group. */
-    private fun findClockMovementRoot(clock: View, timeContent: View?, dateContent: View?): View {
-        findViewField(clock, arrayOf("mAnimationContainer"))?.let { return it }
-        findViewByIdName(clock, setOf("clock_animation_container"))?.let { return it }
-        if (timeContent != null && dateContent != null) {
-            lowestCommonViewAncestor(timeContent, dateContent)?.let { ancestor ->
-                if (ancestor.isDescendantOf(clock) || ancestor === clock) return ancestor
-            }
-        }
-        return clock
-    }
-
     private fun findViewField(root: View, fieldNames: Array<String>): View? {
         fieldNames.forEach { fieldName ->
             var type: Class<*>? = root.javaClass
@@ -3002,21 +3011,6 @@ internal class LockscreenWidgetController(
                 if (value != null) return value
                 type = type.superclass
             }
-        }
-        return null
-    }
-
-    private fun lowestCommonViewAncestor(first: View, second: View): View? {
-        val firstAncestors = LinkedHashSet<View>()
-        var current: View? = first
-        while (current != null) {
-            firstAncestors.add(current)
-            current = current.parent as? View
-        }
-        current = second
-        while (current != null) {
-            if (current in firstAncestors) return current
-            current = current.parent as? View
         }
         return null
     }
@@ -3055,8 +3049,8 @@ internal class LockscreenWidgetController(
         return null
     }
 
-    private fun readMiuiClockView(container: View): View? = runCatching {
-        val controllerField = container.javaClass.getDeclaredField("mMiuiClockController")
+    private fun readMiuiClockView(container: View, controllerName: String): View? = runCatching {
+        val controllerField = container.javaClass.getDeclaredField(controllerName)
         controllerField.isAccessible = true
         val controller = controllerField.get(container) ?: return@runCatching null
         val clockField = controller.javaClass.getDeclaredField("mClockView")
@@ -3074,31 +3068,18 @@ internal class LockscreenWidgetController(
             ?.takeIf { it > 0f }
     }.getOrNull()
 
-    private fun View.getRenderedClockContentBottom(): Float? = runCatching {
-        getRenderedClockContentRect()
-            ?.takeIf { !it.isEmpty }
-            ?.bottom
-            ?.toFloat()
-    }.getOrNull()
-
     private fun View.getRenderedClockContentRect(): Rect? = runCatching {
         (javaClass.getMethod("getMClockViewRect").invoke(this) as? Rect)
             ?.takeIf { !it.isEmpty }
     }.getOrNull()
 
-    private fun LockscreenClockTarget.clockBottomOnScreen(): Float? {
-        val candidateBottoms = buildList {
-            val containerLocation = IntArray(2).also(container::getLocationOnScreen)
-            container.getClockBottomForNotificationAvoidance()?.let { bottom ->
-                add(containerLocation[1] + bottom)
-            }
-            // All-in-one roots can be full-screen; mClockViewRect follows the rendered glyphs.
-            val clockLocation = IntArray(2).also(clock::getLocationOnScreen)
-            clock.getRenderedClockContentBottom()?.let { bottom ->
-                add(clockLocation[1] + bottom)
-            }
+    private fun LockscreenClockTarget.clockBottomOnScreen(visibleBottom: Float?): Float? {
+        val notificationBottom = container.getClockBottomForNotificationAvoidance()?.let { bottom ->
+            val point = floatArrayOf(0f, bottom)
+            container.clockTransformToScreen().mapPoints(point)
+            point[1]
         }
-        return candidateBottoms.maxOrNull()
+        return listOfNotNull(visibleBottom, notificationBottom).maxOrNull()
     }
 
     private fun dp(value: Float): Int = (value * context.resources.displayMetrics.density + .5f).toInt()

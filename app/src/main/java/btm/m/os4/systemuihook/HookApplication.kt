@@ -26,6 +26,8 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
                 AppInterfaceStyleSettings.sync(getSharedPreferences(REMOTE_PREFERENCE_GROUP, MODE_PRIVATE),
                     service.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
             }.onFailure { ModuleLog.w("AppInterfaceStyle", "Could not sync app interface style", it) }
+            runCatching { ModuleHomeIconStyleSettings.syncRemote(this, service) }
+                .onFailure { ModuleLog.w("ModuleHomeIconStyle", "Could not sync module home icon style", it) }
             runCatching {
                 AppGlassMaterialSettings.sync(getSharedPreferences(REMOTE_PREFERENCE_GROUP, MODE_PRIVATE),
                     service.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
@@ -78,8 +80,12 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
                 .onFailure { ModuleLog.w("HyperMusicCover", "Could not sync capsule behavior", it) }
             runCatching { MusicLockscreenSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("HyperMusicCover", "Could not sync music lockscreen master", it) }
+            runCatching { ScreenshotSettings.syncRemote(this, service) }
+                .onFailure { ModuleLog.w("Screenshot", "Could not sync screenshot settings", it) }
         }, "hc-remote-sync").start()
         Thread({
+            runCatching { MiSmartCardSettings(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("MiSmartCard", "Could not publish card faces", it) }
             runCatching { CameraWatermarkRemote.publish(this, service) }
                 .onFailure { ModuleLog.w("CameraWatermark", "Could not publish watermark library", it) }
             runCatching { CameraShutterRemote.publish(this, service) }

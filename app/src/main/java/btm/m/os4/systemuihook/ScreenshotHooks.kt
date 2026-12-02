@@ -2,9 +2,12 @@
 package btm.m.os4.systemuihook
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.net.Uri
+import android.view.Display
 import btm.m.os4.systemuihook.ModuleLog as Log
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import io.github.libxposed.api.XposedInterface.HookBuilder
@@ -13,7 +16,7 @@ import java.lang.reflect.Executable
 import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONObject
 
-/** Hooks the screenshot app's shell pipeline without modifying its private resource directory. */
+/** Hooks the screenshot app's display capture and rear-screen shell pipelines. */
 internal class ScreenshotHooks(
     private val module: XposedModule,
     private val hookDeoptimized: (Executable) -> HookBuilder,
@@ -21,8 +24,10 @@ internal class ScreenshotHooks(
 ) {
     private val context = AtomicReference<Context?>()
     private var installed = false
+    private var displayCaptureInstalled = false
 
-    fun install(classLoader: ClassLoader, preferences: android.content.SharedPreferences) {
+    fun install(classLoader: ClassLoader, preferences: SharedPreferences) {
+        installDisplayCapture(classLoader, preferences)
         if (installed) return
         runCatching {
             val provider = classLoader.loadClass("com.miui.gallery.editor.photo.screen.shell.backscreen.ShellResourceProvider")
@@ -69,6 +74,41 @@ internal class ScreenshotHooks(
             installed = true
             btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.INFO, logTag, "Installed screenshot shell asset hooks")
         }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.WARN, logTag, "Could not install screenshot shell hooks", it) }
+    }
+
+    @Synchronized
+    private fun installDisplayCapture(classLoader: ClassLoader, preferences: SharedPreferences) {
+        if (displayCaptureInstalled) return
+        runCatching {
+            val capture = classLoader.loadClass("com.miui.screenshot.core.util.DisplayCapture").getDeclaredMethod(
+                "captureDisplay",
+                Context::class.java,
+                Int::class.javaPrimitiveType,
+                Rect::class.java,
+                Array<String>::class.java,
+            )
+            hookDeoptimized(capture).setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("screenshot:hide-status-bar").intercept { chain ->
+                    if (chain.getArg(1) != Display.DEFAULT_DISPLAY) return@intercept chain.proceed()
+                    val options = ScreenshotSettings.read(preferences)
+                    if (!options.hideStatusBar) return@intercept chain.proceed()
+                    @Suppress("UNCHECKED_CAST")
+                    val excludedLayers = (chain.getArg(3) as Array<String>?) ?: emptyArray()
+                    var layers = excludedLayers
+                    if ("StatusBar" !in layers) layers += "StatusBar"
+                    // Use the same layer selector as SystemUI's screenshot blur capture.
+                    if (options.hideDynamicIsland && "DynamicIslandWindow#" !in layers) {
+                        layers += "DynamicIslandWindow#"
+                    }
+                    if (layers === excludedLayers) return@intercept chain.proceed()
+                    val args = chain.args.toTypedArray()
+                    args[3] = layers
+                    chain.proceed(args)
+                }
+            displayCaptureInstalled = true
+        }.onFailure {
+            HookModuleLogger.log(module, Log.WARN, logTag, "Could not install screenshot status bar hook", it)
+        }
     }
 
     private fun hasAnyCustom(prefs: android.content.SharedPreferences): Boolean =

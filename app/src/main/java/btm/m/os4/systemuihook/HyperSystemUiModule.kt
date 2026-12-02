@@ -1102,6 +1102,15 @@ class HyperSystemUiModule : XposedModule() {
             }
             return
         }
+        if (param.packageName == MI_SMART_CARD_PACKAGE) {
+            if (android.app.Application.getProcessName() != param.packageName) return
+            runCatching {
+                othersHooks.installMiSmartCardHooks(param.defaultClassLoader, getRemotePreferences(MiSmartCardSettings.REMOTE_GROUP))
+            }.onFailure { error ->
+                HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install Xiaomi Smart Card hooks", error)
+            }
+            return
+        }
         if (param.packageName == "com.miui.screenshot") {
             runCatching {
                 othersHooks.installScreenshotHooks(param.defaultClassLoader, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
@@ -1176,6 +1185,15 @@ class HyperSystemUiModule : XposedModule() {
             param.packageName == "com.jingdong.app.mall" || param.packageName == "com.eg.android.AlipayGphone"
         ) {
             othersHooks.installAppNavigation(param)
+            if (param.packageName == MI_WALLET_PACKAGE &&
+                runCatching { android.app.Application.getProcessName() == param.packageName }.getOrDefault(false)
+            ) {
+                runCatching {
+                    othersHooks.installMiWalletCardHooks(param.defaultClassLoader, getRemotePreferences(MiSmartCardSettings.REMOTE_GROUP))
+                }.onFailure { error ->
+                    HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install Xiaomi Wallet card hooks", error)
+                }
+            }
             return
         }
         if (param.packageName == "com.android.htmlviewer") {

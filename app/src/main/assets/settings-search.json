@@ -6559,6 +6559,33 @@
       false
     ]
   ],
+  "MI_SMART_CARD": [
+    [
+      "小米智能卡",
+      "小米智能卡",
+      false
+    ],
+    [
+      "smartCardLibrary",
+      "卡片预设库",
+      false
+    ],
+    [
+      "smartCardImport",
+      "导入卡面",
+      false
+    ],
+    [
+      "smartCardTransit",
+      "公交卡",
+      false
+    ],
+    [
+      "smartCardDoor",
+      "门禁卡",
+      false
+    ]
+  ],
   "OTHER": [
     [
       "其他",
@@ -6566,28 +6593,8 @@
       false
     ],
     [
-      "屏幕录制",
-      "屏幕录制",
-      false
-    ],
-    [
-      "添加更多帧率选项",
-      "添加更多帧率选项",
-      true
-    ],
-    [
-      "添加更多码率选项",
-      "添加更多码率选项",
-      true
-    ],
-    [
-      "自定义保存位置",
-      "自定义保存位置",
-      true
-    ],
-    [
-      "使用系统默认位置",
-      "使用系统默认位置",
+      "screenshotAndScreenRecording",
+      "截屏与录屏",
       false
     ],
     [
@@ -6674,6 +6681,63 @@
       "强制启用隔空投送",
       "强制启用隔空投送",
       true
+    ],
+    [
+      "取消",
+      "取消",
+      false
+    ],
+    [
+      "保存",
+      "保存",
+      false
+    ]
+  ],
+  "OTHER_SCREEN_RECORDER": [
+    [
+      "screenshotAndScreenRecording",
+      "截屏与录屏",
+      false
+    ],
+    [
+      "screenshotSectionTitle",
+      "截屏",
+      false
+    ],
+    [
+      "screenshotHideStatusBar",
+      "截图自动隐藏状态栏",
+      true
+    ],
+    [
+      "screenshotHideDynamicIsland",
+      "截图时同时隐藏超级岛",
+      true
+    ],
+    [
+      "屏幕录制",
+      "屏幕录制",
+      false
+    ],
+    [
+      "添加更多帧率选项",
+      "添加更多帧率选项",
+      true
+    ],
+    [
+      "添加更多码率选项",
+      "添加更多码率选项",
+      true
+    ],
+    [
+      "自定义保存位置",
+      "自定义保存位置",
+      true
+    ],
+    [
+      "使用系统默认位置",
+      "使用系统默认位置",
+      false
     ],
     [
       "录制的视频将保存到指定文件夹。需要重启屏幕录制应用后生效。",

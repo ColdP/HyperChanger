@@ -64,11 +64,12 @@ internal data class HomeLaunchAnimationSettings(
 
     fun resetCurveParameters() = copy(curve = HomeLaunchCurveParameters())
 
-    fun toNativeConfigPayload(): String {
+    fun toNativeConfigPayload(displayWidth: Int = 0, displayHeight: Int = 0): String {
         val c = curve.normalized()
         val tiltFlag = if (tiltEnabled) 1 else 0
         val sysFlag = if (c.useSystemSpring) 1 else 0
-        return "v2 $tiltFlag $sysFlag ${c.dampingPercent * 10} ${c.responseMs} ${c.tiltAngleTenths} ${c.tiltEnvelopePercent} ${c.cornerCompensationPercent} ${c.maxDurationMs} ${c.velocityBoostPercent}"
+        val base = "v2 $tiltFlag $sysFlag ${c.dampingPercent * 10} ${c.responseMs} ${c.tiltAngleTenths} ${c.tiltEnvelopePercent} ${c.cornerCompensationPercent} ${c.maxDurationMs} ${c.velocityBoostPercent}"
+        return if (displayWidth > 0 && displayHeight > 0) "$base $displayWidth $displayHeight" else base
     }
 }
 

@@ -332,6 +332,11 @@ internal fun AppNavigationPage(back: () -> Unit) {
                 }.toSet(),
                 restartEnabled = service != null,
                 restartScrollableList = true,
+                actions = {
+                    GridListToolbarButton(gridMode) {
+                        layoutStore.update(service, !layoutStore.gridMode)
+                    }
+                },
                 floatingToolbar = {
                     NavigationAppSearchField(searchQuery, onQueryChange = { searchQuery = it })
                 },

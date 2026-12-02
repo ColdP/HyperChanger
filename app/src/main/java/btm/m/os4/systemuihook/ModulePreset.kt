@@ -94,9 +94,12 @@ object ModulePresetCodec {
                 completeAppNavigationLayoutPreset(values)
                 completeModuleSearchPreset(values)
                 completeAppInterfaceStylePreset(values)
+                ModuleHomeIconStyleSettings.completePreset(values)
                 completeAppGlassMaterialPreset(values)
                 completeStackedMobileCornerPreset(values)
                 completeStatusBarSecondsPreset(values)
+                ScreenshotSettings.completePreset(values)
+                MiSmartCardSettings.completePreset(values)
                 completeStatusBarLeftIconsPreset(values)
                 completeCcTileLayoutPreset(values)
                 completeCcTileLayoutLandscapePreset(values)
@@ -192,6 +195,11 @@ object ModulePresetCodec {
                 zip.write(file.bytes)
                 zip.closeEntry()
             }
+            MiSmartCardSettings(context).backup()?.let { backup ->
+                zip.putNextEntry(ZipEntry(MODULE_PRESET_RESOURCE_ROOT + MI_SMART_CARD_BACKUP))
+                zip.write(backup)
+                zip.closeEntry()
+            }
         }
         return output.toByteArray()
     }
@@ -221,9 +229,12 @@ object ModulePresetCodec {
                 completeAppNavigationLayoutPreset(values)
                 completeModuleSearchPreset(values)
                 completeAppInterfaceStylePreset(values)
+                ModuleHomeIconStyleSettings.completePreset(values)
                 completeAppGlassMaterialPreset(values)
                 completeStackedMobileCornerPreset(values)
                 completeStatusBarSecondsPreset(values)
+                ScreenshotSettings.completePreset(values)
+                MiSmartCardSettings.completePreset(values)
                 completeStatusBarLeftIconsPreset(values)
                 completeCcTileLayoutPreset(values)
                 completeCcTileLayoutLandscapePreset(values)
@@ -313,8 +324,10 @@ object ModulePresetCodec {
         val entries = readZip(bytes)
         val preset = entries[MODULE_PRESET_JSON] ?: error("预设压缩包缺少配置文件")
         import(context, service, preset.toString(Charsets.UTF_8))
-        entries.filterKeys { it.startsWith(MODULE_PRESET_RESOURCE_ROOT) }
+        val cardBackupPath = MODULE_PRESET_RESOURCE_ROOT + MI_SMART_CARD_BACKUP
+        entries.filterKeys { it.startsWith(MODULE_PRESET_RESOURCE_ROOT) && it != cardBackupPath }
             .forEach { (path, value) -> restoreResource(context, path.removePrefix(MODULE_PRESET_RESOURCE_ROOT), value) }
+        entries[cardBackupPath]?.let { MiSmartCardSettings(context).restore(it, service) }
         JSONObject(preset.toString(Charsets.UTF_8)).optJSONObject("appearanceAssets")?.let { assets ->
             val allowed = (listOf(APPEARANCE_SLOT_AUDIO_LOGO, APPEARANCE_SLOT_CPU_ICON, APPEARANCE_SLOT_STYLE3_CPU_ICON, APPEARANCE_SLOT_STYLE3_CAMERA_BRAND) + COLOR_MODE_ASSET_SLOTS + COLOR_MODE_ASSET_SLOTS.flatMap { slot ->
                 listOf(colorModeAssetKey(slot, false), colorModeAssetKey(slot, true))
@@ -330,6 +343,7 @@ object ModulePresetCodec {
     }
 
     fun reset(context: Context, service: XposedService?) {
+        MiSmartCardSettings(context).reset(service)
         MODULE_PRESET_GROUPS.forEach { group ->
             context.getSharedPreferences(group, Context.MODE_PRIVATE).edit().clear().apply()
             service?.getRemotePreferences(group)?.edit()?.clear()?.apply()
@@ -355,9 +369,12 @@ object ModulePresetCodec {
                 completeAppNavigationLayoutPreset(values)
                 completeModuleSearchPreset(values)
                 completeAppInterfaceStylePreset(values)
+                ModuleHomeIconStyleSettings.completePreset(values)
                 completeAppGlassMaterialPreset(values)
                 completeStackedMobileCornerPreset(values)
                 completeStatusBarSecondsPreset(values)
+                ScreenshotSettings.completePreset(values)
+                MiSmartCardSettings.completePreset(values)
                 completeStatusBarLeftIconsPreset(values)
                 completeCcTileLayoutPreset(values)
                 completeCcTileLayoutLandscapePreset(values)

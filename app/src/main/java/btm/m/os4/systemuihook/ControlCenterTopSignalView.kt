@@ -21,6 +21,7 @@ import android.icu.lang.UProperty
 import android.icu.text.BreakIterator
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.provider.Settings
 import android.telephony.ServiceState
@@ -42,6 +43,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+
+private const val MAX_WIFI_SIGNAL_LEVEL = 3
 
 internal data class ControlCenterSignalSim(
     val slot: Int,
@@ -621,9 +624,7 @@ private object StatusBarSignalDrawableLoader {
     }
 
     fun loadWifi(context: Context, level: Int, tintColor: Int): LoadedStatusGlyph? {
-        // HyperOS stat_sys_wifi_signal_* uses 4 levels: 0..3.
-        val mapped = (level - 1).coerceIn(0, 3)
-        return loadSystemUiGlyph(context, "stat_sys_wifi_signal_$mapped", tintColor)
+        return loadSystemUiGlyph(context, "stat_sys_wifi_signal_$level", tintColor)
     }
 
     private fun loadSystemUiGlyph(context: Context, entryName: String, tintColor: Int): LoadedStatusGlyph? = runCatching {
@@ -1034,7 +1035,7 @@ private class IosWifiDrawable : Drawable() {
     private val oval = RectF()
     private var tintColor = Color.WHITE
     private var drawableAlpha = 255
-    private var level = 4
+    private var level = 0
 
     fun setTintColor(color: Int) {
         if (tintColor != color) {
@@ -1044,7 +1045,7 @@ private class IosWifiDrawable : Drawable() {
     }
 
     fun setSignalLevel(level: Int) {
-        val clamped = level.coerceIn(0, 4)
+        val clamped = level.coerceIn(0, MAX_WIFI_SIGNAL_LEVEL)
         if (this.level != clamped) {
             this.level = clamped
             invalidateSelf()
@@ -1076,7 +1077,7 @@ private class IosWifiDrawable : Drawable() {
         val sweepAngle = 86f
         for (i in 0 until 3) {
             val r = radii[i]
-            val lit = level >= (i + 2)
+            val lit = i < level
             arcPaint.color = baseColor or ((if (lit) activeAlpha else inactiveAlpha) shl 24)
             oval.set(cx - r, cy - r, cx + r, cy + r)
             canvas.drawArc(oval, startAngle, sweepAngle, false, arcPaint)
@@ -1163,6 +1164,17 @@ private class IosAirplaneDrawable : Drawable() {
  * CombinedHeaderController hierarchy with resilient framework fallbacks.
  */
 internal object ControlCenterSignalStateReader {
+    private val calculateMiuiWifiLevel by lazy {
+        runCatching {
+            Class.forName("android.net.wifi.MiuiWifiManager").getMethod(
+                "calculateSignalLevel",
+                Context::class.java,
+                Boolean::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            )
+        }.getOrNull()
+    }
+
     fun read(
         context: Context,
         carrierLayout: View?,
@@ -1199,7 +1211,8 @@ internal object ControlCenterSignalStateReader {
         val wifiStateEnabled = wifiState?.let { readInheritedField(it, "enabled") as? Boolean } ?: false
         val wifiStateConnected = wifiState?.let { readInheritedField(it, "connected") as? Boolean } ?: false
         val wifiStateDefault = wifiState?.let { readInheritedField(it, "isDefault") as? Boolean } ?: false
-        val wifiStateLevel = (wifiState?.let { readInheritedField(it, "level") as? Number })?.toInt() ?: -1
+        val wifiStateLevel = wifiState?.takeIf { wifiStateEnabled && wifiStateConnected }
+            ?.let { readInheritedField(it, "level") as? Number }?.toInt()
 
         val activeWifiCaps = readActiveWifiCapabilities(context)
         val wifiIsDefault = (defaultWifi == true) || wifiStateDefault || (activeWifiCaps != null)
@@ -1293,30 +1306,37 @@ internal object ControlCenterSignalStateReader {
     private fun resolveWifiLevel(
         context: Context,
         connected: Boolean,
-        stateLevel: Int,
+        stateLevel: Int?,
         caps: NetworkCapabilities?,
     ): Int {
         if (!connected) return 0
-        if (stateLevel in 1..4) return stateLevel
-        val rssi = runCatching {
-            val fromCaps = caps?.signalStrength
-            if (fromCaps != null && fromCaps != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED) {
-                fromCaps
-            } else {
-                @Suppress("DEPRECATION")
-                context.getSystemService(WifiManager::class.java)?.connectionInfo?.rssi
-            }
-        }.getOrNull()
-        if (rssi != null && rssi > -127 && rssi < 0) {
-            return when {
-                rssi >= -55 -> 4
-                rssi >= -67 -> 3
-                rssi >= -78 -> 2
-                rssi >= -88 -> 1
-                else -> 1
-            }
+        if (stateLevel != null && stateLevel >= 0) {
+            return stateLevel.coerceAtMost(MAX_WIFI_SIGNAL_LEVEL)
         }
-        return if (stateLevel == 0) 4 else stateLevel.coerceIn(1, 4)
+
+        val wifiInfo = caps?.transportInfo as? WifiInfo ?: runCatching {
+            @Suppress("DEPRECATION")
+            context.getSystemService(WifiManager::class.java)?.connectionInfo
+        }.getOrNull()
+        val rssi = caps?.signalStrength?.takeIf { it in -126..-1 }
+            ?: wifiInfo?.rssi?.takeIf { it in -126..-1 }
+            ?: return 0
+        val is24Ghz = wifiInfo?.frequency?.let { it in 2401 until 2500 } == true
+        val miuiLevel = runCatching {
+            calculateMiuiWifiLevel?.invoke(null, context, is24Ghz, rssi) as? Int
+        }.getOrNull()
+        if (miuiLevel != null && miuiLevel >= 0) {
+            return miuiLevel.coerceAtMost(MAX_WIFI_SIGNAL_LEVEL)
+        }
+
+        // Default thresholds from SystemUI's WifiEntryUtilsStub.
+        val mediumThreshold = if (is24Ghz) -77 else -79
+        return when {
+            rssi >= -65 -> MAX_WIFI_SIGNAL_LEVEL
+            rssi >= mediumThreshold -> 2
+            rssi >= -91 -> 1
+            else -> 0
+        }
     }
 
     private fun resolveDataSlot(): Int = runCatching {

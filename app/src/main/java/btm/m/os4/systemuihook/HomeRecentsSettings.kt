@@ -164,7 +164,14 @@ internal fun stageHomeRecentsNativeConfig(
         enabled = desktopAllowed && nativeDock.enabled && nativeDock.glass && local.getBoolean(KEY_DOCK_ENTRY_ANIMATION, true),
     )
     val launchAnim = readHomeLaunchAnimationSettings(local)
-    val launchMotionPayload = if (desktopAllowed && launchAnim.enabled) launchAnim.toNativeConfigPayload() else ""
+    val bounds = runCatching {
+        context.getSystemService(android.view.WindowManager::class.java)?.maximumWindowMetrics?.bounds
+    }.getOrNull()
+    val dispW = if (bounds != null) minOf(bounds.width(), bounds.height()) else 0
+    val dispH = if (bounds != null) maxOf(bounds.width(), bounds.height()) else 0
+    val launchMotionPayload = if (desktopAllowed && launchAnim.enabled) {
+        launchAnim.toNativeConfigPayload(dispW, dispH)
+    } else ""
     val command = buildHomeLauncherStageCommand(launcherDataDir, blob.size, if (desktopAllowed && multiSplitSettings.enabled) 6 else 3, moduleSafetyNativeFlags(local), reveal, launchMotionPayload)
     // Android app-data isolation hides other apps' directories in our mount
     // namespace, even after gaining UID 0. Magisk/KernelSU -M uses the global one.

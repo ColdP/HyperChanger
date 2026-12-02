@@ -142,6 +142,7 @@ enum class ScopeApplication(val title: String, val packageName: String) {
     XIAOHONGSHU("小红书", "com.xingin.xhs"),
     XIAOMI_STORE("小米商城", "com.xiaomi.shop"),
     XIAOMI_WALLET("小米钱包", "com.mipay.wallet"),
+    MI_SMART_CARD("小米智能卡", MI_SMART_CARD_PACKAGE),
     XIAOMI_HEALTH("小米运动健康", "com.mi.health"),
     LUCKIN_COFFEE("瑞幸咖啡", "com.lucky.luckyclient"),
     REDDIT("Reddit", "com.reddit.frontpage"),
