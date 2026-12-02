@@ -33,8 +33,9 @@ import com.itos.coui.menu.rememberCouiMenuAnchor
 import com.itos.coui.menu.ProvideCouiMenuBackdrop
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowUpDown
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.CallOutMenu
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 
@@ -58,7 +59,11 @@ private fun ColorPreferenceDivider() {
 @Composable
 internal fun AppInterfaceTheme(controller: ThemeController, monetEnabled: Boolean, content: @Composable () -> Unit) {
     val style = rememberAppInterfaceStyle()
-    CompositionLocalProvider(LocalAppInterfaceStyle provides style) {
+    val glassMaterial = rememberAppGlassMaterial()
+    CompositionLocalProvider(
+        LocalAppInterfaceStyle provides style,
+        LocalAppGlassMaterial provides glassMaterial,
+    ) {
         MiuixTheme(controller = controller) {
             if (style == AppInterfaceStyle.HYPER) content()
             else {
@@ -119,7 +124,7 @@ internal fun ColorDropdownPreference(title: String, items: List<String>, selecte
                 kind = CouiTextKind.PreferenceSummary, color = CouiTheme.colorScheme.onSurfaceVariant)
             Box(Modifier.couiMenuAnchor(anchor).padding(start = 8.dp).size(18.dp),
                 contentAlignment = Alignment.Center) {
-                Image(MiuixIcons.Basic.ArrowUpDown, null, Modifier.fillMaxSize(),
+                Image(rememberSymbolPainter(MiuixIcons.Symbol.CallOutMenu), null, Modifier.fillMaxSize(),
                     colorFilter = ColorFilter.tint(CouiTheme.colorScheme.onSurfaceVariant))
                 // Menu is composed inside this fixed-size arrow box and does not
                 // receive a touch anchor, so COUI uses this box's bounds rather
@@ -253,7 +258,7 @@ internal fun InterfaceArrowPreference(
         ColorPreferenceRow(title, summary, modifier, enabled, onClick, startAction,
             trailing = {
             Row { endActions() }
-            Image(MiuixIcons.Regular.ChevronForward, null, Modifier.padding(start = 8.dp).size(18.dp),
+            Image(rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward), null, Modifier.padding(start = 8.dp).size(18.dp),
                 colorFilter = ColorFilter.tint(CouiTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else .38f)))
             }, showDivider = bottomAction == null)
         bottomAction?.invoke()

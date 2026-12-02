@@ -30,7 +30,8 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.*
 import btm.m.os4.systemuihook.SeamlessCard as Card
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Play
+import top.yukonga.miuix.kmp.icon.symbol.Play
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 import java.util.Locale
@@ -140,7 +141,7 @@ internal fun CameraShutterPage(settings: CameraShutterSettings,
                             String.format(Locale.ROOT, "%.2f s", entry.durationMs / 1000.0),
                             onClick = { if (!busy) { stop(); selected = entry } }, endActions = {
                                 IconButton(enabled = !busy, onClick = { perform { preview(entry.file) } }) {
-                                    Icon(MiuixIcons.Regular.Play, tr("camera_shutter_preview", "试听"))
+                                    Icon(rememberSymbolPainter(MiuixIcons.Symbol.Play), tr("camera_shutter_preview", "试听"))
                                 }
                             })
                     }
@@ -156,7 +157,7 @@ internal fun CameraShutterPage(settings: CameraShutterSettings,
                                 IconButton(enabled = !busy, onClick = { perform {
                                     val bytes = withContext(Dispatchers.IO) { entries.firstOrNull { it.id == preset.hash }?.file?.readBytes() ?: CameraShutterDownloads.download(preset) }
                                     previewBytes(bytes)
-                                } }) { Icon(MiuixIcons.Regular.Play, tr("camera_shutter_preview", "试听")) }
+                                } }) { Icon(rememberSymbolPainter(MiuixIcons.Symbol.Play), tr("camera_shutter_preview", "试听")) }
                             })
                     }
                 }
@@ -194,7 +195,7 @@ internal fun CameraShutterPage(settings: CameraShutterSettings,
             Column(Modifier.fillMaxWidth().heightIn(max = 600.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 BasicComponent(title = tr("camera_shutter_confirm", "确认导入快门声"), summary = sound.name, endActions = {
                     IconButton(enabled = !busy, onClick = { perform { previewBytes(sound.bytes) } }) {
-                        Icon(MiuixIcons.Regular.Play, tr("camera_shutter_preview", "试听"))
+                        Icon(rememberSymbolPainter(MiuixIcons.Symbol.Play), tr("camera_shutter_preview", "试听"))
                     }
                 })
                 TextField(value = name, onValueChange = { name = it.take(80) }, label = tr("camera_shutter_name", "名称"))
@@ -217,7 +218,7 @@ internal fun CameraShutterPage(settings: CameraShutterSettings,
             Column(Modifier.fillMaxWidth().heightIn(max = 600.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 BasicComponent(title = entry.name, summary = String.format(Locale.ROOT, "%.2f s", entry.durationMs / 1000.0), endActions = {
                     IconButton(enabled = !busy, onClick = { perform { preview(entry.file) } }) {
-                        Icon(MiuixIcons.Regular.Play, tr("camera_shutter_preview", "试听"))
+                        Icon(rememberSymbolPainter(MiuixIcons.Symbol.Play), tr("camera_shutter_preview", "试听"))
                     }
                 })
                 if (entry.attribution.isNotBlank()) Text(entry.attribution)

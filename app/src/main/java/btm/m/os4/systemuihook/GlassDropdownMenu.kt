@@ -68,6 +68,9 @@ import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.rememberListPopupLayoutInfo
 import top.yukonga.miuix.kmp.theme.LocalDismissState
+import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
+import top.yukonga.miuix.kmp.glass.glassPanel
+import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.MiuixPopupUtils
 import kotlin.math.roundToInt
@@ -378,7 +381,23 @@ private fun GlassPopupSurface(
                     transformOrigin = TransformOrigin(.5f, 0f)
                 }
                 .then(
-                    if (backdrop != null) {
+                    if (isHyperOsGlassEnabled()) {
+                        val visuals = GlassPopupDefaults.visuals(
+                            material = GlassPopupDefaults.material().translucentHyperGlass(),
+                        )
+                        val glassShape = remember { GlassShape(GlassMenuCornerRadius) }
+                        Modifier.glassPanel(
+                            backdrop = LocalMiuixBackdrop.current,
+                            shape = glassShape,
+                            style = visuals.style,
+                            alpha = visuals.alpha,
+                            material = visuals.material,
+                            stroke = visuals.stroke,
+                            shadow = visuals.shadow,
+                            shading = false,
+                            fallback = Modifier.clip(glassShape).background(visuals.containerColor),
+                        )
+                    } else if (backdrop != null) {
                         Modifier.drawBackdrop(
                             backdrop = backdrop,
                             shape = { shape },

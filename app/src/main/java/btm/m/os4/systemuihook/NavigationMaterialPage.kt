@@ -118,8 +118,7 @@ internal fun NavigationMaterialPage(packageName: String?, back: () -> Unit) {
     val service by HookApplication.service.collectAsState()
     val prefs = remember(context) { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE) }
     val revision = rememberNavigationMaterialRevision(prefs)
-    val dockedGlass = rememberHyperDockedGlassEnabled()
-    val availableStyles = NavigationMaterialSettings.styles.filter { it != NavigationStyle.HYPER_OS || dockedGlass }
+    val availableStyles = NavigationMaterialSettings.styles.filter { it != NavigationStyle.HYPER_OS }
     var tab by rememberSaveable(packageName) { mutableIntStateOf(if (packageName == null) 0 else
         availableStyles.indexOf(NavigationStyle.fromPreference(ScopedSettings.getString(prefs, packageName,
             NavigationStyle.PREFERENCE_KEY, NavigationStyle.DEFAULT_VALUE))).coerceAtLeast(0)) }
@@ -169,8 +168,8 @@ internal fun NavigationMaterialPage(packageName: String?, back: () -> Unit) {
                 NavigationStyle.HYPER_OS_FLOATING -> tr("Hyper", "Hyper")
                 NavigationStyle.LIQUID_GLASS -> tr("液态玻璃", "液态玻璃")
                 NavigationStyle.HARMONY_OS_FLOATING -> tr("Harmony", "Harmony")
-            } }, activeTab, widthScale = if (dockedGlass) 1.42f else 1.28f,
-                finalWidthScale = if (dockedGlass) 1f else .98f) { tab = it }
+            } }, activeTab, widthScale = 1.28f,
+                finalWidthScale = .98f) { tab = it }
         },
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
@@ -359,7 +358,6 @@ private fun BoxScope.NavigationMaterialPreview(
             accentColorOverride = Color(NavigationAccentSettings.getColor(prefs, packageName.orEmpty())),
             hyperFloatingAccentEnabled = packageName != null && HyperFloatingAccentSettings.isEnabled(prefs, packageName),
             hyperDockedAccentEnabled = packageName != null && HyperDockedNavigationSettings.accentEnabled(prefs, packageName),
-            hyperDockedLiquidGlassEnabled = rememberHyperDockedGlassEnabled(),
             applyNavigationBarInsets = false,
             backdropOverride = backdrop, onHostPreDraw = {},
             tabIconContent = { index, color ->

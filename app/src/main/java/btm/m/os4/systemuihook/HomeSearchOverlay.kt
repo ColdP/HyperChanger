@@ -56,14 +56,20 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import btm.m.os4.systemuihook.SeamlessCard as Card
+import androidx.compose.foundation.shape.CornerSize
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassFloatingToolbarDefaults
+import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Search
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.material.GlassShadows
+import top.yukonga.miuix.kmp.material.GlassShape
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.PI
 import kotlin.math.sin
@@ -309,7 +315,7 @@ private fun SearchResultPreference(result: HomeSearchResult, enabled: Boolean, o
                 color = colors.onSurfaceVariantSummary.copy(alpha = if (enabled) 1f else .38f),
             )
             androidx.compose.foundation.Image(
-                imageVector = MiuixIcons.Regular.ChevronForward,
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
                 contentDescription = null,
                 modifier = Modifier.padding(start = 12.dp).size(18.dp),
                 colorFilter = ColorFilter.tint(colors.onSurfaceVariantSummary.copy(alpha = if (enabled) 1f else .38f)),
@@ -414,16 +420,36 @@ internal fun SearchRoundButton(
                 .clickable(enabled = enabled, interactionSource = interactions, indication = null, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(MiuixIcons.Regular.Search, if (closeProgress < .5f) tr("category_search_open", "搜索设置") else null,
+            Icon(rememberSymbolPainter(MiuixIcons.Symbol.Search), if (closeProgress < .5f) tr("category_search_open", "搜索设置") else null,
                 Modifier.size(24.dp).graphicsLayer { alpha = 1f - closeProgress }.contentBlur(iconBlur.dp), tint = iconColor)
-            Icon(MiuixIcons.Regular.Close, if (closeProgress >= .5f) tr("category_search_close", "关闭搜索") else null,
+            Icon(rememberSymbolPainter(MiuixIcons.Symbol.Close1), if (closeProgress >= .5f) tr("category_search_close", "关闭搜索") else null,
                 Modifier.size(24.dp).graphicsLayer { alpha = closeProgress }.contentBlur(iconBlur.dp), tint = iconColor)
         }
     }
 }
 
-private fun Modifier.searchGlass(backdrop: Backdrop, shape: Shape, tint: Color, colorStyle: Boolean, highlightAlpha: Float = if (colorStyle) .78f else .25f): Modifier =
-    if (isRuntimeShaderSupported()) drawBackdrop(
+@Composable
+private fun Modifier.searchGlass(backdrop: Backdrop, shape: Shape, tint: Color, colorStyle: Boolean, highlightAlpha: Float = if (colorStyle) .78f else .25f): Modifier {
+    if (isHyperOsGlassEnabled()) {
+        val miuixBackdrop = LocalMiuixBackdrop.current
+        val glassShape = remember(shape) {
+            when (shape) {
+                is RoundedCornerShape -> GlassShape(shape.topStart, shape.topEnd, shape.bottomEnd, shape.bottomStart)
+                else -> GlassShape(CornerSize(50), CornerSize(50), CornerSize(50), CornerSize(50))
+            }
+        }
+        val fallbackFill = GlassFloatingToolbarDefaults.fill()
+        return glassPanel(
+            backdrop = miuixBackdrop,
+            shape = glassShape,
+            material = GlassFloatingToolbarDefaults.material().translucentHyperGlass(),
+            stroke = GlassFloatingToolbarDefaults.stroke(),
+            shadow = GlassShadows.Regular,
+            shading = false,
+            fallback = Modifier.clip(glassShape).background(fallbackFill, glassShape),
+        )
+    }
+    return if (isRuntimeShaderSupported()) drawBackdrop(
         backdrop = backdrop, shape = { shape },
         effects = { vibrancy(); blur((if (colorStyle) 14.dp else SEARCH_GLASS_BLUR).toPx()); lens(18.dp.toPx(), if (colorStyle) 0f else SEARCH_GLASS_REFRACTION.toPx(),
             depthEffect = true, chromaticAberration = false) },
@@ -431,6 +457,7 @@ private fun Modifier.searchGlass(backdrop: Backdrop, shape: Shape, tint: Color, 
         shadow = { Shadow.Default.copy(radius = 8.dp, alpha = .12f) }, innerShadow = null,
         onDrawSurface = { drawRect(tint) },
     ) else background(tint, shape)
+}
 
 @Composable
 private fun SearchGlassCard(backdrop: Backdrop, colorStyle: Boolean, content: @Composable ColumnScope.() -> Unit) {

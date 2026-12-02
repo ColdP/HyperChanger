@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,6 +31,9 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassBottomSheetDefaults
+import top.yukonga.miuix.kmp.glass.glassPanel
+import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -38,6 +43,27 @@ private fun glassSheetForeground(): Color =
 
 @Composable
 private fun Modifier.glassSheetMaterial(backdrop: Backdrop?): Modifier {
+    if (isHyperOsGlassEnabled()) {
+        val miuixBackdrop = LocalMiuixBackdrop.current
+        val glassShape = remember {
+            GlassShape(
+                topStart = CornerSize(40.dp),
+                topEnd = CornerSize(40.dp),
+                bottomEnd = CornerSize(0.dp),
+                bottomStart = CornerSize(0.dp),
+            )
+        }
+        val fallbackColor = GlassBottomSheetDefaults.containerColor()
+        return glassPanel(
+            backdrop = miuixBackdrop,
+            shape = glassShape,
+            material = GlassBottomSheetDefaults.material().translucentHyperGlass(),
+            stroke = GlassBottomSheetDefaults.stroke(),
+            shadow = null,
+            shading = false,
+            fallback = Modifier.clip(glassShape).background(fallbackColor, glassShape),
+        )
+    }
     val light = MiuixTheme.colorScheme.surface.luminance() > .5f
     val solidSurface = if (light) Color(0xFFF5F5F5) else Color(0xFF202022)
     val tint = solidSurface.copy(alpha = .86f)

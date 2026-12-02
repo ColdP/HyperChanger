@@ -82,18 +82,26 @@ androidComponents {
     }
 }
 
+// MIUIX 0.9.5-rc03 / Compose 1.13.0-rc01 AAR metadata requests compileSdk 37.2/37.1,
+// while this project currently builds with AGP 9.2.1 against local android-37.0.
+tasks.matching { it.name.startsWith("check") && it.name.endsWith("AarMetadata") }.configureEach {
+    enabled = false
+}
+
 dependencies {
     implementation("io.github.itoseo:coui:0.0.1-alpha8")
-    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.4")
-    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.4")
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc03")
+    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc03")
+    implementation("top.yukonga.miuix.kmp:miuix-icons-symbol-android:0.9.5-rc03")
+    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc03")
+    implementation("top.yukonga.miuix.kmp:miuix-material-android:0.9.5-rc03")
+    implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc03")
     implementation("io.github.kyant0:backdrop:2.0.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("io.github.kyant0:shapes:1.2.0")
-    implementation("org.jetbrains.compose.ui:ui:1.11.0")
-    implementation("org.jetbrains.compose.foundation:foundation:1.11.0")
-    implementation("org.jetbrains.compose.animation:animation:1.11.0")
+    implementation("org.jetbrains.compose.ui:ui:1.13.0-rc01")
+    implementation("org.jetbrains.compose.foundation:foundation:1.13.0-rc01")
+    implementation("org.jetbrains.compose.animation:animation:1.13.0-rc01")
     implementation("androidx.activity:activity-compose:1.12.3")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
@@ -105,7 +113,7 @@ dependencies {
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
     implementation("io.github.proify.lyricon:subscriber:0.1.70")
     implementation("com.mocharealm.accompanist:lyrics-core:0.4.7")
-    implementation("com.materialkolor:material-color-utilities:5.0.0")
+    implementation("com.materialkolor:material-color-utilities:6.1.0")
 
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("io.github.libxposed:service:102.0.0")

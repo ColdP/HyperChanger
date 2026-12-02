@@ -43,7 +43,8 @@ import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedCornerStyle
 import btm.m.liquidglass.hook.DampedDragAnimation
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Search
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 
 internal val SettingsSearchShape = Capsule(RoundedCornerStyle.Continuous)
 
@@ -125,7 +126,7 @@ internal fun SettingsFloatingSearchSurface(
                     .padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Image(MiuixIcons.Regular.Search, null, Modifier.size((22f * (1f + settings.iconScale / 100f)).dp), colorFilter = ColorFilter.tint(foreground))
+                Image(rememberSymbolPainter(MiuixIcons.Symbol.Search), null, Modifier.size((22f * (1f + settings.iconScale / 100f)).dp), colorFilter = ColorFilter.tint(foreground))
                 Spacer(Modifier.width(settings.iconTextSpacing.dp))
                 BasicText(text, Modifier.weight(1f), style = TextStyle(color = foreground, fontSize = (17f * (1f + settings.textScale / 100f)).sp),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)

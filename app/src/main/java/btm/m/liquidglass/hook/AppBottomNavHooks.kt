@@ -50,11 +50,12 @@ import btm.m.os4.systemuihook.tr
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Contacts
-import top.yukonga.miuix.kmp.icon.extended.Home
-import top.yukonga.miuix.kmp.icon.extended.Messages
-import top.yukonga.miuix.kmp.icon.extended.Play
-import top.yukonga.miuix.kmp.icon.extended.Search
+import top.yukonga.miuix.kmp.icon.symbol.Contacts
+import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
+import top.yukonga.miuix.kmp.icon.symbol.Messages
+import top.yukonga.miuix.kmp.icon.symbol.Play
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import java.lang.reflect.Method
 import java.util.IdentityHashMap
 import java.util.WeakHashMap
@@ -1189,8 +1190,6 @@ object AppBottomNavHooks {
             config.packageName, NavigationStyle.fromPreference(navigationStyle))
         private val hyperFloatingAccentEnabled = btm.m.liquidglass.HyperFloatingAccentSettings.isEnabled(
             module.getRemotePreferences(btm.m.os4.systemuihook.REMOTE_PREFERENCE_GROUP), config.packageName)
-        private val hyperDockedGlassEnabled = btm.m.liquidglass.HyperDockedNavigationSettings.glassEnabled(
-            module.getRemotePreferences(btm.m.os4.systemuihook.REMOTE_PREFERENCE_GROUP))
         private val hyperDockedAccentEnabled = btm.m.liquidglass.HyperDockedNavigationSettings.accentEnabled(
             module.getRemotePreferences(btm.m.os4.systemuihook.REMOTE_PREFERENCE_GROUP), config.packageName)
         private val xiaohongshuPublish = if (config === xiaohongshu) XiaohongshuPublishSettings.load(
@@ -1593,7 +1592,6 @@ object AppBottomNavHooks {
                                 }?.let { androidx.compose.ui.graphics.Color(it) },
                                 hyperFloatingAccentEnabled = hyperFloatingAccentEnabled,
                                 hyperDockedAccentEnabled = hyperDockedAccentEnabled,
-                                hyperDockedLiquidGlassEnabled = hyperDockedGlassEnabled,
                                 material = navigationMaterial,
                                 dimensionScale = navigationScale,
                                 cornerSettings = navigationCorners,
@@ -1601,7 +1599,7 @@ object AppBottomNavHooks {
                                     appleMusic -> ::appleMusicTabIcon
                                     weibo -> { index ->
                                         extractedTabIcon(currentNavigationTabs[index].key)
-                                            ?: MiuixIcons.Regular.Search
+                                            ?: miuixSearchIcon
                                     }
                                     else -> null
                                 },
@@ -5091,14 +5089,20 @@ object AppBottomNavHooks {
             TabKey.NATIVE -> tr("更多", "更多")
         }
 
+        private val miuixHomeIcon by lazy { MiuixIcons.Symbol.HomeScreen.toImageVector() }
+        private val miuixPlayIcon by lazy { MiuixIcons.Symbol.Play.toImageVector() }
+        private val miuixSearchIcon by lazy { MiuixIcons.Symbol.Search.toImageVector() }
+        private val miuixMessagesIcon by lazy { MiuixIcons.Symbol.Messages.toImageVector() }
+        private val miuixContactsIcon by lazy { MiuixIcons.Symbol.Contacts.toImageVector() }
+
         private fun extractedTabIcon(key: TabKey) = when (config) {
             qqMusic -> ExtractedNavIcons.forTab("qqmusic", key.name)
             weibo -> when (key) {
-                TabKey.HOME -> MiuixIcons.Regular.Home
-                TabKey.VIDEO, TabKey.SHORT_DRAMA -> MiuixIcons.Regular.Play
-                TabKey.DISCOVER, TabKey.FIND, TabKey.FEATURED, TabKey.SUPERGROUP -> MiuixIcons.Regular.Search
-                TabKey.MESSAGES -> MiuixIcons.Regular.Messages
-                TabKey.PROFILE -> MiuixIcons.Regular.Contacts
+                TabKey.HOME -> miuixHomeIcon
+                TabKey.VIDEO, TabKey.SHORT_DRAMA -> miuixPlayIcon
+                TabKey.DISCOVER, TabKey.FIND, TabKey.FEATURED, TabKey.SUPERGROUP -> miuixSearchIcon
+                TabKey.MESSAGES -> miuixMessagesIcon
+                TabKey.PROFILE -> miuixContactsIcon
                 else -> null
             }
             else -> null

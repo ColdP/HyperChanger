@@ -12,7 +12,8 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.util.LruCache
 import android.view.View
-import com.materialkolor.palettes.CorePalette
+import com.materialkolor.hct.Hct
+import com.materialkolor.palettes.TonalPalette
 import com.materialkolor.quantize.QuantizerCelebi
 import com.materialkolor.score.Score
 import java.util.concurrent.Executors
@@ -110,7 +111,8 @@ internal open class MonetStorageAccentView(context: Context) : View(context) {
                 val fallback = context.getColor(android.R.color.system_accent1_500)
                 // Existing project Material color utilities: Celebi -> Monet seed -> primary tonal palette.
                 val seed = Score.score(QuantizerCelebi.quantize(opaque, 128), 1, fallback, false).firstOrNull() ?: return null
-                val tones = CorePalette.of(seed).a1
+                val hct = Hct.fromInt(seed)
+                val tones = TonalPalette.fromHueAndChroma(hct.hue, maxOf(48.0, hct.chroma))
                 return Accent(tones.tone(40), tones.tone(80))
             } finally { bitmap.recycle() }
         }

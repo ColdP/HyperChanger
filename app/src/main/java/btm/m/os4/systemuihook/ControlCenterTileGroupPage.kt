@@ -54,11 +54,13 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val tileGroupPresetColors = listOf(
@@ -587,7 +589,7 @@ private fun TileGroupPreview(
                             )
                         } else {
                             Icon(
-                                imageVector = MiuixIcons.Regular.Add,
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
                                 contentDescription = null,
                                 modifier = Modifier.size((placement.size * 0.42f).dp),
                                 tint = scheme.primary.copy(alpha = .45f),
@@ -824,7 +826,7 @@ private fun TileGroupSlotEditorSheet(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        MiuixIcons.Regular.Delete,
+                                        rememberSymbolPainter(MiuixIcons.Symbol.Delete),
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp),
                                         tint = scheme.onSurfaceVariantSummary,
@@ -983,7 +985,7 @@ private fun TileGroupSlotEditorSheet(
                             val canMoveUp = expandedPos > 0
                             val canMoveDown = expandedPos < assignedOrder.lastIndex
                             SheetIconChip(
-                                icon = MiuixIcons.Regular.ChevronBackward,
+                                icon = MiuixIcons.Symbol.ChevronBackward,
                                 enabled = canMoveUp,
                                 onClick = {
                                     val order = assignedOrder.toMutableList().apply {
@@ -994,7 +996,7 @@ private fun TileGroupSlotEditorSheet(
                                 },
                             )
                             SheetIconChip(
-                                icon = MiuixIcons.Regular.ChevronForward,
+                                icon = MiuixIcons.Symbol.ChevronForward,
                                 enabled = canMoveDown,
                                 onClick = {
                                     val order = assignedOrder.toMutableList().apply {
@@ -1061,7 +1063,7 @@ private fun TileGroupSlotEditorSheet(
                             ) {
                                 if (selected) {
                                     Icon(
-                                        MiuixIcons.Regular.Ok,
+                                        rememberSymbolPainter(MiuixIcons.Symbol.Ok),
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp),
                                         tint = Color.White,
@@ -1145,7 +1147,7 @@ private fun TileGroupAllSlotsSheet(
                                 )
                             } else {
                                 Icon(
-                                    MiuixIcons.Regular.Add,
+                                    rememberSymbolPainter(MiuixIcons.Symbol.Add),
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                     tint = scheme.primary.copy(alpha = .6f),
@@ -1155,7 +1157,7 @@ private fun TileGroupAllSlotsSheet(
                     },
                     trailing = {
                         Icon(
-                            MiuixIcons.Regular.ChevronForward,
+                            rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                             tint = scheme.onSurfaceVariantSummary,
@@ -1232,7 +1234,7 @@ private fun TileGroupSavedPresetsSheet(
                     trailing = {
                         IconButton(onClick = { onRequestDelete(preset.name) }) {
                             Icon(
-                                MiuixIcons.Regular.Delete,
+                                rememberSymbolPainter(MiuixIcons.Symbol.Delete),
                                 contentDescription = tr("删除", "删除"),
                                 tint = scheme.onSurfaceVariantSummary,
                             )
@@ -1364,7 +1366,7 @@ private fun SheetPillAction(
 
 @Composable
 private fun SheetIconChip(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: VariableSymbol,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
@@ -1378,7 +1380,7 @@ private fun SheetIconChip(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = icon,
+            painter = rememberSymbolPainter(icon),
             contentDescription = null,
             modifier = Modifier.size(16.dp),
             tint = scheme.onSurface.copy(alpha = if (enabled) 1f else .30f),

@@ -31,7 +31,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 import java.text.SimpleDateFormat
@@ -142,7 +143,7 @@ internal fun LockscreenClockFontLibraryPage(back: () -> Unit) {
                     surfaceColor = MiuixTheme.colorScheme.primary,
                 ) {
                     Icon(
-                        MiuixIcons.Regular.Add,
+                        rememberSymbolPainter(MiuixIcons.Symbol.Add),
                         tr("lockscreen_clock_font_import", "导入时钟字体"),
                         Modifier.size(24.dp),
                         tint = MiuixTheme.colorScheme.onPrimary,

@@ -76,7 +76,8 @@ import com.kyant.shapes.RoundedRectangle
 import com.kyant.shapes.RoundedCornerStyle
 import com.materialkolor.quantize.QuantizerCelebi
 import com.materialkolor.score.Score
-import com.materialkolor.palettes.CorePalette
+import com.materialkolor.hct.Hct
+import com.materialkolor.palettes.TonalPalette
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.blur as backdropGaussianBlur
 import com.kyant.backdrop.effects.vibrancy
@@ -92,7 +93,7 @@ import top.yukonga.miuix.kmp.blur.blur as miuixGaussianBlur
 import top.yukonga.miuix.kmp.blur.layerBackdrop as miuixLayerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop as rememberMiuixLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
-import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.PI
 import kotlin.math.abs
@@ -181,13 +182,17 @@ internal fun contributorAmbientColors(
 ): ContributorAmbientColors {
     val active = contributors.getOrNull(state.centeredIndex)
     val seed = active?.let { state.artwork[it.avatarUrl]?.seed } ?: 0xFF6750A4.toInt()
-    val palette = remember(seed) { CorePalette.of(seed) }
+    val hct = remember(seed) { Hct.fromInt(seed) }
+    val a1 = remember(seed) { TonalPalette.fromHueAndChroma(hct.hue, maxOf(48.0, hct.chroma)) }
+    val a2 = remember(seed) { TonalPalette.fromHueAndChroma(hct.hue, 16.0) }
+    val a3 = remember(seed) { TonalPalette.fromHueAndChroma(hct.hue + 60.0, 24.0) }
+    val n1 = remember(seed) { TonalPalette.fromHueAndChroma(hct.hue, 4.0) }
     val dark = MiuixTheme.colorScheme.surface.luminance() < .5f
     val tone = if (dark) 70 else 80
-    val primary by animateColorAsState(Color(palette.a1.tone(tone)), tween(1000), label = "ambientMonetPrimary")
-    val secondary by animateColorAsState(Color(palette.a2.tone(tone)), tween(1000), label = "ambientMonetSecondary")
-    val tertiary by animateColorAsState(Color(palette.a3.tone(tone)), tween(1000), label = "ambientMonetTertiary")
-    val base by animateColorAsState(Color(palette.n1.tone(if (dark) 8 else 97)), tween(1000), label = "ambientMonetBase")
+    val primary by animateColorAsState(Color(a1.tone(tone)), tween(1000), label = "ambientMonetPrimary")
+    val secondary by animateColorAsState(Color(a2.tone(tone)), tween(1000), label = "ambientMonetSecondary")
+    val tertiary by animateColorAsState(Color(a3.tone(tone)), tween(1000), label = "ambientMonetTertiary")
+    val base by animateColorAsState(Color(n1.tone(if (dark) 8 else 97)), tween(1000), label = "ambientMonetBase")
     return ContributorAmbientColors(primary, secondary, tertiary, base)
 }
 

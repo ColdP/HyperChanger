@@ -59,9 +59,10 @@ import btm.m.liquidglass.hook.DampedDragAnimation
 import btm.m.liquidglass.hook.InteractiveHighlight
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import btm.m.os4.systemuihook.InterfaceArrowPreference as ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.kyant.backdrop.backdrops.LayerBackdrop
@@ -294,7 +295,7 @@ private fun OobeFrame(back: (() -> Unit)? = null, title: String? = null, bottom:
             Box(Modifier.fillMaxSize().background(background).then(if (backgroundBackdrop != null) Modifier.layerBackdrop(backgroundBackdrop) else Modifier))
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 28.dp)) {
                 Row(Modifier.fillMaxWidth().height(76.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (back != null) Image(MiuixIcons.Regular.ChevronBackward, tr("返回", "返回"), Modifier.size(38.dp).clickable(onClick = back), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onBackground))
+                    if (back != null) Image(rememberSymbolPainter(MiuixIcons.Symbol.ChevronBackward), tr("返回", "返回"), Modifier.size(38.dp).clickable(onClick = back), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onBackground))
                 }
                 if (title != null) Text(title, modifier = Modifier.fillMaxWidth().padding(top = 40.dp, bottom = 42.dp), textAlign = TextAlign.Center, fontSize = 36.sp, fontWeight = FontWeight.Bold)
                 Column(Modifier.weight(1f).fillMaxWidth(), content = content)
@@ -362,7 +363,7 @@ private fun WelcomePage(next: () -> Unit) {
             .clickable(interactionSource = null, indication = null, onClick = next),
         contentAlignment = Alignment.Center,
     ) {
-        Image(MiuixIcons.Regular.ChevronForward, tr("继续", "继续"), Modifier.size(34.dp), colorFilter = ColorFilter.tint(Color.White))
+        Image(rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward), tr("继续", "继续"), Modifier.size(34.dp), colorFilter = ColorFilter.tint(Color.White))
     }
     Spacer(Modifier.weight(.63f))
     }
@@ -422,9 +423,9 @@ private fun StatusCard(title: String, summary: String?, status: Int) {
                 }
             }
             when (status) {
-                1 -> Image(MiuixIcons.Regular.Check, null, Modifier.size(26.dp), colorFilter = ColorFilter.tint(Color(BRAND_BLUE)))
+                1 -> Image(rememberSymbolPainter(MiuixIcons.Symbol.Check), null, Modifier.size(26.dp), colorFilter = ColorFilter.tint(Color(BRAND_BLUE)))
                 0 -> Image(painterResource(R.drawable.ic_oobe_question), null, Modifier.width(16.dp).height(28.dp))
-                -1 -> Image(MiuixIcons.Regular.Close, null, Modifier.size(26.dp), colorFilter = ColorFilter.tint(Color(0xFFE53935)))
+                -1 -> Image(rememberSymbolPainter(MiuixIcons.Symbol.Close1), null, Modifier.size(26.dp), colorFilter = ColorFilter.tint(Color(0xFFE53935)))
             }
         }
     }
@@ -699,7 +700,7 @@ internal fun CompletionConfetti(
 @Composable
 private fun OobeBackButton(onClick: () -> Unit) {
     Box(Modifier.size(48.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Image(MiuixIcons.Regular.ChevronBackward, tr("返回", "返回"), Modifier.size(27.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurface))
+        Image(rememberSymbolPainter(MiuixIcons.Symbol.ChevronBackward), tr("返回", "返回"), Modifier.size(27.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurface))
     }
 }
 

@@ -25,7 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Download
+import top.yukonga.miuix.kmp.icon.symbol.Download
 import top.yukonga.miuix.kmp.preference.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
@@ -132,7 +132,7 @@ internal fun ModuleLogsPage(back: () -> Unit) {
         busy = false
     }
     AppPage(tr("safetyViewLogs", "查看日志"), back, actions = {
-        GlassToolbarIconButton(MiuixIcons.Regular.Download, tr("safetySaveLogs", "保存日志")) { if (!exporter.busy) exporter.export(false) }
+        GlassToolbarIconButton(MiuixIcons.Symbol.Download, tr("safetySaveLogs", "保存日志")) { if (!exporter.busy) exporter.export(false) }
         GlassToolbarIconButton(Icons.Default.Share, tr("safetyShareLogs", "分享日志")) { if (!exporter.busy) exporter.export(true) }
     }, header = {
         SoftGlassHeaderTabs(listOf(tr("safetyModuleLogs", "模块日志"), tr("safetyLsposedLogs", "框架日志")), source) { source = it }

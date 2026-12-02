@@ -28,7 +28,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Download
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import btm.m.os4.systemuihook.InterfaceArrowPreference as ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
@@ -313,7 +314,7 @@ internal fun CloudDeviceProfilePresetsPage(
                                 requestDownload(preset, apply = false)
                             }) {
                                 Icon(
-                                    MiuixIcons.Regular.Download,
+                                    rememberSymbolPainter(MiuixIcons.Symbol.Download),
                                     if (downloading == preset.id) tr("devicePresetDownloading", "正在下载…") else tr("下载", "下载"),
                                 )
                             }

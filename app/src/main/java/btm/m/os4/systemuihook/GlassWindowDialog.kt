@@ -71,7 +71,11 @@ import top.yukonga.miuix.kmp.anim.DecelerateEasing
 import top.yukonga.miuix.kmp.basic.ButtonColors
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassDialogDefaults
+import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.layout.DialogDefaults
+import top.yukonga.miuix.kmp.material.GlassShadows
+import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.DialogLayout
@@ -215,6 +219,44 @@ fun WindowDialog(
         } else {
             0f
         }
+        val hyperOsGlass = isHyperOsGlassEnabled()
+        val miuixBackdrop = LocalMiuixBackdrop.current
+        val dialogSurfaceModifier = if (hyperOsGlass) {
+            val glassShape = remember { GlassShape(40.dp) }
+            val fallbackColor = GlassDialogDefaults.containerColor()
+            Modifier.glassPanel(
+                backdrop = miuixBackdrop,
+                shape = glassShape,
+                material = GlassDialogDefaults.material().translucentHyperGlass(),
+                stroke = GlassDialogDefaults.stroke(),
+                shadow = GlassShadows.Float,
+                shading = false,
+                fallback = Modifier.clip(glassShape).background(fallbackColor, glassShape),
+            )
+        } else {
+            Modifier
+                .clip(dialogShape)
+                .then(
+                    if (activeBackdrop != null) {
+                        Modifier.drawBackdrop(
+                            backdrop = activeBackdrop,
+                            shape = { dialogShape },
+                            effects = {
+                                vibrancy()
+                                blur(8.dp.toPx())
+                                lens(16.dp.toPx(), 16.dp.toPx(), chromaticAberration = true)
+                            },
+                            highlight = {
+                                Highlight.Default.copy(alpha = .70f)
+                            },
+                        )
+                    } else Modifier
+                )
+                .background(
+                    color = backgroundColor.copy(alpha = 0.87f),
+                    shape = dialogShape,
+                )
+        }
         val contentModifier = modifier
             .widthIn(max = DialogDefaults.MaxWidth)
             .heightIn(
@@ -246,27 +288,7 @@ fun WindowDialog(
                 }
             }
             .pointerInput(Unit) { detectTapGestures { /* Consume taps inside the dialog. */ } }
-            .clip(dialogShape)
-            .then(
-                if (activeBackdrop != null) {
-                    Modifier.drawBackdrop(
-                        backdrop = activeBackdrop,
-                        shape = { dialogShape },
-                        effects = {
-                            vibrancy()
-                            blur(8.dp.toPx())
-                            lens(16.dp.toPx(), 16.dp.toPx(), chromaticAberration = true)
-                        },
-                        highlight = {
-                            Highlight.Default.copy(alpha = .70f)
-                        },
-                    )
-                } else Modifier
-            )
-            .background(
-                color = backgroundColor.copy(alpha = 0.87f),
-                shape = dialogShape,
-            )
+            .then(dialogSurfaceModifier)
             .padding(horizontal = insideMargin.width, vertical = insideMargin.height)
 
         Box(

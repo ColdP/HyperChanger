@@ -206,28 +206,36 @@ import com.kyant.backdrop.effects.vibrancy
 import top.yukonga.miuix.kmp.basic.*
 import btm.m.os4.systemuihook.SeamlessCard as Card
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Close as BasicClose
-import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Ok
-import top.yukonga.miuix.kmp.icon.extended.All
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Import
-import top.yukonga.miuix.kmp.icon.extended.More
-import top.yukonga.miuix.kmp.icon.extended.MoreCircle
-import top.yukonga.miuix.kmp.icon.extended.Refresh
-import top.yukonga.miuix.kmp.icon.extended.Search
-import top.yukonga.miuix.kmp.icon.extended.Settings
-import top.yukonga.miuix.kmp.icon.extended.SelectAll
-import top.yukonga.miuix.kmp.icon.extended.Home
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
+import top.yukonga.miuix.kmp.icon.symbol.Import
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.MoreCircle
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.SelectAll
+import top.yukonga.miuix.kmp.icon.symbol.Settings
+import androidx.compose.foundation.shape.CornerSize
+import top.yukonga.miuix.kmp.glass.GlassFloatingActionButtonDefaults
+import top.yukonga.miuix.kmp.glass.GlassFloatingToolbarDefaults
+import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
+import top.yukonga.miuix.kmp.glass.glassPanel
+import top.yukonga.miuix.kmp.material.GlassShadows
+import top.yukonga.miuix.kmp.material.GlassShape
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.preference.*
 import btm.m.os4.systemuihook.InterfaceSwitchPreference as SwitchPreference
 import btm.m.os4.systemuihook.InterfaceArrowPreference as ArrowPreference
 import btm.m.os4.systemuihook.InterfaceSliderPreference as MiuixSliderPreference
-import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.*
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -809,8 +817,7 @@ private fun moduleSettingsSearchItems(): List<CategorySearchItem> {
         entry("选择颜色", "选择颜色", appearance, PageId.THEME_AND_COLOR, "自定义 颜色 custom color seed"),
         entry("navigation_style", "底部导航栏样式", appearance, keywords = "底部 导航栏 样式 悬浮 液态 玻璃 HyperOS HarmonyOS liquid glass floating bottom navigation style"),
         entry("底部导航栏标签显示方式", "底部导航栏标签显示方式", appearance, keywords = "导航 标签 图标 文本 navigation label icon text"),
-        entry("hyperDockedGlass", "HyperOS 底部导航栏液态玻璃", appearance, keywords = "贴边 液态 玻璃 docked navigation glass"),
-        entry("预测性返回动画", "预测性返回动画", appearance, keywords = "预测 返回 手势 predictive back gesture animation"),
+            entry("预测性返回动画", "预测性返回动画", appearance, keywords = "预测 返回 手势 predictive back gesture animation"),
         entry("预测性返回动画最大进度", "预测性返回动画最大进度", appearance, keywords = "预测 返回 进度 predictive back maximum progress"),
         entry("sharedViewAnimation", "一镜到底的无缝动画", appearance, keywords = "一镜到底 无缝 共享 元素 动画 seamless shared view animation"),
         entry("appNavigationLayoutMode", "应用底部导航视图", appearance, keywords = "应用 底部导航 视图 列表 网格 app navigation layout list grid"),
@@ -2057,6 +2064,11 @@ private fun Shell(
         onBack = dismissPage,
     )
     val backdrop = rememberLayerBackdrop()
+    val rootMiuixSurface = MiuixTheme.colorScheme.surface
+    val rootMiuixBackdrop = rememberMiuixLayerBackdrop {
+        drawRect(rootMiuixSurface)
+        drawContent()
+    }
     var homeSearchActive by remember { mutableStateOf(false) }
     var homeSearchExpanded by remember { mutableStateOf(false) }
     var homeSearchProgress by remember { mutableFloatStateOf(0f) }
@@ -2142,7 +2154,11 @@ private fun Shell(
         }
     }
 
-    CompositionLocalProvider(LocalDialogBackdrop provides backdrop, LocalSeamlessNavigation provides seamless) {
+    CompositionLocalProvider(
+        LocalDialogBackdrop provides backdrop,
+        LocalMiuixBackdrop provides rootMiuixBackdrop,
+        LocalSeamlessNavigation provides seamless,
+    ) {
     Scaffold(containerColor = ComposeColor.Transparent) {
     Box(
         Modifier
@@ -2163,7 +2179,7 @@ private fun Shell(
         ) {
             // The backdrop must only record page content. Recording the navigation that consumes it
             // creates a RenderNode cycle and crashes HyperOS's RenderThread.
-            Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+            Box(Modifier.fillMaxSize().layerBackdrop(backdrop).miuixLayerBackdrop(rootMiuixBackdrop)) {
                 AnimatedContent(
                     targetState = tab,
                     transitionSpec = {
@@ -2488,7 +2504,8 @@ private fun BottomBar(
             if (!searchMounted) { index.intValue = i; select(item) }
         }
     }
-    val docked = navigationSettings.style == "hyper_os"
+    val docked = false
+    val hyperOsGlassBar = navigationSettings.style == "hyper_os"
     val liquid = navigationSettings.style == "liquid_glass"
     val colorOs = navigationSettings.style == "color_os"
     val reveal by animateFloatAsState(if (tab == Tab.CATEGORY) 1f else 0f,
@@ -2500,7 +2517,7 @@ private fun BottomBar(
         val barWidth = maxWidth * (.53f * .82f * 1.12f * .95f)
         val gap = 8.dp
         val buttonSize = if (docked) 60.dp else barHeight
-        val shift = if (docked || colorOs) 0.dp else -(buttonSize + gap) / 2 * reveal
+        val shift = if (docked || colorOs || hyperOsGlassBar) 0.dp else -(buttonSize + gap) / 2 * reveal
         val right = maxWidth / 2 + barWidth / 2 + shift
         val centerY = maxHeight - navInset - (8f * .82f).dp - barHeight / 2
         val buttonLeft = if (docked) maxWidth - 24.dp - buttonSize else right + gap + 24.dp * (1f - reveal)
@@ -2517,6 +2534,9 @@ private fun BottomBar(
             translationY = navExit * (barHeight + navInset + 24.dp).toPx() + if (liquid) .44.dp.toPx() else 0f
             alpha = 1f - navExit
         }.blur((navExit * 10f).dp)) {
+            val homeTabIcon = remember { MiuixIcons.Symbol.HomeScreen.toImageVector() }
+            val settingsTabIcon = remember { MiuixIcons.Symbol.Settings.toImageVector() }
+            val searchActionIcon = remember { MiuixIcons.Symbol.Search.toImageVector() }
             CustomNavigation(
                 sourceView = view, tabs = tabs, selectedIndex = index,
                 blurRadius = if (liquid) 3 else 18,
@@ -2525,23 +2545,23 @@ private fun BottomBar(
                 accentColorOverride = monetAccentColor,
                 material = rememberModuleNavigationMaterial(navigationSettings.style),
                 dimensionScale = dimensions,
-                hyperDockedLiquidGlassEnabled = rememberHyperDockedGlassEnabled(),
                 hyperDockedAccentEnabled = true, liquidBottomSpacingDp = 7,
                 onHostPreDraw = {}, backdropOverride = backdrop,
-                tabImageVector = { i -> if (i == Tab.CATEGORY.ordinal) MiuixIcons.Regular.Home else MiuixIcons.Regular.Settings },
+                miuixBackdropOverride = LocalMiuixBackdrop.current,
+                tabImageVector = { i -> if (i == Tab.CATEGORY.ordinal) homeTabIcon else settingsTabIcon },
                 tabIconContent = { i, color ->
-                    Image(if (i == Tab.CATEGORY.ordinal) MiuixIcons.Regular.Home else MiuixIcons.Regular.Settings,
+                    Image(rememberSymbolPainter(if (i == Tab.CATEGORY.ordinal) MiuixIcons.Symbol.HomeScreen else MiuixIcons.Symbol.Settings),
                         null, Modifier.size(28.dp), colorFilter = ColorFilter.tint(color))
                 },
-                trailingAction = if (colorOs && tab == Tab.CATEGORY) HostTab(
+                trailingAction = if ((colorOs || hyperOsGlassBar) && tab == Tab.CATEGORY) HostTab(
                     label = tr("搜索", "Search"), className = "module_search",
-                    icon = MiuixIcons.Regular.Search, onClick = onSearch,
+                    icon = searchActionIcon, onClick = onSearch,
                 ) else null,
                 onColorSearchPositioned = onSearchPositioned,
-                colorSearchProgress = if (colorOs && tab == Tab.CATEGORY && searchMounted) searchProgress else 0f,
+                colorSearchProgress = if ((colorOs || hyperOsGlassBar) && tab == Tab.CATEGORY && searchMounted) searchProgress else 0f,
             )
         }
-        if (!colorOs && !searchMounted && reveal > .001f) {
+        if (!colorOs && !hyperOsGlassBar && !searchMounted && reveal > .001f) {
             SearchRoundButton(
                 backdrop = backdrop, size = buttonSize,
                 primary = docked, closeProgress = 0f, navigationStyle = navigationSettings.style,
@@ -2628,7 +2648,7 @@ private fun CategoryHome(
         coveredBlur = (3f * searchProgress).dp,
         actions = {
             GlassToolbarIconButton(
-                icon = MiuixIcons.Regular.Refresh,
+                icon = MiuixIcons.Symbol.Refresh,
                 description = tr("重启作用域应用", "重启作用域应用"),
                 onClick = { open(PageId.RESTART_SCOPES) },
             )
@@ -3288,7 +3308,7 @@ private fun CustomRearScreenCenter(back: () -> Unit) {
         onBack = back,
         actions = {
             AnimatedVisibility(visible = !selectionMode) {
-                GlassToolbarIconButton(icon = MiuixIcons.Regular.Refresh, description = tr("刷新", "刷新"), onClick = { refreshKey++ })
+                GlassToolbarIconButton(icon = MiuixIcons.Symbol.Refresh, description = tr("刷新", "刷新"), onClick = { refreshKey++ })
             }
         },
         floatingToolbarPosition = ToolbarPosition.BottomCenter,
@@ -3300,20 +3320,20 @@ private fun CustomRearScreenCenter(back: () -> Unit) {
                         size = 60.dp,
                         surfaceColor = ComposeColor(0xFF0088FF),
                     ) {
-                        Icon(MiuixIcons.Regular.Add, tr("导入", "导入"), Modifier.size(24.dp), tint = ComposeColor.White)
+                        Icon(rememberSymbolPainter(MiuixIcons.Symbol.Add), tr("导入", "导入"), Modifier.size(24.dp), tint = ComposeColor.White)
                     }
                 }
             } else AnimatedVisibility(visible = true, enter = fadeIn(tween(180)) + scaleIn(tween(220), initialScale = .86f), exit = fadeOut(tween(140)) + scaleOut(tween(160), targetScale = .9f)) {
                 GlassLyricFloatingToolbar {
                     Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { selectedIds = if (selectedIds.size == apps.size) emptySet() else apps.mapTo(linkedSetOf(), CustomRearScreenApp::productId) }) {
-                            Icon(MiuixIcons.Regular.SelectAll, tr("全选", "全选"), Modifier.size(26.4.dp))
+                            Icon(rememberSymbolPainter(MiuixIcons.Symbol.SelectAll), tr("全选", "全选"), Modifier.size(26.4.dp))
                         }
                         IconButton(enabled = selectedIds.isNotEmpty(), onClick = { confirmDelete = apps.firstOrNull { it.productId in selectedIds } }) {
-                            Icon(MiuixIcons.Regular.Delete, tr("删除", "删除"), Modifier.size(26.4.dp), tint = ComposeColor(0xFFD32F2F))
+                            Icon(rememberSymbolPainter(MiuixIcons.Symbol.Delete), tr("删除", "删除"), Modifier.size(26.4.dp), tint = ComposeColor(0xFFD32F2F))
                         }
                         IconButton(onClick = ::closeSelection) {
-                            Icon(MiuixIcons.Regular.Close, tr("关闭", "关闭"), Modifier.size(26.4.dp))
+                            Icon(rememberSymbolPainter(MiuixIcons.Symbol.Close1), tr("关闭", "关闭"), Modifier.size(26.4.dp))
                         }
                     }
                 }
@@ -3569,7 +3589,7 @@ private fun RearSwipeAppPicker(back: () -> Unit) {
                 backdrop = LocalToolbarBackdrop.current,
                 trigger = { onClick, enabled ->
                     GlassToolbarIconButton(
-                        icon = MiuixIcons.Regular.More,
+                        icon = MiuixIcons.Symbol.More,
                         description = tr("更多", "更多"),
                         containerPadding = PaddingValues(end = 8.dp),
                         onClick = { if (enabled) onClick() },
@@ -3695,7 +3715,7 @@ private fun RearMusicApps(
                 backdrop = LocalToolbarBackdrop.current,
                 trigger = { onClick, enabled ->
                     GlassToolbarIconButton(
-                        icon = MiuixIcons.Regular.More,
+                        icon = MiuixIcons.Symbol.More,
                         description = tr("\u66f4\u591a", "\u66f4\u591a"),
                         containerPadding = PaddingValues(end = 8.dp),
                         onClick = { if (enabled) onClick() },
@@ -3881,6 +3901,7 @@ private fun SettingsHome(
                     summary = if (appThemeStore.settings.monetEnabled) tr("Monet 取色", "Monet 取色") else tr("theme_mode", "主题模式"),
                     onClick = { open(PageId.THEME_AND_COLOR) },
                 )
+                AppGlassMaterialPreference(service)
                 val navigationStyles = ModuleNavigationStyle.entries
                 OverlayDropdownPreference(
                     title = tr("navigation_style", tr("\u5e95\u90e8\u5bfc\u822a\u680f\u6837\u5f0f", "\u5e95\u90e8\u5bfc\u822a\u680f\u6837\u5f0f")),
@@ -3888,7 +3909,6 @@ private fun SettingsHome(
                     selectedIndex = navigationStyles.indexOfFirst { it.preferenceValue == navigationSettings.style }.coerceAtLeast(0),
                     onSelectedIndexChange = { i -> updateNavigation { it.copy(style = navigationStyles[i].preferenceValue) } }
                 )
-                if (navigationSettings.style == "hyper_os") HyperDockedGlassPreference(service)
                 OverlayDropdownPreference(
                     title = tr("\u5e95\u90e8\u5bfc\u822a\u680f\u6807\u7b7e\u663e\u793a\u65b9\u5f0f", "\u5e95\u90e8\u5bfc\u822a\u680f\u6807\u7b7e\u663e\u793a\u65b9\u5f0f"),
                     items = LabelMode.entries.map { mode ->
@@ -4106,7 +4126,7 @@ private fun ThemeAndColorPage(
                                 modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
-                                    imageVector = MiuixIcons.Basic.BasicClose,
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
                                     contentDescription = tr("monet_notice_dismiss", "关闭此提示"),
                                     modifier = Modifier.size(18.dp),
                                     tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -4195,7 +4215,7 @@ private fun RestartScopesPage(
                     surfaceColor = MiuixTheme.colorScheme.primary,
                 ) {
                     Icon(
-                        MiuixIcons.Regular.Refresh,
+                        rememberSymbolPainter(MiuixIcons.Symbol.Refresh),
                         tr("重启", "重启"),
                         Modifier.size(24.dp),
                         tint = MiuixTheme.colorScheme.onPrimary,
@@ -4365,7 +4385,7 @@ private fun RestartSuggestionCard(
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
-                    imageVector = MiuixIcons.Regular.Close,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
                     contentDescription = tr("关闭", "关闭"),
                     modifier = Modifier.size(18.dp).clip(CircleShape).clickable(onClick = onDismiss),
                     tint = MiuixTheme.colorScheme.onSurface.copy(alpha = .70f),
@@ -7913,7 +7933,19 @@ internal fun SoftGlassHeaderTabs(tabs: List<String>, selected: Int, widthScale: 
     val backdrop = LocalToolbarBackdrop.current
     val surface = MiuixTheme.colorScheme.surfaceContainer
     val shape = remember { Capsule() }
-    val glass = if (backdrop != null && isRuntimeShaderSupported()) Modifier.drawBackdrop(
+    val glass = if (isHyperOsGlassEnabled()) {
+        val glassShape = remember { GlassShape(CornerSize(50), CornerSize(50), CornerSize(50), CornerSize(50)) }
+        val fallbackFill = GlassFloatingToolbarDefaults.fill()
+        Modifier.glassPanel(
+            backdrop = LocalMiuixBackdrop.current,
+            shape = glassShape,
+            material = GlassFloatingToolbarDefaults.material().translucentHyperGlass(),
+            stroke = GlassFloatingToolbarDefaults.stroke(),
+            shadow = GlassShadows.Regular,
+            shading = false,
+            fallback = Modifier.clip(glassShape).background(fallbackFill, glassShape),
+        )
+    } else if (backdrop != null && isRuntimeShaderSupported()) Modifier.drawBackdrop(
         backdrop = backdrop,
         shape = { shape },
         effects = {
@@ -8669,16 +8701,16 @@ internal fun PresetRow(
     ) {
         Text(preset.name, modifier = Modifier.weight(1f), style = MiuixTheme.textStyles.body1)
         val icon = when {
-            !applied -> MiuixIcons.Regular.ChevronForward
-            modified -> MiuixIcons.Regular.MoreCircle
-            else -> MiuixIcons.Regular.Check
+            !applied -> MiuixIcons.Symbol.ChevronForward
+            modified -> MiuixIcons.Symbol.MoreCircle
+            else -> MiuixIcons.Symbol.Check
         }
         val color = when {
             modified -> ComposeColor(0xFFFFB200)
             applied -> ComposeColor(0xFF0088FF)
             else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
         }
-        Image(icon, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(color))
+        Image(rememberSymbolPainter(icon), null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(color))
     }
 }
 
@@ -11890,7 +11922,7 @@ private fun LyricLibraryPage(back: () -> Unit) {
             ) {
                 Row {
                     GlassToolbarIconButton(
-                        icon = MiuixIcons.Regular.Import,
+                        icon = MiuixIcons.Symbol.Import,
                         description = tr("lyrics_import", "导入"),
                         onClick = {
                             importer.launch(
@@ -11899,7 +11931,7 @@ private fun LyricLibraryPage(back: () -> Unit) {
                         },
                     )
                     GlassToolbarIconButton(
-                        icon = MiuixIcons.Regular.Add,
+                        icon = MiuixIcons.Symbol.Add,
                         description = tr("添加", "添加"),
                         onClick = { openEditor(null) },
                     )
@@ -11927,7 +11959,7 @@ private fun LyricLibraryPage(back: () -> Unit) {
                             }
                         }) {
                             Icon(
-                                MiuixIcons.Regular.SelectAll,
+                                rememberSymbolPainter(MiuixIcons.Symbol.SelectAll),
                                 tr("lyrics_select_all", "全选"),
                                 Modifier.size(26.4.dp),
                             )
@@ -11941,7 +11973,7 @@ private fun LyricLibraryPage(back: () -> Unit) {
                             },
                         ) {
                             Icon(
-                                MiuixIcons.Regular.Download,
+                                rememberSymbolPainter(MiuixIcons.Symbol.Download),
                                 tr("lyrics_export", "导出"),
                                 Modifier.size(26.4.dp),
                             )
@@ -11951,7 +11983,7 @@ private fun LyricLibraryPage(back: () -> Unit) {
                             onClick = { confirmBatchDelete = true },
                         ) {
                             Icon(
-                                MiuixIcons.Regular.Delete,
+                                rememberSymbolPainter(MiuixIcons.Symbol.Delete),
                                 tr("lyrics_delete_selected", "删除"),
                                 Modifier.size(26.4.dp),
                                 tint = ComposeColor(0xFFD32F2F),
@@ -11959,7 +11991,7 @@ private fun LyricLibraryPage(back: () -> Unit) {
                         }
                         IconButton(onClick = ::closeSelection) {
                             Icon(
-                                MiuixIcons.Regular.Close,
+                                rememberSymbolPainter(MiuixIcons.Symbol.Close1),
                                 tr("lyrics_close_selection", "关闭"),
                                 Modifier.size(26.4.dp),
                             )
@@ -14360,10 +14392,10 @@ private fun CameraPalette(
         compactTopBar = true,
         actions = {
             GlassActionButton(onClick = { importImage.launch(arrayOf("image/*")) }) {
-                Image(MiuixIcons.Regular.Import, tr("导入图片", "导入图片"), Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurface))
+                Image(rememberSymbolPainter(MiuixIcons.Symbol.Import), tr("导入图片", "导入图片"), Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurface))
             }
             GlassActionButton(enabled = sourceBitmap != null, onClick = { exportImage.launch(tr("HyperChanger_色彩编辑.jpg", "HyperChanger_色彩编辑.jpg")) }) {
-                Image(MiuixIcons.Regular.Download, tr("导出图片", "导出图片"), Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurface))
+                Image(rememberSymbolPainter(MiuixIcons.Symbol.Download), tr("导出图片", "导出图片"), Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurface))
             }
         },
     ) { padding, scroll ->
@@ -14411,7 +14443,7 @@ private fun PaletteImagePreview(
     ) {
         if (preview == null) {
             IconButton(onClick = onImport, modifier = Modifier.size(56.dp)) {
-                Image(MiuixIcons.Regular.Import, tr("导入图片", "导入图片"), Modifier.size(26.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.primary))
+                Image(rememberSymbolPainter(MiuixIcons.Symbol.Import), tr("导入图片", "导入图片"), Modifier.size(26.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.primary))
             }
         } else {
             Image(BitmapPainter(preview!!.asImageBitmap()), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
@@ -15201,20 +15233,38 @@ internal fun UpdateToolbarButton(
         InteractiveHighlight(animationScope) { size, offset -> Offset(offset.x.coerceIn(0f, size.width), offset.y.coerceIn(0f, size.height)) }
     }
     val tint = surfaceColor ?: if (primary) ComposeColor(0xFF0088FF).copy(alpha = .92f) else MiuixTheme.colorScheme.surfaceContainer.copy(alpha = .82f)
+    val hyperOsGlass = isHyperOsGlassEnabled()
+    val buttonSurfaceModifier = if (hyperOsGlass) {
+        val glassShape = remember(shape) {
+            when (shape) {
+                is RoundedCornerShape -> GlassShape(shape.topStart, shape.topEnd, shape.bottomEnd, shape.bottomStart)
+                else -> GlassShape(CornerSize(50), CornerSize(50), CornerSize(50), CornerSize(50))
+            }
+        }
+        Modifier.glassPanel(
+            backdrop = LocalMiuixBackdrop.current,
+            shape = glassShape,
+            material = (if (primary) GlassFloatingActionButtonDefaults.material() else GlassFloatingToolbarDefaults.material()).translucentHyperGlass(),
+            stroke = if (primary) GlassFloatingActionButtonDefaults.stroke() else GlassFloatingToolbarDefaults.stroke(),
+            shadow = GlassShadows.Float,
+            shading = false,
+            fallback = Modifier.clip(glassShape).background(tint, glassShape),
+        )
+    } else if (backdrop != null) Modifier.drawBackdrop(
+        backdrop = backdrop,
+        shape = { shape },
+        effects = { vibrancy(); if (blurRadius > 0.dp) blur(blurRadius.toPx()); toolbarGlassLens(drag.pressProgress) },
+        highlight = { toolbarGlassHighlight(drag.pressProgress) },
+        shadow = { Shadow.Default.copy(radius = 5.dp, color = ComposeColor.Black, alpha = .24f) },
+        innerShadow = null,
+        onDrawSurface = { drawRoundRect(tint) },
+    ) else Modifier.background(tint)
     Box(
         modifier.height(48.dp)
             .then(if (enabled) highlight.gestureModifier else Modifier)
             .then(if (enabled && allowDrag) drag.modifier else Modifier)
             .clip(shape)
-            .then(if (backdrop != null) Modifier.drawBackdrop(
-                backdrop = backdrop,
-                shape = { shape },
-                effects = { vibrancy(); if (blurRadius > 0.dp) blur(blurRadius.toPx()); toolbarGlassLens(drag.pressProgress) },
-                highlight = { toolbarGlassHighlight(drag.pressProgress) },
-                shadow = { Shadow.Default.copy(radius = 5.dp, color = ComposeColor.Black, alpha = .24f) },
-                innerShadow = null,
-                onDrawSurface = { drawRoundRect(tint) },
-            ) else Modifier.background(tint))
+            .then(buttonSurfaceModifier)
             .graphicsLayer {
                 alpha = if (enabled) 1f else .42f
                 scaleX = drag.scaleX
@@ -15397,7 +15447,7 @@ private fun About(back: () -> Unit, openPage: (PageId) -> Unit, monetEnabled: Bo
                         Text("btm_m", style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.Bold)
                         Text(tr("officialWebsiteUrl", "coldp.github.io/OfficialSite"), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(top = 3.dp))
                     }
-                    Image(MiuixIcons.Regular.ChevronForward, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantSummary))
+                    Image(rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward), null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantSummary))
                 }
             }
         }
@@ -15640,7 +15690,7 @@ private data class OpenProject(
 private fun openProjects() = listOf(
     OpenProject(
         tr("MIUIX", "MIUIX"),
-        tr("miuixVersion", "0.9.4"),
+        tr("miuixVersion", "0.9.5-rc03"),
         tr("miuixAttribution", "提供 HyperOS 风格界面组件、偏好设置、图标与模糊效果，构成本模块设置界面的基础。感谢 MIUIX 作者与贡献者。"),
         "https://github.com/compose-miuix-ui/miuix",
     ),
@@ -15699,7 +15749,7 @@ private fun OpenSource(back: () -> Unit) = AppPage(tr("\u5f00\u6e90\u4ee3\u7801\
                         Text("${item.version} \u00b7 ${item.license}", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(top = 3.dp))
                         Text(item.description, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(top = 6.dp))
                     }
-                    Image(MiuixIcons.Regular.ChevronForward, null, Modifier.padding(start = 12.dp).size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantSummary))
+                    Image(rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward), null, Modifier.padding(start = 12.dp).size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantSummary))
                 }
             }
         }
@@ -15745,10 +15795,11 @@ internal fun AppPage(
         LocalToolbarBackdrop provides backdrop,
         LocalToolbarCollapsed provides collapsedFraction,
         LocalDialogBackdrop provides backdrop,
+        LocalMiuixBackdrop provides progressiveBackdrop,
     ) {
     Box(Modifier.fillMaxSize().background(surface)) {
     pageBackground?.let {
-        Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) { it() }
+        Box(Modifier.fillMaxSize().layerBackdrop(backdrop).miuixLayerBackdrop(progressiveBackdrop)) { it() }
     }
     Scaffold(
         modifier = Modifier.blur(coveredBlur),
@@ -16104,8 +16155,8 @@ private fun LanguageEditor(pack: LanguagePack, onClose: () -> Unit, onSaved: (La
     }
     Box(Modifier.fillMaxSize().momentumBackTransform(predictiveBack)) {
     AppPage(tr("edit_language", "编辑语言"), onBack = ::requestClose, actions = {
-        GlassToolbarIconButton(MiuixIcons.Regular.Download, tr("saveAsJson", tr("保存为 JSON", "保存为 JSON"))) { exporter.launch("language.json") }
-        GlassToolbarIconButton(MiuixIcons.Regular.Ok, tr("saveInApp", tr("应用内保存", "应用内保存"))) {
+        GlassToolbarIconButton(MiuixIcons.Symbol.Download, tr("saveAsJson", tr("保存为 JSON", "保存为 JSON"))) { exporter.launch("language.json") }
+        GlassToolbarIconButton(MiuixIcons.Symbol.Ok, tr("saveInApp", tr("应用内保存", "应用内保存"))) {
             runCatching {
                 val o = JSONObject(text)
                 val name = o.optString("languageName", "").trim()
@@ -16164,7 +16215,19 @@ private fun GlassLyricFloatingToolbar(
     val tint = (if (isLightTheme) ComposeColor(0xFFF8F8F8) else surface).copy(alpha = .80f)
     val shadowColor = if (isLightTheme) ComposeColor.Gray else ComposeColor.Black
     val shape = RoundedCornerShape(50.dp)
-    val glassModifier = if (backdrop != null && isRuntimeShaderSupported()) {
+    val glassModifier = if (isHyperOsGlassEnabled()) {
+        val glassShape = remember { GlassShape(CornerSize(50), CornerSize(50), CornerSize(50), CornerSize(50)) }
+        val fallbackFill = GlassFloatingToolbarDefaults.fill()
+        Modifier.glassPanel(
+            backdrop = LocalMiuixBackdrop.current,
+            shape = glassShape,
+            material = GlassFloatingToolbarDefaults.material().translucentHyperGlass(),
+            stroke = GlassFloatingToolbarDefaults.stroke(),
+            shadow = GlassShadows.Float,
+            shading = false,
+            fallback = Modifier.clip(glassShape).background(fallbackFill, glassShape),
+        )
+    } else if (backdrop != null && isRuntimeShaderSupported()) {
         Modifier.drawBackdrop(
             backdrop = backdrop,
             shape = { shape },
@@ -16201,7 +16264,45 @@ private fun GlassLyricFloatingToolbar(
 
 @Composable
 internal fun GlassToolbarIconButton(
+    icon: VariableSymbol,
+    description: String,
+    backdrop: LayerBackdrop? = LocalToolbarBackdrop.current,
+    collapsedFraction: Float = LocalToolbarCollapsed.current,
+    containerPadding: PaddingValues = PaddingValues(horizontal = 2.dp),
+    iconTranslationX: Dp = 0.dp,
+    onClick: () -> Unit,
+) = GlassToolbarIconButton(
+    painter = rememberSymbolPainter(icon),
+    description = description,
+    backdrop = backdrop,
+    collapsedFraction = collapsedFraction,
+    containerPadding = containerPadding,
+    iconTranslationX = iconTranslationX,
+    onClick = onClick,
+)
+
+@Composable
+internal fun GlassToolbarIconButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    backdrop: LayerBackdrop? = LocalToolbarBackdrop.current,
+    collapsedFraction: Float = LocalToolbarCollapsed.current,
+    containerPadding: PaddingValues = PaddingValues(horizontal = 2.dp),
+    iconTranslationX: Dp = 0.dp,
+    onClick: () -> Unit,
+) = GlassToolbarIconButton(
+    painter = androidx.compose.ui.graphics.vector.rememberVectorPainter(icon),
+    description = description,
+    backdrop = backdrop,
+    collapsedFraction = collapsedFraction,
+    containerPadding = containerPadding,
+    iconTranslationX = iconTranslationX,
+    onClick = onClick,
+)
+
+@Composable
+private fun GlassToolbarIconButton(
+    painter: androidx.compose.ui.graphics.painter.Painter,
     description: String,
     backdrop: LayerBackdrop? = LocalToolbarBackdrop.current,
     collapsedFraction: Float = LocalToolbarCollapsed.current,
@@ -16238,8 +16339,31 @@ internal fun GlassToolbarIconButton(
             .clickable(interactionSource = null, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier.matchParentSize()
+        val hyperOsGlass = isHyperOsGlassEnabled()
+        val toolbarCircleGlass = if (hyperOsGlass) {
+            val circleGlassShape = remember { GlassShape(CornerSize(50), CornerSize(50), CornerSize(50), CornerSize(50)) }
+            val fallbackFill = GlassTopAppBarDefaults.buttonFill()
+            Modifier
+                .graphicsLayer {
+                    alpha = glassAlpha
+                    scaleX = drag.scaleX
+                    scaleY = drag.scaleY
+                    val velocity = abs(drag.velocity.coerceIn(-1f, 1f))
+                    scaleX *= 1f + velocity * .12f
+                    scaleY /= 1f + velocity * .08f
+                    translationX = drag.value * 5.dp.toPx()
+                }
+                .glassPanel(
+                    backdrop = LocalMiuixBackdrop.current,
+                    shape = circleGlassShape,
+                    material = GlassTopAppBarDefaults.buttonMaterial().translucentHyperGlass(),
+                    stroke = GlassTopAppBarDefaults.buttonStroke(),
+                    shadow = GlassShadows.Float,
+                    shading = false,
+                    fallback = Modifier.clip(circleGlassShape).background(fallbackFill, circleGlassShape),
+                )
+        } else {
+            Modifier
                 .graphicsLayer { alpha = glassAlpha }
                 .then(if (backdrop != null) Modifier.drawBackdrop(
                     backdrop = backdrop,
@@ -16262,11 +16386,15 @@ internal fun GlassToolbarIconButton(
                     },
                     onDrawSurface = { drawCircle(glassTint) },
                 ) else Modifier.background(glassTint, CircleShape))
+        }
+        Box(
+            Modifier.matchParentSize()
+                .then(toolbarCircleGlass)
                 .then(highlight.modifier),
         ) {
         }
         Image(
-            icon,
+            painter,
             description,
             Modifier.size(22.dp).graphicsLayer { translationX = iconTranslationX.toPx() },
             colorFilter = ColorFilter.tint(iconColor),
@@ -16459,7 +16587,7 @@ internal fun toolbarGlassHighlight(progress: Float = 0f): Highlight {
 @Composable
 private fun GlassBackButton(backdrop: LayerBackdrop, collapsedFraction: Float, onClick: () -> Unit) {
     GlassToolbarIconButton(
-        icon = MiuixIcons.Regular.ChevronBackward,
+        icon = MiuixIcons.Symbol.ChevronBackward,
         description = tr("\u8fd4\u56de", "\u8fd4\u56de"),
         onClick = onClick,
         backdrop = backdrop,
@@ -16502,8 +16630,30 @@ private fun GlassRefreshButton(
             .clickable(enabled = enabled, interactionSource = null, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            Modifier.matchParentSize()
+        val refreshCircleGlass = if (isHyperOsGlassEnabled()) {
+            val circleGlassShape = remember { GlassShape(CornerSize(50), CornerSize(50), CornerSize(50), CornerSize(50)) }
+            val fallbackFill = GlassTopAppBarDefaults.buttonFill()
+            Modifier
+                .graphicsLayer {
+                    alpha = glassAlpha
+                    scaleX = drag.scaleX
+                    scaleY = drag.scaleY
+                    val velocity = abs(drag.velocity.coerceIn(-1f, 1f))
+                    scaleX *= 1f + velocity * .12f
+                    scaleY /= 1f + velocity * .08f
+                    translationX = drag.value * 5.dp.toPx()
+                }
+                .glassPanel(
+                    backdrop = LocalMiuixBackdrop.current,
+                    shape = circleGlassShape,
+                    material = GlassTopAppBarDefaults.buttonMaterial().translucentHyperGlass(),
+                    stroke = GlassTopAppBarDefaults.buttonStroke(),
+                    shadow = GlassShadows.Float,
+                    shading = false,
+                    fallback = Modifier.clip(circleGlassShape).background(fallbackFill, circleGlassShape),
+                )
+        } else {
+            Modifier
                 .graphicsLayer { alpha = glassAlpha }
                 .drawBackdrop(
                     backdrop = backdrop,
@@ -16532,10 +16682,14 @@ private fun GlassRefreshButton(
                     },
                     onDrawSurface = { drawCircle(glassTint) }
                 )
+        }
+        Box(
+            Modifier.matchParentSize()
+                .then(refreshCircleGlass)
                 .then(highlight.modifier)
         )
         Image(
-            MiuixIcons.Regular.Refresh,
+            rememberSymbolPainter(MiuixIcons.Symbol.Refresh),
             tr("重启作用域应用", "重启作用域应用"),
             Modifier.size(22.dp),
             colorFilter = ColorFilter.tint(iconColor),
@@ -16605,30 +16759,40 @@ internal fun GlassActionButton(
     val tint = (surfaceColor ?: surface).copy(alpha = TOOLBAR_GLASS_SURFACE_ALPHA)
     val backdrop = LocalToolbarBackdrop.current
     val collapsedFraction = LocalToolbarCollapsed.current
+    val actionCircleGlass = if (isHyperOsGlassEnabled()) {
+        val circleGlassShape = remember { GlassShape(CornerSize(50), CornerSize(50), CornerSize(50), CornerSize(50)) }
+        Modifier.glassPanel(
+            backdrop = LocalMiuixBackdrop.current,
+            shape = circleGlassShape,
+            material = (if (surfaceColor != null) GlassFloatingActionButtonDefaults.material() else GlassTopAppBarDefaults.buttonMaterial()).translucentHyperGlass(),
+            stroke = GlassFloatingActionButtonDefaults.stroke(),
+            shadow = GlassShadows.Float,
+            shading = false,
+            fallback = Modifier.clip(circleGlassShape).background(tint, circleGlassShape),
+        )
+    } else if (backdrop != null) {
+        Modifier.drawBackdrop(
+            backdrop = backdrop,
+            shape = { CircleShape },
+            effects = {
+                vibrancy()
+                blur(TOOLBAR_GLASS_BLUR_RADIUS.toPx())
+                toolbarGlassLens(drag.pressProgress)
+            },
+            highlight = { toolbarGlassHighlight(drag.pressProgress) },
+            shadow = { Shadow.Default.copy(radius = 5.dp, color = ComposeColor.Black, alpha = .24f) },
+            innerShadow = null,
+            onDrawSurface = { drawCircle(tint) },
+        )
+    } else {
+        Modifier.background(tint)
+    }
     Box(
         Modifier.padding(end = 4.dp).size(size)
             .then(if (enabled) highlight.gestureModifier else Modifier)
             .then(if (enabled) drag.modifier else Modifier)
             .clip(CircleShape)
-            .then(
-                if (backdrop != null) {
-                    Modifier.drawBackdrop(
-                        backdrop = backdrop,
-                        shape = { CircleShape },
-                        effects = {
-                            vibrancy()
-                            blur(TOOLBAR_GLASS_BLUR_RADIUS.toPx())
-                            toolbarGlassLens(drag.pressProgress)
-                        },
-                        highlight = { toolbarGlassHighlight(drag.pressProgress) },
-                        shadow = { Shadow.Default.copy(radius = 5.dp, color = ComposeColor.Black, alpha = .24f) },
-                        innerShadow = null,
-                        onDrawSurface = { drawCircle(tint) },
-                    )
-                } else {
-                    Modifier.background(tint)
-                }
-            )
+            .then(actionCircleGlass)
             .graphicsLayer { alpha = if (enabled) 1f else .45f * collapsedFraction.coerceIn(.5f, 1f) }
             .clickable(enabled = enabled, interactionSource = null, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,

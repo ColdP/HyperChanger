@@ -6,7 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.util.LruCache
 import com.materialkolor.hct.Hct
-import com.materialkolor.palettes.CorePalette
+import com.materialkolor.palettes.TonalPalette
 import com.materialkolor.quantize.QuantizerCelebi
 import com.materialkolor.score.Score
 import kotlin.math.PI
@@ -108,11 +108,11 @@ internal object ControlCenterMediaCoverColorEngine {
     private fun extractMonetTextColors(bitmap: Bitmap): MediaCoverTextColors {
         val seed = extractMonetSeed(bitmap)
         val sourceHct = Hct.fromInt(seed)
-        val palette = CorePalette.of(seed)
         val unified = if (sourceHct.chroma < 8.0) {
-            palette.n1.tone(94)
+            TonalPalette.fromHueAndChroma(sourceHct.hue, 4.0).tone(94)
         } else {
-            ensureDarkGlassLegibility(palette.a1.tone(90), minRatio = 7.0)
+            val a1 = TonalPalette.fromHueAndChroma(sourceHct.hue, maxOf(48.0, sourceHct.chroma))
+            ensureDarkGlassLegibility(a1.tone(90), minRatio = 7.0)
         }
         return MediaCoverTextColors(
             titleColor = unified,
