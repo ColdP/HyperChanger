@@ -25,8 +25,8 @@ android {
         applicationId = "btm.m.os4.systemuihook"
         minSdk = 35
         targetSdk = 37
-        versionCode = 1020301
-        versionName = "1.2.3 RC1"
+        versionCode = 1020339
+        versionName = "1.2.3"
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         ndk { abiFilters += "arm64-v8a" }
 

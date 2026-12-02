@@ -32,7 +32,7 @@ HyperChanger is a modern Xposed module for Xiaomi HyperOS 4. Its companion app c
 
 The source version is defined by `versionName` in [app/build.gradle.kts](app/build.gradle.kts); the README does not duplicate the version string. See [Releases](https://github.com/ColdP/HyperChanger/releases) for downloads and release notes.
 
-See the [1.2.2 release notes](RELEASE_NOTES_1.2.2.md) for historical release notes (in Simplified Chinese).
+See the release notes for [1.2.3](RELEASE_NOTES_1.2.3.md) and [1.2.2](RELEASE_NOTES_1.2.2.md) in Simplified Chinese.
 
 The project is still in testing and primarily targets **HyperOS 4 (Android 17)**. Device, region, system build, and app version differences can affect features. Meeting the minimum installation version does not imply full feature support.
 
@@ -50,6 +50,7 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 - Adjust icon scale, landscape visibility, and backgrounds under “Status bar & Control center → Control center top buttons”. Choose solid color, advanced material, or soft glass, with independent or global soft-glass parameters.
 - Customize separate portrait and landscape layouts in the modern Control Center for WLAN, mobile data, media, brightness, and volume tiles, with tile corner smoothing, automatic small-tile filling, media-source icon hiding, large-cover media cards (with adaptive color extraction), vertical multi-page paging with a side indicator, Focus Mode control cards, and layout reset.
 - Choose upper-panel items from a tile catalog and retain tile sizes; the catalog adds a “Quick Connect” card combining Wi‑Fi, mobile data, Bluetooth, hotspot, and related toggles into one card with independent corner radius adjustment. The editor previews system-style icons and current media artwork and titles. Move top buttons to the bottom and save separate icon scales, corners, and spacing for each position.
+- Combine tiles into expandable groups. Configure each slot, active color, expanded layout, and tap behavior, then drag saved groups into the upper Control Center layout.
 - Adjust volume-panel blur, glass strength, background opacity, corners, and volume-slider width and height.
 - Use built-in or user presets and share notification-shade, Control Center, Classic Control Center, soft-glass, and clear-frost settings through JSON or QR codes.
 
@@ -64,7 +65,7 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 
 ### Lock screen, music, and wallpapers
 
-- Customize the lock-screen clock appearance, horizontal position, and depth effects. Manage a clock font library to import, preview, and apply TTF/OTF fonts (also selectable directly in the lock-screen clock editor). “Clock Avoidance” adaptively stretches large clock digits around the wallpaper subject's contour and resolves depth conflicts.
+- Customize the lock-screen clock appearance, horizontal position, and depth effects. Import, preview, and apply TTF/OTF fonts, with an option to convert imported fonts to digits-only fonts. Imported fonts also appear in the lock-screen clock editor. “Clock Avoidance” adaptively stretches large clock digits around the wallpaper subject's contour and resolves depth conflicts.
 - Customize charging text, custom bottom text, bottom shortcuts, bottom gesture line (with material, width/height scaling, vertical offset, and unlock hint animation), fingerprint icon, and PIN entry appearance.
 - Configure the lock-screen editor background, template-count limit, lock-screen capsule, and face-unlock island; integrate AMap navigation with the lock-screen capsule.
 - Lock-screen widgets: arrange up to 2 rows and 8 slots (wide and tall variants span multiple slots), combining world clock, countdown, notes, activity rings, flashlight, weather, battery, sunrise/sunset, steps, alarms, schedules, and signature images. Reorder widgets, follow the clock bottom, adjust scale and vertical position, tune colors and materials, and tap to toggle the flashlight or ringer mode. Widgets automatically hide when entering the music-cover or lyrics lock screen and restore upon exit.
@@ -79,6 +80,8 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 - Adjust Dock height, horizontal and bottom margins, corners, colors, opacity, and blur.
 - Adjust glass blur and optical parameters independently for the launcher and Dock, or use global parameters; Dock also offers system defaults. Folders and recents have their own material settings. Customize folder columns, icon row spacing, and Dock icon vertical offset.
 - Folder enhancements (requires Rust launcher `8.01.02.9239`): supports an iOS-style folder background following the launcher material, with adjustable continuous corners, background scale, and full-screen blur; portrait 3-column folders can display 9 apps per page with horizontal full-page swiping; vertical scrolling supports progressive top and bottom edge blur, blurring icons and labels more as they approach the edges.
+- Customize launcher icons with icon packs, per-app replacements, and imported images. Adjust the crop shape, corner radius, background color, and outline. Applying the icons requires Root access.
+- Customize launcher app opening and closing animations. Preview, save, and share spring curve presets and adjust damping, response time, transition tilt, and corner compensation.
 - Remove HyperOS widget whitelist restrictions, allow Android widgets in widget stacks, and unlock soft-glass backgrounds for Android widgets.
 - Hide the recent-apps clear button while either retaining or disabling its action.
 - The Dock requires both System Framework and launcher scopes, plus a manual device restart on first use.
@@ -138,13 +141,15 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 - Remove the 10-minute watch-face trial limit in Mi Fitness.
 - Override MiShare's AirDrop availability checks. Actual transfers still depend on system components, hardware, and the receiving device.
 - Add screen-recording frame-rate and bitrate options and configure a custom output directory.
-- Add quick and anywhere-screenshot options.
+- Add quick and anywhere-screenshot options. Automatically hide the status bar, with an option to hide Super Island as well, when taking a screenshot.
+- Customize transit and access card artwork in Xiaomi Smart Card. Import images or ZIP archives, preview and export designs, adjust corners and colors, and apply the artwork to card lists and related Mi Wallet entries.
 - Configure System Framework options for multiple or forced freeform windows, remembered window state and position, background activity for edge-docked windows, immediate volume adjustment, removal of high-volume warnings, forced dark mode, the native installer, and disabling the mandatory PIN entry every 72 hours.
 - Disable system updates, remove selected OTA restrictions, and customize displayed system and SOTA versions.
+- Choose a ColorOS, iOS, or One UI style for System Updater. Customize the background, logo, version information, release notes card, buttons, and download progress bar. Title-bar gradient blur can be enabled separately.
 
 ### Module app, languages, and updates
 
-- A MIUIX-based settings interface (with COUI components) supporting Hyper, Harmony, and ColorOS interface styles, Glass / HyperOS Glass material switching, light/dark/system themes, multiple bottom navigation styles, global seamless 3D tilt shared transitions, and predictive back animations. Enable Monet colors and Home Monet icons, and choose system colors, one of 10 built-in themes, or a custom color.
+- A MIUIX-based settings interface (with COUI components) supporting Hyper, Harmony, and ColorOS interface styles, Glass / HyperOS Glass material switching, light/dark/system themes, multiple bottom navigation styles, global seamless 3D tilt shared transitions, and predictive back animations. Choose Hyper or Color icons for the home page and enable Monet colors. Use system colors, one of 10 built-in themes, or a custom color.
 - Open floating glass search to find specific settings by name, description, keyword, or app package ID (displayed with category icons) and jump directly to their pages. Choose whether results include the module's own settings.
 - Built-in Simplified Chinese, English, and Japanese, with language-pack import, export, and editing.
 - Import and export module settings as JSON or ZIP with supported resources, preview settings and assets before import, and manage scoped app restarts from the app.
@@ -197,6 +202,7 @@ Enable the module in Vector / LSPosed and select the scopes required by your fea
 | Themes | `com.android.thememanager` |
 | Xiaomi Shop | `com.xiaomi.shop` |
 | Mi Wallet | `com.mipay.wallet` |
+| Xiaomi Smart Card | `com.miui.tsmclient` |
 | Mi Fitness | `com.mi.health` |
 | Apple Music | `com.apple.android.music` |
 | NetEase Cloud Music | `com.netease.cloudmusic` |
@@ -252,7 +258,7 @@ The Process hot reload switch under Settings → Module safety defaults to on an
 - **Classic Control Center presets:** includes four built-in styles, with support for saving custom setups, JSON import/export, and QR-code sharing.
 - **Soft-glass presets:** use built-in or custom parameter presets and share them through JSON or QR codes. Surfaces configured to follow global parameters use the corresponding global soft-glass values.
 - **Clear-frost presets:** use built-in or custom parameter presets and share them through JSON or QR codes to synchronize blend colors, highlight strokes, Control Center shadows, and backdrop parameters together.
-- **Module settings presets:** choose configuration only (JSON) or configuration and resources (ZIP) in Settings. ZIP includes supported local Settings appearance assets, icons, lyrics, screenshot shells, lock-screen assets, imported lock-screen clock fonts, App Vault backgrounds, and navigation material preview images. JSON contains no file payloads. Preview groups and resources before confirming an import that overwrites settings. External image references and depth-wallpaper packs are excluded and must be transferred separately. App-navigation fields absent from older presets retain their current values.
+- **Module settings presets:** choose configuration only (JSON) or configuration and resources (ZIP) in Settings. ZIP includes supported local Settings appearance assets, launcher icons, Xiaomi Smart Card artwork, lyrics, screenshot shells, lock-screen assets, imported lock-screen clock fonts, App Vault backgrounds, and navigation material preview images. JSON contains no file payloads. Preview groups and resources before confirming an import that overwrites settings. External image references and depth-wallpaper packs are excluded and must be transferred separately. App-navigation fields absent from older presets retain their current values.
 - **Language packs:** choose Chinese, English, Japanese, or the system language. Use [languages/example.json](languages/example.json) as a template and import, edit, or export packs in the app.
 
 Use the matching import entry for each preset type. Review imported settings and follow the prompts for options that require a restart.
