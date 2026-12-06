@@ -360,7 +360,6 @@ private enum class PageId {
     CLEAR_FROST_PRESETS,
     CAMERA_MAIN,
     CAMERA_GALLERY_EDITOR,
-    GALLERY_PHOTO_UI,
     CAMERA_WATERMARKS,
     CAMERA_SHUTTER_SOUNDS,
     IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_TILE_GROUP, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CONTROL_CENTER_FOCUS_MODE_EDITOR, CLASSIC_CONTROL_CENTER, CLASSIC_CONTROL_CENTER_PRESETS,
@@ -494,7 +493,6 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.CAMERA,
     PageId.CAMERA_MAIN,
     PageId.CAMERA_GALLERY_EDITOR,
-    PageId.GALLERY_PHOTO_UI,
     PageId.CAMERA_WATERMARKS,
     PageId.CAMERA_SHUTTER_SOUNDS,
     PageId.CAMERA_PALETTE -> R.drawable.hc_home_camera
@@ -6924,7 +6922,6 @@ private fun Detail(
         PageId.CAMERA -> Camera(openPage, back)
         PageId.CAMERA_MAIN,
         PageId.CAMERA_GALLERY_EDITOR -> CameraSectionPage(page, cameras, updateCamera, openPage, back)
-        PageId.GALLERY_PHOTO_UI -> GalleryPhotoUiPage(back = back)
         PageId.CAMERA_WATERMARKS -> CameraWatermarkPage(cameras.watermark, cameras.customWatermarkModel, { transform -> updateCamera { it.copy(watermark = transform(it.watermark)) } }, back)
         PageId.CAMERA_SHUTTER_SOUNDS -> CameraShutterPage(cameras.shutter, { transform -> updateCamera { it.copy(shutter = transform(it.shutter)) } }, back)
         PageId.CAMERA_PALETTE -> CameraPalette(cameras, updateCamera, back)
@@ -14941,11 +14938,6 @@ private fun Camera(openPage: (PageId) -> Unit, back: () -> Unit) = AppPage(
                 SharedViewArrowPreference(
                     title = tr("cameraGalleryEditorSectionTitle", "相册编辑"),
                     onClick = { openPage(PageId.CAMERA_GALLERY_EDITOR) },
-                )
-                SharedViewArrowPreference(
-                    title = tr("galleryPhotoUiTitle", "相册照片详情与信息页"),
-                    summary = tr("galleryPhotoUiEntrySummary", "悬浮胶囊顶部栏、三段式底部栏、动态照片播放与圆角信息卡片"),
-                    onClick = { openPage(PageId.GALLERY_PHOTO_UI) },
                 )
             }
         }
