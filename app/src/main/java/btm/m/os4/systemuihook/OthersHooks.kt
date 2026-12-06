@@ -363,6 +363,7 @@ internal class OthersHooks(
             if (packageName == "com.tencent.mm") {
                 // Avatar tuning is independent from the optional custom bottom bar.
                 btm.m.liquidglass.hook.WeChatAvatarRadiusHooks.install(module, param.defaultClassLoader)
+                btm.m.liquidglass.hook.WeChatChatHooks.install(module, param.defaultClassLoader, prefs)
             }
             if (packageName == "com.mi.health" && ScopedSettings.getBoolean(
                     prefs,

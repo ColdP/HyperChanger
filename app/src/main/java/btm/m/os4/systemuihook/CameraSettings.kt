@@ -28,6 +28,8 @@ data class CameraSettings(
     val preserveNativeFocalLengths: Boolean = true,
     val galleryAllWatermarks: Boolean = true,
     val galleryPaletteUnlocked: Boolean = false,
+    val mediaEditorAllFilters: Boolean = false,
+    val mediaEditorAppearance: MediaEditorAppearanceSettings = MediaEditorAppearanceSettings(),
     val instantMode: Int = 0,
     val allXiaomi18Features: Boolean = true,
     val customWatermarkModel: String = "",
@@ -86,6 +88,8 @@ private fun SharedPreferences.toCameraSettings() = CameraSettings(
     preserveNativeFocalLengths = getBoolean(CAMERA_PRESERVE_FOCAL_LENGTHS, true),
     galleryAllWatermarks = getBoolean(CAMERA_GALLERY_WATERMARKS, true),
     galleryPaletteUnlocked = getBoolean(CAMERA_GALLERY_PALETTE, false),
+    mediaEditorAllFilters = readMediaEditorAllFilters(),
+    mediaEditorAppearance = readMediaEditorAppearance(),
     instantMode = getInt(CAMERA_INSTANT_MODE, 0).coerceIn(0, 1),
     allXiaomi18Features = getBoolean(CAMERA_ALL_XIAOMI18_FEATURES, true),
     customWatermarkModel = getString(CAMERA_CUSTOM_WATERMARK_MODEL, "")?.trim()?.take(64) ?: "",
@@ -115,6 +119,8 @@ private fun SharedPreferences.writeCameraSettings(value: CameraSettings) {
         .putBoolean(CAMERA_PRESERVE_FOCAL_LENGTHS, value.preserveNativeFocalLengths)
         .putBoolean(CAMERA_GALLERY_WATERMARKS, value.galleryAllWatermarks)
         .putBoolean(CAMERA_GALLERY_PALETTE, value.galleryPaletteUnlocked)
+        .writeMediaEditorAllFilters(value.mediaEditorAllFilters)
+        .writeMediaEditorAppearance(value.mediaEditorAppearance)
         .putInt(CAMERA_INSTANT_MODE, value.instantMode.coerceIn(0, 1))
         .putBoolean(CAMERA_ALL_XIAOMI18_FEATURES, value.allXiaomi18Features)
         .putString(CAMERA_CUSTOM_WATERMARK_MODEL, value.customWatermarkModel.trim().take(64))
@@ -141,4 +147,5 @@ private fun SharedPreferences.writeCameraSettings(value: CameraSettings) {
 internal fun completeCameraFeaturePreset(values: JSONObject) {
     val enabled = values.optJSONObject(CAMERA_ALL_XIAOMI18_FEATURES)?.getBoolean("value") ?: true
     values.put(CAMERA_ALL_XIAOMI18_FEATURES, JSONObject().put("type", "boolean").put("value", enabled))
+    completeMediaEditorPreset(values)
 }

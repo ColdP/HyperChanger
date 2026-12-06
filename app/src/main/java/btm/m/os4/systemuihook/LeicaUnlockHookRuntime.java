@@ -45,6 +45,7 @@ public class LeicaUnlockHookRuntime extends XposedModule {
 
     private volatile SharedPreferences preferences;
     private final Camera68Hooks camera68Hooks = new Camera68Hooks(this, () -> preferences);
+    private final MediaEditorHooks mediaEditorHooks = new MediaEditorHooks(this, () -> preferences);
     private volatile boolean targetProcess;
     /** True while this module instance is running inside Gallery/MediaEditor. */
     private volatile boolean galleryProcess;
@@ -152,6 +153,11 @@ public class LeicaUnlockHookRuntime extends XposedModule {
         }
         if (CameraModuleConfig.isGalleryPackage(param.getPackageName())) {
             galleryProcess = true;
+            if (MediaEditorHooks.matches(param.getApplicationInfo())) {
+                camera68Hooks.installWatermarkHooks(param.getDefaultClassLoader(), true);
+                mediaEditorHooks.install(param.getDefaultClassLoader());
+                return;
+            }
             if (pref(CameraModuleConfig.KEY_GALLERY_ALL_WATERMARKS, true)
                     || pref(CameraModuleConfig.KEY_GALLERY_PALETTE_UNLOCKED, false)) {
                 if (pref(CameraModuleConfig.KEY_GALLERY_ALL_WATERMARKS, true)) {
@@ -223,6 +229,13 @@ public class LeicaUnlockHookRuntime extends XposedModule {
         ClassLoader classLoader = param.getClassLoader();
         if (CameraModuleConfig.isGalleryPackage(param.getPackageName())) {
             galleryProcess = true;
+            if (MediaEditorHooks.matches(param.getApplicationInfo())) {
+                if (btm.m.os4.systemuihook.OsCompatibility.areHooksAllowed()) {
+                    camera68Hooks.installWatermarkHooks(classLoader, true);
+                    mediaEditorHooks.install(classLoader);
+                }
+                return;
+            }
             if (pref(CameraModuleConfig.KEY_GALLERY_ALL_WATERMARKS, true)
                     || pref(CameraModuleConfig.KEY_GALLERY_PALETTE_UNLOCKED, false)) {
                 if (pref(CameraModuleConfig.KEY_GALLERY_ALL_WATERMARKS, true)) {

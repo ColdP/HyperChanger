@@ -81,6 +81,7 @@ import btm.m.liquidglass.NavigationScaleSettings
 import btm.m.liquidglass.NavigationCornerSettings
 import btm.m.liquidglass.NavigationMaterialSettings
 import btm.m.liquidglass.hook.WeChatAvatarRadiusSettings
+import btm.m.liquidglass.hook.WeChatChatSettings
 import btm.m.liquidglass.rememberMomentumPredictiveBack
 import btm.m.liquidglass.momentumBackTransform
 import kotlin.math.roundToInt
@@ -951,6 +952,31 @@ private fun AppNavigationSettings(appItem: AppNavItem, store: AppNavigationSetti
                             onChanged()
                         },
                     )
+                }
+            }
+            if (appItem.packageName == "com.tencent.mm") {
+                item {
+                    Group(tr("wechatChatAppearance", "聊天界面")) {
+                        for (surface in WeChatChatSettings.Surface.entries) {
+                            var checked by remember(surface, prefs, service) {
+                                mutableStateOf(WeChatChatSettings.enabled(prefs, surface))
+                            }
+                            SwitchPreference(
+                                title = when (surface) {
+                                    WeChatChatSettings.Surface.TITLE ->
+                                        tr("wechatFloatingChatTitle", "悬浮标题栏")
+                                    WeChatChatSettings.Surface.COMPOSER ->
+                                        tr("wechatFloatingChatComposer", "悬浮输入框")
+                                },
+                                checked = checked,
+                                onCheckedChange = { value ->
+                                    checked = value
+                                    WeChatChatSettings.save(prefs, service, surface, value)
+                                    onChanged()
+                                },
+                            )
+                        }
+                    }
                 }
             }
             item {

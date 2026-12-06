@@ -29,6 +29,19 @@ internal class SystemUiHooks(
     private val logTag: String,
 ) {
     private val islandSimulationGlowBridgeClasses = mutableSetOf<Class<*>>()
+    private val multiSmallIslandHook = MultiSmallIslandHook(module, hookDeoptimized, logTag)
+
+    fun installMultiSmallIslandClockHook(classLoader: ClassLoader, preferences: SharedPreferences) {
+        if (ModuleSafetyRuntime.allows(SafetySection.ISLAND) && MultiSmallIslandSettings.isEnabled(preferences)) {
+            multiSmallIslandHook.installClock(classLoader)
+        }
+    }
+
+    fun installMultiSmallIslandHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
+        if (ModuleSafetyRuntime.allows(SafetySection.ISLAND) && MultiSmallIslandSettings.isEnabled(preferences)) {
+            multiSmallIslandHook.install(classLoader)
+        }
+    }
 
     /** The vendor's new island Bundle drops the big-island effect requested by our simulator. */
     fun installIslandSimulationGlowBridge(classLoader: ClassLoader) {

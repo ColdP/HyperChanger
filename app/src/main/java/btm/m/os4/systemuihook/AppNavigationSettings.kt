@@ -14,6 +14,7 @@ import btm.m.liquidglass.NavigationScaleSettings
 import btm.m.liquidglass.NavigationCornerSettings
 import btm.m.liquidglass.ScopedSettings
 import btm.m.liquidglass.hook.WeChatAvatarRadiusSettings
+import btm.m.liquidglass.hook.WeChatChatSettings
 import btm.m.liquidglass.hook.XiaohongshuPublishSettings
 import btm.m.liquidglass.hook.RedditCreateSettings
 import io.github.libxposed.service.XposedService
@@ -32,8 +33,8 @@ internal class AppNavigationSettingsStore internal constructor(val preferences: 
     fun syncRemote(service: XposedService) = syncPreferences(service.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
 
     internal fun syncPreferences(remote: SharedPreferences) {
-        val localValues = preferences.all.filterKeys { isAppNavigationPreference(it) && !NavigationCornerSettings.isPreference(it) && !NavigationScaleSettings.isPreference(it) && !NavigationOffsetSettings.isPreference(it) && !XiaohongshuPublishSettings.isPreference(it) && !RedditCreateSettings.isPreference(it) && !HyperFloatingAccentSettings.isPreference(it) && !NavigationMaterialSettings.isPreference(it) && !HyperDockedNavigationSettings.isPreference(it) }
-        val remoteValues = remote.all.filterKeys { isAppNavigationPreference(it) && !NavigationCornerSettings.isPreference(it) && !NavigationScaleSettings.isPreference(it) && !NavigationOffsetSettings.isPreference(it) && !XiaohongshuPublishSettings.isPreference(it) && !RedditCreateSettings.isPreference(it) && !HyperFloatingAccentSettings.isPreference(it) && !NavigationMaterialSettings.isPreference(it) && !HyperDockedNavigationSettings.isPreference(it) }
+        val localValues = preferences.all.filterKeys(::usesSharedSync)
+        val remoteValues = remote.all.filterKeys(::usesSharedSync)
         // Recover installations made by older versions; subsequent page edits save both copies.
         val merged = remoteValues + localValues
         writeValues(preferences, merged)
@@ -46,7 +47,15 @@ internal class AppNavigationSettingsStore internal constructor(val preferences: 
         HyperFloatingAccentSettings.syncPreferences(preferences, remote)
         NavigationMaterialSettings.syncPreferences(preferences, remote)
         HyperDockedNavigationSettings.syncPreferences(preferences, remote)
+        WeChatChatSettings.syncPreferences(preferences, remote)
     }
+
+    private fun usesSharedSync(key: String): Boolean = isAppNavigationPreference(key) &&
+        !NavigationCornerSettings.isPreference(key) && !NavigationScaleSettings.isPreference(key) &&
+        !NavigationOffsetSettings.isPreference(key) && !XiaohongshuPublishSettings.isPreference(key) &&
+        !RedditCreateSettings.isPreference(key) && !HyperFloatingAccentSettings.isPreference(key) &&
+        !NavigationMaterialSettings.isPreference(key) && !HyperDockedNavigationSettings.isPreference(key) &&
+        !WeChatChatSettings.isPreference(key)
 
     private fun writeValues(target: SharedPreferences, values: Map<String, *>) {
         val editor = target.edit()
@@ -85,6 +94,7 @@ internal fun isAppNavigationPreference(key: String): Boolean =
     HyperFloatingAccentSettings.isPreference(key) ||
     XiaohongshuPublishSettings.isPreference(key) ||
     RedditCreateSettings.isPreference(key) ||
+    WeChatChatSettings.isPreference(key) ||
     NavigationOffsetSettings.isPreference(key) ||
         key.startsWith("scope.") && key.substringAfterLast('.') in appNavigationSettingNames ||
         key == ScopedSettings.key("com.mipay.wallet", ScopedSettings.KEY_VISIBLE_TABS) ||
@@ -97,6 +107,7 @@ internal fun completeAppNavigationPreset(values: JSONObject, preferences: Shared
     NavigationCornerSettings.completePreset(values)
     XiaohongshuPublishSettings.completePreset(values)
     RedditCreateSettings.completePreset(values)
+    WeChatChatSettings.completePreset(values)
     HyperFloatingAccentSettings.completePreset(values)
     NavigationMaterialSettings.completePreset(values)
     HyperDockedNavigationSettings.completePreset(values)

@@ -198,8 +198,10 @@ internal class Camera68Hooks(
      * This is also called from Gallery/MediaEditor, where the same obfuscated
      * watermark classes may be loaded from a feature dex.
      */
-    fun installWatermarkHooks(loader: ClassLoader) {
-        for (name in listOf("bv.a", "eo0.b")) optional("watermark-identity:$name") {
+    @JvmOverloads
+    fun installWatermarkHooks(loader: ClassLoader, isMediaEditor21043: Boolean = false) {
+        val identitySources = if (isMediaEditor21043) listOf("go0.b") else listOf("bv.a", "eo0.b")
+        for (name in identitySources) optional("watermark-identity:$name") {
             val source = Class.forName(name, false, loader).getDeclaredMethod("a")
             val pair = source.returnType.getDeclaredConstructor(Any::class.java, Any::class.java)
             hook(source, "watermark-identity") { result, _, _ ->
@@ -210,7 +212,9 @@ internal class Camera68Hooks(
         }
         // These methods update BOTH the logo image selector and model text.
         // Keep the native resource paths/colors; only pass the selected identity.
-        for ((name, method) in listOf("com.xiaomi.cam.watermark.a" to "J0", "mm0.a" to "F")) {
+        val templateSelectors = if (isMediaEditor21043) listOf("om0.a" to "F")
+            else listOf("com.xiaomi.cam.watermark.a" to "J0", "mm0.a" to "F")
+        for ((name, method) in templateSelectors) {
             optional("watermark-template:$name") {
                 val target = Class.forName(name, false, loader).getDeclaredMethod(
                     method, String::class.java, String::class.java, Boolean::class.javaPrimitiveType,
@@ -235,6 +239,12 @@ internal class Camera68Hooks(
                     }
                 }
             }
+        }
+        if (isMediaEditor21043) {
+            optional("editor-watermark-model-view-2.10.43") {
+                installWatermarkModelView(loader, "um0.l", "um0.h", "ml0.s0", "d", "getId", "editor-watermark-model-view-2.10.43")
+            }
+            return
         }
         optional("watermark-device-model") {
             val device = Class.forName("Pe.b", false, loader)

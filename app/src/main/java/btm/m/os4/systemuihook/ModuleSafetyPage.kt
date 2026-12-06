@@ -22,7 +22,13 @@ import top.yukonga.miuix.kmp.preference.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
-internal fun ModuleSafetyPage(openLogs: () -> Unit, onEnterOobe: () -> Unit, back: () -> Unit) {
+internal fun ModuleSafetyPage(
+    openLogs: () -> Unit,
+    openInterfaceElements: () -> Unit,
+    openIconCatalog: () -> Unit,
+    onEnterOobe: () -> Unit,
+    back: () -> Unit,
+) {
     val context = LocalContext.current
     val service by HookApplication.service.collectAsStateWithLifecycle()
     val store = remember { ModuleSafetySettingsStore(context) }
@@ -103,6 +109,8 @@ internal fun ModuleSafetyPage(openLogs: () -> Unit, onEnterOobe: () -> Unit, bac
                         }
                         ModuleHotReloadPreferences(enabled = !busy)
                         ArrowPreference(tr("进入 OOBE", "进入 OOBE"), onClick = onEnterOobe)
+                        SharedViewArrowPreference(tr("interfaceElements", "界面元素"), onClick = openInterfaceElements)
+                        SharedViewArrowPreference(tr("iconCatalog", "图标"), onClick = openIconCatalog)
                     }
                 }
                 item {

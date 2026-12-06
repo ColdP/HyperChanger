@@ -175,8 +175,10 @@ data class MusicMiniPlayerState(
     val isPlaying: Boolean = false
 )
 
-private class NativeViewMiuixBackdrop(
-    private val sourceView: View
+internal class NativeViewMiuixBackdrop(
+    private val sourceView: View,
+    private val keepSampleInsideSource: Boolean = false,
+    private val observeRefresh: () -> Unit = {},
 ) : MiuixBackdrop {
     override val isCoordinatesDependent: Boolean = true
 
@@ -186,6 +188,7 @@ private class NativeViewMiuixBackdrop(
         layerBlock: (GraphicsLayerScope.() -> Unit)?,
         downscaleFactor: Float
     ) {
+        observeRefresh()
         val surfacePosition = coordinates?.positionInWindow() ?: return
         if (!sourceView.isAttachedToWindow || sourceView.width <= 0 || sourceView.height <= 0) return
         val sourcePosition = IntArray(2).also(sourceView::getLocationInWindow)
@@ -194,10 +197,11 @@ private class NativeViewMiuixBackdrop(
         try {
             val scale = 1f / downscaleFactor.coerceAtLeast(1f)
             canvas.scale(scale, scale)
-            canvas.translate(
-                sourcePosition[0] - surfacePosition.x,
-                sourcePosition[1] - surfacePosition.y
-            )
+            val surfaceTop = surfacePosition.y - sourcePosition[1]
+            val sampleTop = if (keepSampleInsideSource) {
+                surfaceTop.coerceIn(0f, (sourceView.height - (coordinates?.size?.height ?: 0)).toFloat().coerceAtLeast(0f))
+            } else surfaceTop
+            canvas.translate(sourcePosition[0] - surfacePosition.x, -sampleTop)
             sourceView.draw(canvas)
         } finally {
             canvas.restore()

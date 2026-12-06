@@ -360,6 +360,7 @@ private enum class PageId {
     CLEAR_FROST_PRESETS,
     CAMERA_MAIN,
     CAMERA_GALLERY_EDITOR,
+    GALLERY_PHOTO_UI,
     CAMERA_WATERMARKS,
     CAMERA_SHUTTER_SOUNDS,
     IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_TILE_GROUP, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CONTROL_CENTER_FOCUS_MODE_EDITOR, CLASSIC_CONTROL_CENTER, CLASSIC_CONTROL_CENTER_PRESETS,
@@ -383,6 +384,8 @@ private enum class PageId {
     STATUS_MOBILE_NETWORK_TYPE_TUNING,
     CLOUD_CONTROL,
     PRIVACY_GUARD,
+    INTERFACE_ELEMENTS,
+    ICON_CATALOG,
 }
 
 private data class CategorySearchItem(
@@ -491,6 +494,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.CAMERA,
     PageId.CAMERA_MAIN,
     PageId.CAMERA_GALLERY_EDITOR,
+    PageId.GALLERY_PHOTO_UI,
     PageId.CAMERA_WATERMARKS,
     PageId.CAMERA_SHUTTER_SOUNDS,
     PageId.CAMERA_PALETTE -> R.drawable.hc_home_camera
@@ -889,6 +893,8 @@ private fun moduleSettingsSearchItems(): List<CategorySearchItem> {
         entry("searchIncludeModuleSettings", "搜索结果展示 HyperChanger 设置项", module,
             keywords = "搜索 结果 展示 模块 设置 search results HyperChanger settings"),
         entry("moduleSafety", "模块安全", module, PageId.MODULE_SAFETY, "安全 救砖 safety recovery safe mode"),
+        entry("iconCatalog", "图标", module, PageId.ICON_CATALOG, "图标 svg miuix material icon"),
+        entry("interfaceElements", "界面元素", module, PageId.INTERFACE_ELEMENTS, "组件 控件 弹窗 预览 component widget dialog preview コンポーネント"),
         entry("safetyViewLogs", "查看日志", module, PageId.MODULE_LOGS, "日志 调试 log debug"),
         entry("restart_scope_apps", "重启作用域应用", module, PageId.RESTART_SCOPES, "重启 作用域 restart scope apps"),
         entry("language", "语言", module, PageId.LANGUAGE, "语言 中文 英文 日文 翻译 language translation locale"),
@@ -1339,6 +1345,7 @@ private fun Root(
         val previousHomeFolderSettings = homeFolderStore.settings
         val previousHomeFolderBackground = HomeFolderBackgroundSettingsStore(context).settings
         val previousHomeFolderViewport = HomeFolderViewportSettingsStore(context).settings
+        val previousGalleryPhotoHook = GalleryPhotoHookSettingsStore(context).settings
         val previousHomeMaterialSettings = homeMaterialStore.settings
         runCatching {
             ModulePresetCodec.importBytes(context, service, payload)
@@ -1374,6 +1381,10 @@ private fun Root(
                 readHomeNativeDockSettings(context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)),
                 homeMultiSplitSettings,
             )
+            stageGalleryNativeConfig(
+                context,
+                GalleryPhotoHookSettingsStore(context).settings,
+            )
         }.onSuccess {
             markRestartTargets(suggestedScopesForHookChange(previousSettings, settings))
             val preferences = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
@@ -1386,6 +1397,9 @@ private fun Root(
             if (previousCameras != cameraSettings) markRestartTargets(
                 setOf(ScopeApplication.CAMERA, ScopeApplication.GALLERY, ScopeApplication.MEDIA_EDITOR),
             )
+            if (previousGalleryPhotoHook != readGalleryPhotoHookSettings(preferences)) {
+                markRestartTargets(setOf(ScopeApplication.GALLERY))
+            }
             if (previousDeviceProfile != deviceProfile || previousAppearance != appearance) {
                 markRestartTargets(setOf(ScopeApplication.SETTINGS))
             }
@@ -1543,6 +1557,7 @@ private fun Root(
                 ControlCenterTopContentSettingsStore(context).syncRemote(it)
                 IslandSmoothingSettingsStore(context).syncRemote(it)
                 IslandSpacingSettingsStore(context).syncRemote(it)
+                MultiSmallIslandSettings.Store(context).syncRemote(it)
                 DynamicIslandAppearanceSettingsStore(context).syncRemote(it)
                 LockscreenFaceUnlockSettingsStore(context).syncRemote(it)
                 LockscreenBottomSettingsStore(context).syncRemote(it)
@@ -1553,6 +1568,7 @@ private fun Root(
                 musicStore.syncRemote(it)
                 HomeFolderBackgroundSettingsStore(context).syncRemote(it)
                 HomeFolderViewportSettingsStore(context).syncRemote(it)
+                GalleryPhotoHookSettingsStore(context).syncRemote(it)
                 HomeLaunchAnimationSettingsStore(context).syncRemote(it)
                 HomeGlassSettingsStore(context).syncRemote(it)
                 dockStore.syncRemote(it)
@@ -6807,6 +6823,8 @@ private fun Detail(
     when (page) {
         PageId.MODULE_SAFETY -> ModuleSafetyPage(
             openLogs = { openPage(PageId.MODULE_LOGS) },
+            openInterfaceElements = { openPage(PageId.INTERFACE_ELEMENTS) },
+            openIconCatalog = { openPage(PageId.ICON_CATALOG) },
             back = back,
             onEnterOobe = onEnterOobe,
         )
@@ -6906,6 +6924,7 @@ private fun Detail(
         PageId.CAMERA -> Camera(openPage, back)
         PageId.CAMERA_MAIN,
         PageId.CAMERA_GALLERY_EDITOR -> CameraSectionPage(page, cameras, updateCamera, openPage, back)
+        PageId.GALLERY_PHOTO_UI -> GalleryPhotoUiPage(back = back)
         PageId.CAMERA_WATERMARKS -> CameraWatermarkPage(cameras.watermark, cameras.customWatermarkModel, { transform -> updateCamera { it.copy(watermark = transform(it.watermark)) } }, back)
         PageId.CAMERA_SHUTTER_SOUNDS -> CameraShutterPage(cameras.shutter, { transform -> updateCamera { it.copy(shutter = transform(it.shutter)) } }, back)
         PageId.CAMERA_PALETTE -> CameraPalette(cameras, updateCamera, back)
@@ -6933,6 +6952,8 @@ private fun Detail(
         PageId.SETTINGS_ENTRY_ICONS -> SettingsEntryIconsPage({ openPage(PageId.SETTINGS_ENTRY_APPEARANCE) }, back)
         PageId.SETTINGS_ENTRY_APPEARANCE -> SettingsEntryAppearancePage(back)
         PageId.THEME_AND_COLOR -> ThemeAndColorPage(settings, update, appThemeStore, service, back)
+        PageId.INTERFACE_ELEMENTS -> InterfaceElementsPage(back)
+        PageId.ICON_CATALOG -> IconCatalogPage(back)
         PageId.SETTINGS_APPEARANCE_HOME -> SettingsAppearancePage(APPEARANCE_SLOT_HOME, appearance, updateAppearance, onPickAppearanceHome, onClearAppearanceHome, back)
         PageId.SETTINGS_APPEARANCE_DEVICE -> SettingsAppearancePage(APPEARANCE_SLOT_DEVICE, appearance, updateAppearance, onPickAppearanceDevice, onClearAppearanceDevice, back)
             PageId.TUTORIAL_DEVICE_CARD -> TutorialDeviceCardSettings(appearance, updateAppearance, onPickAppearanceLogo, onClearAppearanceLogo, onPickTutorialDeviceImage, onClearTutorialDeviceImage, onPickCustomDeviceLogo, onClearCustomDeviceLogo, onPickStyle1UpdateBackground, onClearStyle1UpdateBackground, onPickStyle2DeviceImage, onClearStyle2DeviceImage, onPickStyle2DeviceLogo, onClearStyle2DeviceLogo, onPickStyle2UpdateBackground, onClearStyle2UpdateBackground, onColorModeAssetAction, back)
@@ -10078,6 +10099,8 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
     var smoothingSettings by remember { mutableStateOf(smoothingStore.settings) }
     val spacingStore = remember(context) { IslandSpacingSettingsStore(context) }
     var spacingSettings by remember { mutableStateOf(spacingStore.settings) }
+    val multiSmallIslandStore = remember(context) { MultiSmallIslandSettings.Store(context) }
+    var multiSmallIslandEnabled by remember { mutableStateOf(multiSmallIslandStore.enabled) }
     val appearanceStore = remember(context) { DynamicIslandAppearanceSettingsStore(context) }
     var appearanceSettings by remember { mutableStateOf(appearanceStore.settings) }
     fun updateWidth(transform: (IslandWidthSettings) -> IslandWidthSettings) {
@@ -10103,10 +10126,24 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
         smoothingSettings = smoothingStore.settings
         service?.let(spacingStore::syncRemote)
         spacingSettings = spacingStore.settings
+        service?.let(multiSmallIslandStore::syncRemote)
+        multiSmallIslandEnabled = multiSmallIslandStore.enabled
         service?.let(appearanceStore::syncRemote)
         appearanceSettings = appearanceStore.settings
     }
     AppList(p, scroll, 28) {
+        item {
+            Group(tr("islandMultiSmallGroup", "多小岛")) {
+                SwitchPreference(
+                    title = tr("islandMultiSmallEnabled", "允许显示两个小岛"),
+                    checked = multiSmallIslandEnabled,
+                    onCheckedChange = { enabled ->
+                        multiSmallIslandStore.update(service, enabled)
+                        multiSmallIslandEnabled = multiSmallIslandStore.enabled
+                    },
+                )
+            }
+        }
         item {
             Group(tr("islandCollapsedSmoothingGroup", "背景平滑")) {
                 SwitchPreference(
@@ -14905,6 +14942,11 @@ private fun Camera(openPage: (PageId) -> Unit, back: () -> Unit) = AppPage(
                     title = tr("cameraGalleryEditorSectionTitle", "相册编辑"),
                     onClick = { openPage(PageId.CAMERA_GALLERY_EDITOR) },
                 )
+                SharedViewArrowPreference(
+                    title = tr("galleryPhotoUiTitle", "相册照片详情与信息页"),
+                    summary = tr("galleryPhotoUiEntrySummary", "悬浮胶囊顶部栏、三段式底部栏、动态照片播放与圆角信息卡片"),
+                    onClick = { openPage(PageId.GALLERY_PHOTO_UI) },
+                )
             }
         }
     }
@@ -15002,7 +15044,18 @@ private fun CameraSectionPage(section: PageId, c: CameraSettings, update: ((Came
     } }
         if (section == PageId.CAMERA_GALLERY_EDITOR) item { Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
             SwitchPreference(title = tr("相册编辑全部水印", "相册编辑全部水印"), checked = c.galleryAllWatermarks, onCheckedChange = { v -> update { it.copy(galleryAllWatermarks = v) } })
-            SwitchPreference(title = tr("解锁相册编辑 Xiaomi 18 系列新功能", "解锁相册编辑 Xiaomi 18 系列新功能"), checked = c.galleryPaletteUnlocked, onCheckedChange = { v -> update { it.copy(galleryPaletteUnlocked = v) } })
+            SwitchPreference(title = tr("media_editor_all_filters", "解锁相册编辑滤镜"), checked = c.mediaEditorAllFilters, onCheckedChange = { v -> update { it.copy(mediaEditorAllFilters = v) } })
+            SwitchPreference(title = tr("media_editor_ai_and_palette", "解锁相册编辑 AI 功能与调色盘"), checked = c.galleryPaletteUnlocked, onCheckedChange = { v -> update { it.copy(galleryPaletteUnlocked = v) } })
+            SwitchPreference(
+                title = tr("media_editor_palette_navigation", "优化调色盘界面的导航栏"),
+                checked = c.mediaEditorAppearance.paletteNavigation,
+                onCheckedChange = { checked -> update { it.copy(mediaEditorAppearance = it.mediaEditorAppearance.copy(paletteNavigation = checked)) } },
+            )
+            SwitchPreference(
+                title = tr("media_editor_title_blur", "标题栏背景渐进式模糊"),
+                checked = c.mediaEditorAppearance.titleBlur,
+                onCheckedChange = { checked -> update { it.copy(mediaEditorAppearance = it.mediaEditorAppearance.copy(titleBlur = checked)) } },
+            )
         } }
     }
     WindowDialog(show = showWatermarkModelDialog, onDismissRequest = { showWatermarkModelDialog = false }) {

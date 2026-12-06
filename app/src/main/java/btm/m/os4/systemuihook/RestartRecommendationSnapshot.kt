@@ -42,6 +42,9 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     readWidgetSettings(p)
     btm.m.liquidglass.hook.XiaohongshuPublishSettings.load(p)
     btm.m.liquidglass.hook.RedditCreateSettings.load(p)
+    btm.m.liquidglass.hook.WeChatChatSettings.Surface.entries.forEach {
+        btm.m.liquidglass.hook.WeChatChatSettings.enabled(p, it)
+    }
     btm.m.liquidglass.ScopedSettings.apps.forEach {
         btm.m.liquidglass.HyperFloatingAccentSettings.isEnabled(p, it.packageName)
     }
@@ -58,6 +61,7 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     readHomeFolderSettings(p)
     readHomeFolderBackground(p)
     readHomeFolderViewport(p)
+    readGalleryPhotoHookSettings(p)
     readHomeMaterialSettings(p)
     readHomeGlassSurface(p, false)
     readHomeGlassSurface(p, true)
@@ -66,6 +70,7 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     p.toDynamicIslandAppearanceSettings()
     readIslandSmoothingSettings(p)
     readIslandSpacingSettings(p)
+    MultiSmallIslandSettings.isEnabled(p)
     readIslandWidthSettings(p)
     readLiftToWakeSchedulePreferences(p)
     readLockscreenFaceUnlockSettings(p)

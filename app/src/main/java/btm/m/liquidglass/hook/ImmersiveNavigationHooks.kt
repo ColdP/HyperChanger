@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Insets
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.os.Build
 import btm.m.os4.systemuihook.ModuleLog as Log
 import android.view.View
@@ -17,11 +18,16 @@ import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier as ReflectModifier
 import java.util.WeakHashMap
+import java.util.IdentityHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
+@Suppress("DEPRECATION")
 object ImmersiveNavigationHooks {
     private const val TAG = "CustomNav-Immersive"
     private var contentInsetsLogWritten = false
     private val immersiveWindows = WeakHashMap<Window, Unit>()
+    private val scopedWindows = WeakHashMap<Window, ScopedWindow>()
+    private val installed = AtomicBoolean()
     private val hostNavigationBackgroundNames = arrayOf(
         "navigationBarBackground",
         "navigationBarBackgroundPadLand",
@@ -31,6 +37,7 @@ object ImmersiveNavigationHooks {
 
     @JvmStatic
     fun install(module: XposedModule) {
+        if (!installed.compareAndSet(false, true)) return
         safeInstall(module, "navigation bar color") {
             hookWindowSetter(module, "setNavigationBarColor", Int::class.javaPrimitiveType!!) {
                 arrayOf<Any>(Color.TRANSPARENT)
@@ -220,11 +227,91 @@ object ImmersiveNavigationHooks {
     }
 
     private fun isImmersiveWindow(window: Window): Boolean = synchronized(immersiveWindows) {
-        immersiveWindows.containsKey(window)
+        immersiveWindows.containsKey(window) || scopedWindows.containsKey(window)
     }
 
     private fun isImmersiveContent(view: View): Boolean = synchronized(immersiveWindows) {
-        immersiveWindows.keys.any { window -> view.rootView === window.decorView }
+        immersiveWindows.keys.any { window -> view.rootView === window.decorView } ||
+            scopedWindows.any { (window, state) ->
+                view.rootView === window.decorView && state.owners.values.all { it }
+            }
+    }
+
+    internal fun hasScopedOwnerKeepingInsets(view: View): Boolean = synchronized(immersiveWindows) {
+        scopedWindows.any { (window, state) ->
+            view.rootView === window.decorView && state.owners.values.any { !it }
+        }
+    }
+
+    /** A LauncherUI window can briefly be shared by its home overlay and an entering chat. */
+    internal class WindowLease(private val activity: Activity, private val stripContentInsets: Boolean) {
+        private var acquired = false
+
+        fun apply() {
+            if (activity.isFinishing || activity.isDestroyed) return
+            val needsInsets = !acquired
+            if (needsInsets) synchronized(immersiveWindows) {
+                scopedWindows.getOrPut(activity.window) { ScopedWindow(activity.window) }
+                    .owners[this] = stripContentInsets
+                acquired = true
+            }
+            applyImmersiveNavigation(activity)
+            if (needsInsets) activity.window.decorView.requestApplyInsets()
+        }
+
+        fun release() {
+            if (!acquired) return
+            acquired = false
+            val window = activity.window
+            val state = synchronized(immersiveWindows) {
+                val active = scopedWindows[window] ?: return
+                active.owners.remove(this)
+                if (active.owners.isEmpty()) scopedWindows.remove(window) else null
+            }
+            state?.restore(window)
+            window.decorView.requestApplyInsets()
+        }
+    }
+
+    private class ScopedWindow(window: Window) {
+        val owners = IdentityHashMap<WindowLease, Boolean>()
+        private val color = window.navigationBarColor
+        private val divider = if (Build.VERSION.SDK_INT >= 28) window.navigationBarDividerColor else 0
+        private val contrast = Build.VERSION.SDK_INT >= 29 && window.isNavigationBarContrastEnforced
+        private val visibility = window.decorView.systemUiVisibility
+        private val light = WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars
+        private val drawsBars = window.attributes.flags and WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS != 0
+        private val backgrounds = IdentityHashMap<View, Pair<Drawable?, Float>>()
+
+        fun clearBackgrounds(activity: Activity) {
+            val decor = activity.window.decorView
+            fun clear(view: View, hide: Boolean) {
+                backgrounds.putIfAbsent(view, view.background to view.alpha)
+                if (hide && view.alpha != 0f) view.alpha = 0f
+                makeBackgroundTransparent(view)
+            }
+            decor.findViewById<View>(android.R.id.navigationBarBackground)?.let { clear(it, true) }
+            for (name in hostNavigationBackgroundNames) {
+                val id = activity.resources.getIdentifier(name, "id", activity.packageName)
+                if (id != 0) decor.findViewById<View>(id)?.let { clear(it, false) }
+            }
+        }
+
+        fun restore(window: Window) {
+            backgrounds.forEach { (view, original) ->
+                view.background = original.first
+                view.alpha = original.second
+            }
+            val edgeToEdge = visibility and
+                (View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN) != 0
+            WindowCompat.setDecorFitsSystemWindows(window, !edgeToEdge)
+            window.navigationBarColor = color
+            if (Build.VERSION.SDK_INT >= 28) window.navigationBarDividerColor = divider
+            if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = contrast
+            if (!drawsBars) window.clearFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            window.decorView.systemUiVisibility = visibility
+            WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = light
+        }
     }
 
     private fun applyImmersiveNavigation(activity: Activity) {
@@ -232,9 +319,11 @@ object ImmersiveNavigationHooks {
         val window = activity.window
         if (!isImmersiveWindow(window)) return
         val decor = window.decorView
-        clearNavigationBackgrounds(activity)
+        val scoped = synchronized(immersiveWindows) { scopedWindows[window] }
+        if (scoped == null) clearNavigationBackgrounds(activity)
+        else scoped.clearBackgrounds(activity)
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-        enforceEdgeToEdgePrivateFlag(window)
+        if (scoped == null) enforceEdgeToEdgePrivateFlag(window)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         if (window.navigationBarColor != Color.TRANSPARENT) {
             window.navigationBarColor = Color.TRANSPARENT

@@ -314,7 +314,7 @@ object AppBottomNavHooks {
         barResourceName = null,
         anchorResourceName = null,
         requiredTabs = emptySet(),
-        targetVersion = "8.0.79 (3200)"
+        targetVersion = "8.0.79–8.0.80 (3220)"
     )
 
     private val pinduoduo = AppConfig(
@@ -830,7 +830,10 @@ object AppBottomNavHooks {
         colorMode: String,
         accentColor: Int = 0,
         showBadges: Boolean = true
-    ) = install(module, loader, wechat, blurRadius, labelMode, navigationStyle, advancedMaterial, colorMode, accentColor, showBadges = showBadges)
+    ) {
+        ImmersiveNavigationHooks.install(module)
+        install(module, loader, wechat, blurRadius, labelMode, navigationStyle, advancedMaterial, colorMode, accentColor, showBadges = showBadges)
+    }
 
     @JvmStatic
     @Throws(ReflectiveOperationException::class)
@@ -1135,6 +1138,10 @@ object AppBottomNavHooks {
         // These adapters provide authoritative host state and share the existing restore/rebind path.
         private val isNativeViewNavigation = isMeituan || config === douShengSheng ||
             config === reddit || isJd || isAlipay
+        private val weChatNavigation = if (config === wechat) WeChatNavigation.Detector(activity) else null
+        private val weChatWindow = if (config === wechat) ImmersiveNavigationHooks.WindowLease(activity, true) else null
+        private var weChatLastInsetMaintenanceAt = 0L
+        private var weChatLastAttachCheckAt = 0L
         private val redditNavigation = if (config === reddit) RedditNavigation.Detector(activity) else null
         private val douShengShengNavigation = if (config === douShengSheng) DouShengShengNavigation() else null
         private val douShengShengIcons = if (config === douShengSheng) DouShengShengNavIcons(activity) else null
@@ -1329,7 +1336,7 @@ object AppBottomNavHooks {
             if (config === github) GitHubNavigation.setActive(activity, false)
             nav?.visibility = View.GONE
             resetMiniPlayerPosition()
-            if (config === cmbBank || config === xiaohongshu || isNativeViewNavigation) destroy()
+            if (config === cmbBank || config === xiaohongshu || config === wechat || isNativeViewNavigation) destroy()
         }
 
         fun destroy() {
@@ -1348,6 +1355,9 @@ object AppBottomNavHooks {
             }
             nav = null
             meituanNavigation?.clear()
+            weChatNavigation?.clear()
+            weChatLastInsetMaintenanceAt = 0L
+            weChatLastAttachCheckAt = 0L
             jdNavigation?.clear()
             alipayNavigation?.clear()
             jdBackdropSource = null
@@ -1394,6 +1404,10 @@ object AppBottomNavHooks {
             val content = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
             val detected = detectBottomBar(content)
             if (detected == null) {
+                if (config === wechat) {
+                    installGuard(content)
+                    return
+                }
                 if (++attempts < 40) content.postDelayed(::attachOrRetry, 300L)
                 else btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.WARN, TAG, "No ${config.displayName} bottom navigation found")
                 return
@@ -1538,7 +1552,9 @@ object AppBottomNavHooks {
                                         iconOnly = config === xiaohongshu && tab.key == TabKey.PUBLISH,
                                         badge = showBadges && tab.badge
                                     ) {
-                                        if (tab.key != TabKey.PUBLISH && config !== cmbBank && config !== xiaohongshu && !isNativeViewNavigation) selectedIndex.intValue = index
+                                        if (tab.key != TabKey.PUBLISH && config !== cmbBank && config !== xiaohongshu &&
+                                            config !== wechat && !isNativeViewNavigation
+                                        ) selectedIndex.intValue = index
                                         openTab(tab)
                                     }
                                 },
@@ -1803,7 +1819,7 @@ object AppBottomNavHooks {
         private fun installGuard(content: ViewGroup) {
             if (guard != null) return
             guardRoot = content
-            if (config === cmbBank || config === xiaohongshu || isNativeViewNavigation) {
+            if (config === cmbBank || config === xiaohongshu || config === wechat || isNativeViewNavigation) {
                 cmbRootListener = object : View.OnAttachStateChangeListener {
                     override fun onViewAttachedToWindow(view: View) = Unit
                     override fun onViewDetachedFromWindow(view: View) {
@@ -1813,6 +1829,15 @@ object AppBottomNavHooks {
                 }.also(content::addOnAttachStateChangeListener)
             }
             guard = ViewTreeObserver.OnPreDrawListener {
+                if (config === wechat && nav == null) {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (resumed && now - weChatLastAttachCheckAt >= 300L) {
+                        weChatLastAttachCheckAt = now
+                        // Let the current host traversal finish before adding the Compose overlay.
+                        content.post(::attachOrRetry)
+                    }
+                    return@OnPreDrawListener true
+                }
                 if (isNativeViewNavigation || config === xiaohongshu || config === twitter || config === github || config === tencentMeeting || config === cmbBank || config === wechat ||
                     config.packageName == PinduoduoNavigation.PACKAGE
                 ) {
@@ -1969,6 +1994,7 @@ object AppBottomNavHooks {
                 return
             }
             if (config === cmbBank && (!resumed || nav == null)) return
+            if (config === wechat && (!resumed || nav == null)) return
             val content = activity.findViewById<ViewGroup>(android.R.id.content)
             if (config === cmbBank) {
                 val previousPage = cmbBankPage
@@ -2011,10 +2037,15 @@ object AppBottomNavHooks {
                     if (config === qq) return
                     restoreHostContentSpace()
                     restoreOriginalBar()
+                    if (config === wechat) {
+                        detectedTabs = emptyList()
+                        restoreSystemNavigationBar()
+                    }
                     return
                 }
                 val barChanged = detected.container !== originalBar
                 if (barChanged) {
+                    if (config === wechat) restoreHostContentSpace()
                     restoreOriginalBar()
                     originalBar = detected.container
                     rememberOriginalNavigationLayers(content, detected.container)
@@ -2036,6 +2067,19 @@ object AppBottomNavHooks {
                 if (config.packageName == PinduoduoNavigation.PACKAGE) {
                     if (resumed) pinduoduoSlide?.setVisible(true) else pinduoduoSlide?.hideImmediately()
                 } else nav?.visibility = if (resumed) View.VISIBLE else View.GONE
+                if (config === wechat) {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (barChanged || previousSelected != selectedIndex.intValue ||
+                        now - weChatLastInsetMaintenanceAt >= 500L
+                    ) {
+                        weChatLastInsetMaintenanceAt = now
+                        configureSystemNavigationBar()
+                        releaseHostContentSpace()
+                    }
+                    updateNavigationOverlayHeight()
+                    hideOriginalBar()
+                    return
+                }
                 if (config === qq) {
                     val maintenanceChanged = qqLastMaintenanceBar !== detected.container ||
                         qqLastMaintenanceContent !== content || qqDetectionDirty
@@ -2288,7 +2332,7 @@ object AppBottomNavHooks {
                 hideOriginalBar()
                 val touched = if (config === qq) dispatchSyntheticTap(current.clickTarget) else false
                 if (!touched && !current.clickTarget.callOnClick()) current.clickTarget.performClick()
-                current.view.postDelayed(::syncHostState, 120L)
+                current.view.postDelayed(::syncHostState, if (config === wechat) 320L else 120L)
                 if (config === qq) {
                     qqDetectionDirty = true
                     current.view.post { syncHostState() }
@@ -2487,7 +2531,7 @@ object AppBottomNavHooks {
 
         private fun releaseOriginalBarSpace() {
             // Pinterest's host hide/scroll logic compares translationY with measured height.
-            if (config === pinterest || config === xiaohongshu || isNativeViewNavigation) return
+            if (config === pinterest || config === xiaohongshu || config === wechat || isNativeViewNavigation) return
             if (config === twitter) return
             if (config === qq || config === qqMusic || config === weibo || config === xiaomiWallet ||
                 config.coordinateTabSurface
@@ -4687,17 +4731,17 @@ object AppBottomNavHooks {
                 }, trailingAction)
             }
             if (config === wechat) {
-                val native = WeChatNavigation.detect(content) ?: return null
+                val native = weChatNavigation?.detect(content) ?: return null
                 selectedIndex.intValue = native.selectedIndex
-                return DetectedBar(native.view, native.items.mapIndexed { index, item ->
-                    val key = when (index) {
-                        0 -> TabKey.HOME
-                        1 -> TabKey.CONTACTS
-                        2 -> TabKey.DISCOVER
-                        else -> TabKey.PROFILE
+                return DetectedBar(native.view, native.items.map { item ->
+                    val key = when (item.tab) {
+                        WeChatNavigation.Tab.CHATS -> TabKey.HOME
+                        WeChatNavigation.Tab.CONTACTS -> TabKey.CONTACTS
+                        WeChatNavigation.Tab.DISCOVER -> TabKey.DISCOVER
+                        WeChatNavigation.Tab.ME -> TabKey.PROFILE
                     }
                     DetectedTab(key, tr(item.label, item.label), item.view, item.clickTarget,
-                        identity = "wechat:$index:${item.label}", nativeIcon = item.icon,
+                        identity = "wechat:${item.tab.name}", nativeIcon = item.icon,
                         badge = item.badge)
                 })
             }
@@ -5136,6 +5180,7 @@ object AppBottomNavHooks {
         }
 
         private fun configureSystemNavigationBar() {
+            weChatWindow?.let { it.apply(); return }
             if (originalNavigationBarColor != null) return
             val window = activity.window
             originalNavigationBarColor = window.navigationBarColor
@@ -5166,6 +5211,7 @@ object AppBottomNavHooks {
         }
 
         private fun restoreSystemNavigationBar() {
+            weChatWindow?.let { it.release(); return }
             val originalColor = originalNavigationBarColor ?: return
             val window = activity.window
             window.navigationBarColor = originalColor

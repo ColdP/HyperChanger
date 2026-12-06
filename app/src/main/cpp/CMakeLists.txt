@@ -28,6 +28,18 @@ target_compile_options(hyperchanger_folder PRIVATE -Wall -Wextra -Werror -fvisib
 target_link_options(hyperchanger_folder PRIVATE -Wl,-z,max-page-size=16384)
 target_link_libraries(hyperchanger_folder PRIVATE android log dl)
 
+add_library(hyperchanger_gallery SHARED
+    gallery_entry.cpp
+    targets/gallery/gallery_font_hook.cpp
+    targets/gallery/gallery_photo_info.cpp
+    targets/gallery/gallery_hooks.cpp
+    targets/gallery/gallery_hooks_arm64.S)
+target_include_directories(hyperchanger_gallery PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(hyperchanger_gallery PRIVATE cxx_std_20)
+target_compile_options(hyperchanger_gallery PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
+target_link_options(hyperchanger_gallery PRIVATE -Wl,-z,max-page-size=16384)
+target_link_libraries(hyperchanger_gallery PRIVATE android log dl)
+
 include(FetchContent)
 # Unmodified src/ and COPYING from the HarfBuzz 12.3.2 upstream tag.
 FetchContent_Declare(clock_font_harfbuzz

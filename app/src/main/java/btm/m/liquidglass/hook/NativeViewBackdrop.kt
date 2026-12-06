@@ -12,6 +12,7 @@ import android.view.ViewTreeObserver
 import android.widget.TextView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.IntState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -131,7 +132,9 @@ fun rememberNativeViewBackdrop(
     sourceView: View,
     onHostPreDraw: () -> Unit,
     redrawNativeText: Boolean = false,
-    useRecordedChildren: Boolean = false
+    useRecordedChildren: Boolean = false,
+    keepSampleInsideSource: Boolean = false,
+    refresh: IntState? = null,
 ): NativeViewBackdrop {
     val graphicsLayer = rememberGraphicsLayer()
     val density = LocalDensity.current
@@ -140,6 +143,8 @@ fun rememberNativeViewBackdrop(
     backdrop.sourceView = sourceView
     backdrop.redrawNativeText = redrawNativeText
     backdrop.useRecordedChildren = useRecordedChildren
+    backdrop.keepSampleInsideSource = keepSampleInsideSource
+    backdrop.refresh = refresh
     backdrop.density = density
     backdrop.layoutDirection = layoutDirection
 
@@ -165,6 +170,8 @@ class NativeViewBackdrop internal constructor(
     internal var sourceView: View? = null
     internal var redrawNativeText: Boolean = false
     internal var useRecordedChildren: Boolean = false
+    internal var keepSampleInsideSource: Boolean = false
+    internal var refresh: IntState? = null
     internal var density: Density = Density(1f)
     internal var layoutDirection: LayoutDirection = LayoutDirection.Ltr
     private var version by mutableIntStateOf(0)
@@ -303,15 +310,19 @@ class NativeViewBackdrop internal constructor(
     ) {
         @Suppress("UNUSED_EXPRESSION")
         version
+        refresh?.intValue
         val source = sourceView ?: return
         val consumer = coordinates ?: return
         recordSource()
+        if (keepSampleInsideSource && (source.width <= 0 || source.height <= 0)) return
 
         val consumerInWindow = consumer.positionInWindow()
         val sourceInWindow = IntArray(2).also(source::getLocationInWindow)
+        val surfaceTop = consumerInWindow.y - sourceInWindow[1]
         val offset = Offset(
             consumerInWindow.x - sourceInWindow[0],
-            consumerInWindow.y - sourceInWindow[1]
+            if (keepSampleInsideSource) surfaceTop.coerceIn(0f, (source.height - size.height).coerceAtLeast(0f))
+            else surfaceTop
         )
         translate(-offset.x, -offset.y) {
             drawLayer(graphicsLayer)
