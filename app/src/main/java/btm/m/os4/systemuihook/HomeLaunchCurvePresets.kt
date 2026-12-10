@@ -264,6 +264,6 @@ internal fun HomeLaunchCurvePreset.localizedName(): String = when (id) {
     PRESET_ID_SILKY -> tr("homeLaunchCurveSilky", "丝滑阻尼")
     PRESET_ID_BOUNCY -> tr("homeLaunchCurveBouncy", "柔和回弹")
     PRESET_ID_SYSTEM_CURVE -> tr("homeLaunchCurveSystem", "跟随系统曲线")
-    PRESET_ID_ZHOU -> tr("homeLaunchCurveZhou", "周的预设")
+    PRESET_ID_ZHOU -> tr("homeLaunchCurveZhou", "周-zhou的预设")
     else -> name
 }
