@@ -2705,15 +2705,6 @@ private fun CategoryHome(
     searchNavigationStyle: String,
     onOpenModuleSettings: (ModuleSettingsSection?, PageId?) -> Unit,
 ) {
-    val context = LocalContext.current
-    var showDesktopVersionNotice by remember { mutableStateOf(false) }
-    val openWithVersionCheck: (PageId) -> Unit = { page ->
-        if (page == PageId.DESKTOP && !isDesktopVersionNoticeDismissed(context)) {
-            showDesktopVersionNotice = true
-        } else {
-            open(page)
-        }
-    }
     val resultNavigationScope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -2821,7 +2812,7 @@ private fun CategoryHome(
                     ),
                     iconStyle = homeIconStyle,
                     enabled = connected,
-                    open = openWithVersionCheck,
+                    open = open,
                 )
             }
             item {
@@ -2862,19 +2853,6 @@ private fun CategoryHome(
             }
         }
     }
-    DesktopVersionNoticeDialog(
-        show = showDesktopVersionNotice,
-        onDismissRequest = { showDesktopVersionNotice = false },
-        onGotIt = {
-            showDesktopVersionNotice = false
-            open(PageId.DESKTOP)
-        },
-        onDontShowAgain = {
-            dismissDesktopVersionNotice(context)
-            showDesktopVersionNotice = false
-            open(PageId.DESKTOP)
-        },
-    )
 }
 
 
@@ -4957,6 +4935,23 @@ private fun Desktop(
     openPage: (PageId) -> Unit,
     back: () -> Unit,
 ) = AppPage(tr("桌面", "桌面"), back, restartScopes = setOf(ScopeApplication.DESKTOP)) { padding, scroll ->
+    val context = LocalContext.current
+    var showDesktopVersionNotice by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!isDesktopVersionNoticeDismissed(context)) {
+            delay(320)
+            showDesktopVersionNotice = true
+        }
+    }
+    DesktopVersionNoticeDialog(
+        show = showDesktopVersionNotice,
+        onDismissRequest = { showDesktopVersionNotice = false },
+        onGotIt = { showDesktopVersionNotice = false },
+        onDontShowAgain = {
+            dismissDesktopVersionNotice(context)
+            showDesktopVersionNotice = false
+        },
+    )
     AppList(padding, scroll) {
         item {
             Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
