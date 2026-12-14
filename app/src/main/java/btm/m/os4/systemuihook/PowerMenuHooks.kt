@@ -20,6 +20,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.Collections
 import java.util.WeakHashMap
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 internal class PowerMenuHooks(
@@ -29,8 +30,15 @@ internal class PowerMenuHooks(
 ) {
     private val hookedDialogClasses = mutableSetOf<Class<*>>()
     private val hookedSliderClasses = mutableSetOf<Class<*>>()
-    private val extraSlidersByCenter = Collections.synchronizedMap(WeakHashMap<View, Pair<View, View>>())
+    private val extraSlidersByCenter = Collections.synchronizedMap(WeakHashMap<View, ExtraSliders>())
     private val auxiliarySliders = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+
+    private data class ExtraSliders(
+        val left: FrameLayout,
+        val right: FrameLayout,
+        val dummyDark: FrameLayout,
+        val realDark: FrameLayout?,
+    )
 
     fun install(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
@@ -66,9 +74,10 @@ internal class PowerMenuHooks(
                     val result = chain.proceed()
                     val center = chain.thisObject as? View ?: return@intercept result
                     val window = chain.getArg(0) as? Window ?: return@intercept result
-                    extraSlidersByCenter[center]?.let { (left, right) ->
-                        runCatching { showMethod.invoke(left, window) }
-                        runCatching { showMethod.invoke(right, window) }
+                    extraSlidersByCenter[center]?.let { extra ->
+                        syncDummyDarkBounds(extra.dummyDark, extra.realDark, center.parent as? View)
+                        runCatching { showMethod.invoke(extra.left, window) }
+                        runCatching { showMethod.invoke(extra.right, window) }
                     }
                     result
                 }
@@ -77,9 +86,9 @@ internal class PowerMenuHooks(
                 .setId("power-menu:slider-dismiss").intercept { chain ->
                     val result = chain.proceed()
                     val center = chain.thisObject as? View ?: return@intercept result
-                    extraSlidersByCenter[center]?.let { (left, right) ->
-                        runCatching { dismissMethod.invoke(left) }
-                        runCatching { dismissMethod.invoke(right) }
+                    extraSlidersByCenter[center]?.let { extra ->
+                        runCatching { dismissMethod.invoke(extra.left) }
+                        runCatching { dismissMethod.invoke(extra.right) }
                     }
                     result
                 }
@@ -88,9 +97,9 @@ internal class PowerMenuHooks(
                 .setId("power-menu:slider-dismiss-no-anim").intercept { chain ->
                     val result = chain.proceed()
                     val center = chain.thisObject as? View ?: return@intercept result
-                    extraSlidersByCenter[center]?.let { (left, right) ->
-                        runCatching { dismissNoAnimMethod.invoke(left) }
-                        runCatching { dismissNoAnimMethod.invoke(right) }
+                    extraSlidersByCenter[center]?.let { extra ->
+                        runCatching { dismissNoAnimMethod.invoke(extra.left) }
+                        runCatching { dismissNoAnimMethod.invoke(extra.right) }
                     }
                     result
                 }
@@ -143,10 +152,14 @@ internal class PowerMenuHooks(
                 it.name == "setBorderDrawable" && it.parameterCount == 1
             }?.apply { isAccessible = true }
 
+            val darkField = findField(sliderClass, "mDark")
+            val sliderWidthField = findField(sliderClass, "mSliderWidth")
             val shutdownTextField = findField(sliderClass, "mShutdownTextElement")
             val rebootTextField = findField(sliderClass, "mRebootTextElement")
             val baseElementClass = sliderClass.classLoader!!.loadClass(SLIDER_BASE_ELEMENT_CLASS)
             val elementViewField = findField(baseElementClass, "mView")
+            val elementWidthField = findField(baseElementClass, "mWidth")
+            val elementLeftField = findField(baseElementClass, "mLeft")
 
             val initViewsMethod = dialogClass.getDeclaredMethod("initViews").apply { isAccessible = true }
             val sliderViewDismissMethod =
@@ -166,6 +179,9 @@ internal class PowerMenuHooks(
                     if (extraSlidersByCenter.containsKey(centerSlider)) return@intercept result
 
                     val useMaterial = runCatching { useMaterialField?.getBoolean(dialog) ?: false }.getOrDefault(false)
+                    val realDark = runCatching { darkField?.get(centerSlider) as? FrameLayout }.getOrNull()
+                    val dummyDark = FrameLayout(context)
+                    syncDummyDarkBounds(dummyDark, realDark, talkbackLayout)
 
                     val leftCallback = createSliderCallback(
                         classLoader = sliderClass.classLoader!!,
@@ -192,16 +208,24 @@ internal class PowerMenuHooks(
                         },
                     )
 
-                    val leftSlider = sliderCtor.newInstance(context, leftCallback, FrameLayout(context)) as FrameLayout
-                    val rightSlider = sliderCtor.newInstance(context, rightCallback, FrameLayout(context)) as FrameLayout
+                    val leftSlider = sliderCtor.newInstance(context, leftCallback, dummyDark) as FrameLayout
+                    val rightSlider = sliderCtor.newInstance(context, rightCallback, dummyDark) as FrameLayout
 
                     auxiliarySliders[leftSlider] = true
                     auxiliarySliders[rightSlider] = true
+
+                    val centerLp = centerSlider.layoutParams as? FrameLayout.LayoutParams
+                        ?: return@intercept result
+                    val sliderWidth = runCatching { sliderWidthField?.getInt(centerSlider) }
+                        .getOrNull()?.takeIf { it > 0 }
+                        ?: centerLp.width.takeIf { it > 0 }
+                        ?: (96f * context.resources.displayMetrics.density).roundToInt()
 
                     configureExtraSlider(
                         context = context,
                         slider = leftSlider,
                         centerSlider = centerSlider,
+                        sliderWidth = sliderWidth,
                         useMaterial = useMaterial,
                         setUseMaterialMethod = setUseMaterialMethod,
                         setBorderDrawableMethod = setBorderDrawableMethod,
@@ -210,11 +234,14 @@ internal class PowerMenuHooks(
                         shutdownTextField = shutdownTextField,
                         rebootTextField = rebootTextField,
                         elementViewField = elementViewField,
+                        elementWidthField = elementWidthField,
+                        elementLeftField = elementLeftField,
                     )
                     configureExtraSlider(
                         context = context,
                         slider = rightSlider,
                         centerSlider = centerSlider,
+                        sliderWidth = sliderWidth,
                         useMaterial = useMaterial,
                         setUseMaterialMethod = setUseMaterialMethod,
                         setBorderDrawableMethod = setBorderDrawableMethod,
@@ -223,28 +250,34 @@ internal class PowerMenuHooks(
                         shutdownTextField = shutdownTextField,
                         rebootTextField = rebootTextField,
                         elementViewField = elementViewField,
+                        elementWidthField = elementWidthField,
+                        elementLeftField = elementLeftField,
                     )
 
-                    val centerLp = centerSlider.layoutParams as? FrameLayout.LayoutParams
-                        ?: return@intercept result
-                    val density = context.resources.displayMetrics.density
-                    val screenWidth = context.resources.displayMetrics.widthPixels
-                    val sliderWidth = centerLp.width.takeIf { it > 0 }
-                        ?: centerSlider.measuredWidth.takeIf { it > 0 }
-                        ?: (96f * density).roundToInt()
-                    val desiredGap = (24f * density).roundToInt()
-                    val outerMargin = (12f * density).roundToInt()
-                    val minGap = (4f * density).roundToInt()
-                    val maxGap = ((screenWidth - outerMargin * 2 - sliderWidth * 3) / 2).coerceAtLeast(minGap)
-                    val gap = desiredGap.coerceAtMost(maxGap)
-                    val offset = (sliderWidth + gap).toFloat()
+                    val extra = ExtraSliders(
+                        left = leftSlider,
+                        right = rightSlider,
+                        dummyDark = dummyDark,
+                        realDark = realDark,
+                    )
+                    extraSlidersByCenter[centerSlider] = extra
 
-                    leftSlider.translationX = -offset
-                    rightSlider.translationX = offset
+                    val leftLp = FrameLayout.LayoutParams(centerLp)
+                    val rightLp = FrameLayout.LayoutParams(centerLp)
+                    talkbackLayout.addView(leftSlider, leftLp)
+                    talkbackLayout.addView(rightSlider, rightLp)
 
-                    talkbackLayout.addView(leftSlider, FrameLayout.LayoutParams(centerLp))
-                    talkbackLayout.addView(rightSlider, FrameLayout.LayoutParams(centerLp))
-                    extraSlidersByCenter[centerSlider] = leftSlider to rightSlider
+                    applyHorizontalPlacement(context, talkbackLayout, centerSlider, leftSlider, rightSlider, sliderWidth)
+                    centerSlider.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+                        syncDummyDarkBounds(dummyDark, realDark, talkbackLayout)
+                        val currentWidth = (right - left).takeIf { it > 0 } ?: sliderWidth
+                        applyHorizontalPlacement(context, talkbackLayout, centerSlider, leftSlider, rightSlider, currentWidth)
+                        if (bottom > top) {
+                            alignVerticalBounds(leftSlider, top, bottom)
+                            alignVerticalBounds(rightSlider, top, bottom)
+                        }
+                    }
+
                     result
                 }
 
@@ -253,9 +286,9 @@ internal class PowerMenuHooks(
                     val dialog = chain.thisObject
                     val centerSlider = runCatching { dialog?.let { centerSliderField?.get(it) as? View } }.getOrNull()
                     if (centerSlider != null) {
-                        extraSlidersByCenter.remove(centerSlider)?.let { (left, right) ->
-                            auxiliarySliders.remove(left)
-                            auxiliarySliders.remove(right)
+                        extraSlidersByCenter.remove(centerSlider)?.let { extra ->
+                            auxiliarySliders.remove(extra.left)
+                            auxiliarySliders.remove(extra.right)
                         }
                     }
                     chain.proceed()
@@ -267,11 +300,63 @@ internal class PowerMenuHooks(
         }
     }
 
+    private fun syncDummyDarkBounds(
+        dummyDark: FrameLayout,
+        realDark: FrameLayout?,
+        fallbackParent: View?,
+    ) {
+        val width = realDark?.width?.takeIf { it > 0 }
+            ?: fallbackParent?.width?.takeIf { it > 0 }
+            ?: dummyDark.context.resources.displayMetrics.widthPixels
+        val height = realDark?.height?.takeIf { it > 0 }
+            ?: fallbackParent?.height?.takeIf { it > 0 }
+            ?: dummyDark.context.resources.displayMetrics.heightPixels
+        if (dummyDark.width != width || dummyDark.height != height) {
+            dummyDark.layout(0, 0, width, height)
+        }
+    }
+
+    private fun applyHorizontalPlacement(
+        context: Context,
+        talkbackLayout: View,
+        centerSlider: View,
+        leftSlider: View,
+        rightSlider: View,
+        sliderWidth: Int,
+    ) {
+        val density = context.resources.displayMetrics.density
+        val parentWidth = talkbackLayout.width.takeIf { it > 0 }
+            ?: context.resources.displayMetrics.widthPixels
+        val centerLeft = if (centerSlider.width > 0) centerSlider.left else (parentWidth - sliderWidth) / 2
+        val desiredGap = (sliderWidth * 0.28f).roundToInt()
+            .coerceIn((8f * density).roundToInt(), (28f * density).roundToInt())
+        val outerMargin = (12f * density).roundToInt()
+        val minGap = (4f * density).roundToInt()
+        val maxGapLeft = (centerLeft - outerMargin - sliderWidth).coerceAtLeast(minGap)
+        val maxGapRight = (parentWidth - (centerLeft + sliderWidth) - outerMargin - sliderWidth).coerceAtLeast(minGap)
+        val gap = desiredGap.coerceAtMost(minOf(maxGapLeft, maxGapRight))
+        val offset = (sliderWidth + gap).toFloat()
+
+        if (leftSlider.translationX != -offset) {
+            leftSlider.translationX = -offset
+        }
+        if (rightSlider.translationX != offset) {
+            rightSlider.translationX = offset
+        }
+    }
+
+    private fun alignVerticalBounds(slider: View, top: Int, bottom: Int) {
+        if (slider.top != top || slider.bottom != bottom) {
+            slider.layout(slider.left, top, slider.right, bottom)
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun configureExtraSlider(
         context: Context,
         slider: FrameLayout,
         centerSlider: View,
+        sliderWidth: Int,
         useMaterial: Boolean,
         setUseMaterialMethod: Method?,
         setBorderDrawableMethod: Method?,
@@ -280,6 +365,8 @@ internal class PowerMenuHooks(
         shutdownTextField: Field?,
         rebootTextField: Field?,
         elementViewField: Field?,
+        elementWidthField: Field?,
+        elementLeftField: Field?,
     ) {
         slider.clipChildren = false
         slider.clipToPadding = false
@@ -297,14 +384,40 @@ internal class PowerMenuHooks(
 
         slider.setOnTouchListener { _, _ -> true }
 
-        runCatching {
-            val topElement = shutdownTextField?.get(slider)
-            val topView = topElement?.let { elementViewField?.get(it) as? TextView }
-            topView?.text = topLabel
+        updateTextElement(
+            element = shutdownTextField?.get(slider),
+            label = topLabel,
+            sliderWidth = sliderWidth,
+            elementViewField = elementViewField,
+            elementWidthField = elementWidthField,
+            elementLeftField = elementLeftField,
+        )
+        updateTextElement(
+            element = rebootTextField?.get(slider),
+            label = bottomLabel,
+            sliderWidth = sliderWidth,
+            elementViewField = elementViewField,
+            elementWidthField = elementWidthField,
+            elementLeftField = elementLeftField,
+        )
+    }
 
-            val bottomElement = rebootTextField?.get(slider)
-            val bottomView = bottomElement?.let { elementViewField?.get(it) as? TextView }
-            bottomView?.text = bottomLabel
+    private fun updateTextElement(
+        element: Any?,
+        label: String,
+        sliderWidth: Int,
+        elementViewField: Field?,
+        elementWidthField: Field?,
+        elementLeftField: Field?,
+    ) {
+        if (element == null) return
+        runCatching {
+            val textView = elementViewField?.get(element) as? TextView ?: return
+            textView.isSingleLine = true
+            textView.text = label
+            val textWidth = ceil(textView.paint.measureText(label).toDouble()).toInt() + 2
+            elementWidthField?.setInt(element, textWidth)
+            elementLeftField?.setInt(element, (sliderWidth - textWidth) / 2)
         }
     }
 
