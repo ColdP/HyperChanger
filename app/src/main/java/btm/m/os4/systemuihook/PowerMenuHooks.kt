@@ -30,15 +30,18 @@ internal class PowerMenuHooks(
 ) {
     private val hookedDialogClasses = mutableSetOf<Class<*>>()
     private val hookedSliderClasses = mutableSetOf<Class<*>>()
-    private val extraSlidersByCenter = Collections.synchronizedMap(WeakHashMap<View, ExtraSliders>())
+    private val groupsBySlider = Collections.synchronizedMap(WeakHashMap<View, SliderGroup>())
     private val auxiliarySliders = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
 
-    private data class ExtraSliders(
+    private data class SliderGroup(
+        val center: View,
         val left: FrameLayout,
         val right: FrameLayout,
-        val dummyDark: FrameLayout,
-        val realDark: FrameLayout?,
-    )
+        val realDark: FrameLayout,
+    ) {
+        fun others(active: View): List<View> = listOf(center, left, right).filter { it !== active }
+        fun all(): List<View> = listOf(center, left, right)
+    }
 
     fun install(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
@@ -68,16 +71,23 @@ internal class PowerMenuHooks(
                 Float::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType,
             ).apply { isAccessible = true }
+            val handleMoveAlphaMethod = sliderClass.getDeclaredMethod(
+                "handleActionMoveForAlpha",
+                Float::class.javaPrimitiveType,
+            ).apply { isAccessible = true }
+            val handleUpMethod = sliderClass.getDeclaredMethod("handleActionUp").apply { isAccessible = true }
+            val dragModeField = findField(sliderClass, "mDragButtonMode")
 
             hookDeoptimized(showMethod).setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("power-menu:slider-show").intercept { chain ->
                     val result = chain.proceed()
                     val center = chain.thisObject as? View ?: return@intercept result
+                    if (auxiliarySliders.containsKey(center)) return@intercept result
                     val window = chain.getArg(0) as? Window ?: return@intercept result
-                    extraSlidersByCenter[center]?.let { extra ->
-                        syncDummyDarkBounds(extra.dummyDark, extra.realDark, center.parent as? View)
-                        runCatching { showMethod.invoke(extra.left, window) }
-                        runCatching { showMethod.invoke(extra.right, window) }
+                    groupsBySlider[center]?.let { group ->
+                        group.all().forEach { it.alpha = 1f }
+                        runCatching { showMethod.invoke(group.left, window) }
+                        runCatching { showMethod.invoke(group.right, window) }
                     }
                     result
                 }
@@ -86,9 +96,10 @@ internal class PowerMenuHooks(
                 .setId("power-menu:slider-dismiss").intercept { chain ->
                     val result = chain.proceed()
                     val center = chain.thisObject as? View ?: return@intercept result
-                    extraSlidersByCenter[center]?.let { extra ->
-                        runCatching { dismissMethod.invoke(extra.left) }
-                        runCatching { dismissMethod.invoke(extra.right) }
+                    if (auxiliarySliders.containsKey(center)) return@intercept result
+                    groupsBySlider[center]?.let { group ->
+                        runCatching { dismissMethod.invoke(group.left) }
+                        runCatching { dismissMethod.invoke(group.right) }
                     }
                     result
                 }
@@ -97,9 +108,10 @@ internal class PowerMenuHooks(
                 .setId("power-menu:slider-dismiss-no-anim").intercept { chain ->
                     val result = chain.proceed()
                     val center = chain.thisObject as? View ?: return@intercept result
-                    extraSlidersByCenter[center]?.let { extra ->
-                        runCatching { dismissNoAnimMethod.invoke(extra.left) }
-                        runCatching { dismissNoAnimMethod.invoke(extra.right) }
+                    if (auxiliarySliders.containsKey(center)) return@intercept result
+                    groupsBySlider[center]?.let { group ->
+                        runCatching { dismissNoAnimMethod.invoke(group.left) }
+                        runCatching { dismissNoAnimMethod.invoke(group.right) }
                     }
                     result
                 }
@@ -111,6 +123,33 @@ internal class PowerMenuHooks(
                         return@intercept null
                     }
                     chain.proceed()
+                }
+
+            hookDeoptimized(handleMoveAlphaMethod).setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("power-menu:slider-move-fade-others").intercept { chain ->
+                    val result = chain.proceed()
+                    val active = chain.thisObject as? View ?: return@intercept result
+                    val group = groupsBySlider[active] ?: return@intercept result
+                    val otherAlpha = (1f - group.realDark.alpha * 1.5f).coerceIn(0f, 1f)
+                    group.others(active).forEach { other ->
+                        other.animate().cancel()
+                        other.alpha = otherAlpha
+                    }
+                    result
+                }
+
+            hookDeoptimized(handleUpMethod).setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("power-menu:slider-up-restore-others").intercept { chain ->
+                    val result = chain.proceed()
+                    val active = chain.thisObject as? View ?: return@intercept result
+                    val group = groupsBySlider[active] ?: return@intercept result
+                    val dragMode = runCatching { dragModeField?.getInt(active) ?: 0 }.getOrDefault(0)
+                    if (dragMode == 0) {
+                        group.others(active).forEach { other ->
+                            other.animate().alpha(1f).setDuration(200L).start()
+                        }
+                    }
+                    result
                 }
         }.onFailure { error ->
             HookModuleLogger.log(module, Log.WARN, logTag, "Could not install power menu slider hooks", error)
@@ -176,12 +215,11 @@ internal class PowerMenuHooks(
                     val context = contextField?.get(dialog) as? Context ?: return@intercept result
                     val talkbackLayout = talkbackLayoutField?.get(dialog) as? FrameLayout ?: return@intercept result
                     val centerSlider = centerSliderField?.get(dialog) as? View ?: return@intercept result
-                    if (extraSlidersByCenter.containsKey(centerSlider)) return@intercept result
+                    if (groupsBySlider.containsKey(centerSlider)) return@intercept result
 
                     val useMaterial = runCatching { useMaterialField?.getBoolean(dialog) ?: false }.getOrDefault(false)
                     val realDark = runCatching { darkField?.get(centerSlider) as? FrameLayout }.getOrNull()
-                    val dummyDark = FrameLayout(context)
-                    syncDummyDarkBounds(dummyDark, realDark, talkbackLayout)
+                        ?: FrameLayout(context)
 
                     val leftCallback = createSliderCallback(
                         classLoader = sliderClass.classLoader!!,
@@ -208,8 +246,8 @@ internal class PowerMenuHooks(
                         },
                     )
 
-                    val leftSlider = sliderCtor.newInstance(context, leftCallback, dummyDark) as FrameLayout
-                    val rightSlider = sliderCtor.newInstance(context, rightCallback, dummyDark) as FrameLayout
+                    val leftSlider = sliderCtor.newInstance(context, leftCallback, realDark) as FrameLayout
+                    val rightSlider = sliderCtor.newInstance(context, rightCallback, realDark) as FrameLayout
 
                     auxiliarySliders[leftSlider] = true
                     auxiliarySliders[rightSlider] = true
@@ -254,13 +292,15 @@ internal class PowerMenuHooks(
                         elementLeftField = elementLeftField,
                     )
 
-                    val extra = ExtraSliders(
+                    val group = SliderGroup(
+                        center = centerSlider,
                         left = leftSlider,
                         right = rightSlider,
-                        dummyDark = dummyDark,
                         realDark = realDark,
                     )
-                    extraSlidersByCenter[centerSlider] = extra
+                    groupsBySlider[centerSlider] = group
+                    groupsBySlider[leftSlider] = group
+                    groupsBySlider[rightSlider] = group
 
                     val leftLp = FrameLayout.LayoutParams(centerLp)
                     val rightLp = FrameLayout.LayoutParams(centerLp)
@@ -269,7 +309,6 @@ internal class PowerMenuHooks(
 
                     applyHorizontalPlacement(context, talkbackLayout, centerSlider, leftSlider, rightSlider, sliderWidth)
                     centerSlider.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
-                        syncDummyDarkBounds(dummyDark, realDark, talkbackLayout)
                         val currentWidth = (right - left).takeIf { it > 0 } ?: sliderWidth
                         applyHorizontalPlacement(context, talkbackLayout, centerSlider, leftSlider, rightSlider, currentWidth)
                         if (bottom > top) {
@@ -286,9 +325,11 @@ internal class PowerMenuHooks(
                     val dialog = chain.thisObject
                     val centerSlider = runCatching { dialog?.let { centerSliderField?.get(it) as? View } }.getOrNull()
                     if (centerSlider != null) {
-                        extraSlidersByCenter.remove(centerSlider)?.let { extra ->
-                            auxiliarySliders.remove(extra.left)
-                            auxiliarySliders.remove(extra.right)
+                        groupsBySlider.remove(centerSlider)?.let { group ->
+                            groupsBySlider.remove(group.left)
+                            groupsBySlider.remove(group.right)
+                            auxiliarySliders.remove(group.left)
+                            auxiliarySliders.remove(group.right)
                         }
                     }
                     chain.proceed()
@@ -297,22 +338,6 @@ internal class PowerMenuHooks(
             HookModuleLogger.log(module, Log.INFO, logTag, "Installed power menu multi-function hooks")
         }.onFailure { error ->
             HookModuleLogger.log(module, Log.WARN, logTag, "Could not install power menu dialog hooks", error)
-        }
-    }
-
-    private fun syncDummyDarkBounds(
-        dummyDark: FrameLayout,
-        realDark: FrameLayout?,
-        fallbackParent: View?,
-    ) {
-        val width = realDark?.width?.takeIf { it > 0 }
-            ?: fallbackParent?.width?.takeIf { it > 0 }
-            ?: dummyDark.context.resources.displayMetrics.widthPixels
-        val height = realDark?.height?.takeIf { it > 0 }
-            ?: fallbackParent?.height?.takeIf { it > 0 }
-            ?: dummyDark.context.resources.displayMetrics.heightPixels
-        if (dummyDark.width != width || dummyDark.height != height) {
-            dummyDark.layout(0, 0, width, height)
         }
     }
 
