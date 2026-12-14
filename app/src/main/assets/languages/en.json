@@ -3714,5 +3714,9 @@
   "cameraVersionNoticeTitle": "Version Notice",
   "cameraVersionNoticeMessage": "Requires Camera version %1$s",
   "versionNoticeGotIt": "Got it",
-  "versionNoticeDontShowAgain": "Don't show again"
+  "versionNoticeDontShowAgain": "Don't show again",
+  "power_menu_title": "Power Menu",
+  "power_menu_desc": "Enable multi-function power menu sliders to reboot into Recovery, Fastboot, Fastbootd, or EDL.",
+  "power_menu_multi_function": "Multi-function Menu",
+  "power_menu_multi_function_desc": "Adds two extra sliders beside the stock power menu slider: swipe up/down on the left for Recovery/Fastboot, and on the right for Fastbootd/EDL."
 }

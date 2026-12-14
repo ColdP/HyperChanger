@@ -1331,6 +1331,7 @@ class HyperSystemUiModule : XposedModule() {
                     if (!globalActionsHookInstalled) {
                         installGlobalActionsHook(param.defaultClassLoader)
                     }
+                    systemUiHooks.installPowerMenuHooks(param.defaultClassLoader, preferences)
                     if (!dynamicIslandClassDiscoveryInstalled) {
                         installDynamicIslandClassDiscovery(preferences, param.defaultClassLoader)
                         dynamicIslandClassDiscoveryInstalled = true
@@ -3919,6 +3920,7 @@ class HyperSystemUiModule : XposedModule() {
                 ) {
                     loadedClass.classLoader?.let { pluginClassLoader ->
                         installGlobalActionsHook(pluginClassLoader, loadedClass)
+                        systemUiHooks.installPowerMenuHooks(pluginClassLoader, preferences)
                     }
                 }
                 if (loadedClass.name == DYNAMIC_ISLAND_BACKGROUND_CLASS && !dynamicIslandHooksInstalled) {
