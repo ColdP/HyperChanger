@@ -2818,8 +2818,6 @@ private fun CategoryHome(
                             R.drawable.hc_home_statusbar, MiuixIcons.Symbol.ControlCenter),
                         CategoryPageEntry(tr("锁屏", "锁屏"), PageId.LOCK,
                             R.drawable.hc_home_lockscreen, MiuixIcons.Symbol.LockScreen),
-                        CategoryPageEntry(tr("power_menu_title", "电源菜单"), PageId.POWER_MENU,
-                            R.drawable.hc_home_systemui_material, MiuixIcons.Symbol.MoreSettings),
                     ),
                     iconStyle = homeIconStyle,
                     enabled = connected,
@@ -8479,6 +8477,10 @@ private fun Shade(
                 SharedViewArrowPreference(
                     title = tr("音量面板", "音量面板"),
                     onClick = { openPage(PageId.SHADE_VOLUME_PANEL) },
+                )
+                SharedViewArrowPreference(
+                    title = tr("power_menu_title", "电源菜单"),
+                    onClick = { openPage(PageId.POWER_MENU) },
                 )
             }
         }
