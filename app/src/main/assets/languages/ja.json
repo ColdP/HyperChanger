@@ -3714,5 +3714,9 @@
   "cameraVersionNoticeTitle": "バージョンのお知らせ",
   "cameraVersionNoticeMessage": "カメラバージョン %1$s が必要です",
   "versionNoticeGotIt": "了解",
-  "versionNoticeDontShowAgain": "今後表示しない"
+  "versionNoticeDontShowAgain": "今後表示しない",
+  "power_menu_title": "電源メニュー",
+  "power_menu_desc": "多機能電源メニュースライダーを有効にし、Recovery、Fastboot、Fastbootd、EDL へ素早く再起動します。",
+  "power_menu_multi_function": "多機能メニュー",
+  "power_menu_multi_function_desc": "純正電源メニュースライダーの左右にスライダーを追加します。左は上で Recovery・下で Fastboot、右は上で Fastbootd・下で EDL に入ります。"
 }
