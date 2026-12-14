@@ -385,6 +385,7 @@ private enum class PageId {
     PRIVACY_GUARD,
     INTERFACE_ELEMENTS,
     ICON_CATALOG,
+    POWER_MENU,
 }
 
 private data class CategorySearchItem(
@@ -423,7 +424,8 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.SOFT_GLASS_PRESETS,
     PageId.CLEAR_FROST_PARAMETERS,
     PageId.CLEAR_FROST_PRESETS,
-    PageId.GESTURE_HANDLE_STYLE -> R.drawable.hc_home_systemui_material
+    PageId.GESTURE_HANDLE_STYLE,
+    PageId.POWER_MENU -> R.drawable.hc_home_systemui_material
     PageId.DESKTOP,
     PageId.DESKTOP_FOLDER,
     PageId.DESKTOP_DOCK,
@@ -555,6 +557,12 @@ private fun categorySearchItems(): List<CategorySearchItem> = listOf(
         tr("category_search_system_ui_description", "调整通知、控制中心、状态栏和手势提示线。"),
         setOf(ScopeApplication.SYSTEM_UI),
         PageId.SHADE,
+    ),
+    CategorySearchItem(
+        tr("power_menu_title", "电源菜单"),
+        tr("power_menu_desc", "启用多功能电源菜单滑条，快速重启至 Recovery、Fastboot、Fastbootd 或 EDL。"),
+        setOf(ScopeApplication.SYSTEM_UI),
+        PageId.POWER_MENU,
     ),
     CategorySearchItem(
         tr("桌面", "桌面"),
@@ -940,6 +948,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.DESKTOP_CUSTOM_ICONS -> "桌面 图标 自定义 图标包 替换 图片 launcher custom icon pack theme"
     PageId.DESKTOP_CUSTOM_ICON_PACKS -> "图标包 管理 预览 搜索 桌面 icon pack manager preview search"
     PageId.SHADE -> "系统界面 通知中心 液态玻璃 手势提示线 notification shade liquid glass"
+    PageId.POWER_MENU -> "电源菜单 多功能菜单 关机 重启 recovery fastboot fastbootd edl 9008 power menu global actions"
     PageId.GESTURE_HANDLE_STYLE -> "手势提示线 小白条 gesture handle navigation bar"
     PageId.ISLAND -> "通知 超级岛 灵动岛 dynamic island notifications"
     PageId.ISLAND_COLLAPSED -> "超级岛 收起态 胶囊 dynamic island collapsed capsule"
@@ -2809,6 +2818,8 @@ private fun CategoryHome(
                             R.drawable.hc_home_statusbar, MiuixIcons.Symbol.ControlCenter),
                         CategoryPageEntry(tr("锁屏", "锁屏"), PageId.LOCK,
                             R.drawable.hc_home_lockscreen, MiuixIcons.Symbol.LockScreen),
+                        CategoryPageEntry(tr("power_menu_title", "电源菜单"), PageId.POWER_MENU,
+                            R.drawable.hc_home_systemui_material, MiuixIcons.Symbol.MoreSettings),
                     ),
                     iconStyle = homeIconStyle,
                     enabled = connected,
@@ -6925,6 +6936,7 @@ private fun Detail(
         )
         PageId.MODULE_LOGS -> ModuleLogsPage(back)
         PageId.SHADE -> Shade(openPage, back)
+        PageId.POWER_MENU -> PowerMenuPage(back)
         PageId.SHADE_SOFT_GLASS,
         PageId.SHADE_CLEAR_FROST,
         PageId.SHADE_INTERFACE,
