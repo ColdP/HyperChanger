@@ -113,7 +113,7 @@ extern "C" JNIEXPORT void JNICALL
 Java_btm_m_os4_hyperpatch_HomeSolidifierEntry_nativeInit(JNIEnv *, jclass) {
     if (standalone_initialized.exchange(true) || reveal_hook != nullptr) return;
     const int init_ret = shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
-    if (init_ret != 0 && init_ret != SHADOWHOOK_ERRNO_OK) {
+    if (init_ret != 0) {
         __android_log_print(ANDROID_LOG_WARN, "HyperChangerFolder",
             "ShadowHook init returned %d", init_ret);
     }

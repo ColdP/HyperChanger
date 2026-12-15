@@ -11,6 +11,7 @@ import com.android.tools.smali.dexlib2.Opcodes
 import com.android.tools.smali.dexlib2.builder.MutableMethodImplementation
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction10x
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction35c
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction3rc
 import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile
 import com.android.tools.smali.dexlib2.iface.ClassDef
 import com.android.tools.smali.dexlib2.iface.DexFile
@@ -58,6 +59,25 @@ internal object HomeApkSolidifier {
     private const val KEY_ALIAS = "hc_solidifier"
     private val KEYSTORE_PASS = "hyperchanger".toCharArray()
     private const val PAGE_ALIGN = 16384
+    internal const val SOLIDIFIED_MARKER_ASSET = "assets/hc_home/solidified"
+
+    fun isHomeSolidified(context: Context): Boolean = runCatching {
+        val info = context.packageManager.getApplicationInfo(
+            HOME_PACKAGE,
+            PackageManager.ApplicationInfoFlags.of(0),
+        )
+        isHomeSolidified(info.sourceDir)
+    }.getOrDefault(false)
+
+    fun isHomeSolidified(sourceApkPath: String?): Boolean {
+        if (sourceApkPath.isNullOrBlank()) return false
+        return runCatching {
+            ZipFile(sourceApkPath).use { zip ->
+                zip.getEntry(SOLIDIFIED_MARKER_ASSET) != null ||
+                    zip.getEntry("lib/arm64-v8a/libhyperchanger_folder.so") != null
+            }
+        }.getOrDefault(false)
+    }
 
     data class Result(
         val success: Boolean,
@@ -146,6 +166,7 @@ internal object HomeApkSolidifier {
         val folderBackground = readHomeFolderBackground(local)
         val folderViewport = readHomeFolderViewport(local)
         val launchAnim = readHomeLaunchAnimationSettings(local)
+        val widgets = readWidgetSettings(local)
 
         val blob = if (!desktopAllowed) {
             buildHomeLauncherBlob(0, 0, fullGlass = HomeGlassNativeSettings())
@@ -159,7 +180,7 @@ internal object HomeApkSolidifier {
                 nativeDock,
                 multiSplitSettings.enabled,
                 if (glassAllowed) resolveHomeGlassNativeSettings(local) else HomeGlassNativeSettings(),
-                readWidgetSettings(local).let { it.copy(androidGlass = glassAllowed && it.androidGlass) },
+                widgets.copy(androidGlass = glassAllowed && widgets.androidGlass),
                 folderBackground.enabled,
                 folderBackground.radius,
                 folderBackground.scale,
@@ -169,6 +190,7 @@ internal object HomeApkSolidifier {
         }
 
         val assets = linkedMapOf<String, ByteArray>()
+        assets[SOLIDIFIED_MARKER_ASSET] = "1".toByteArray()
         assets["assets/hc_home/hyperpatch.bin"] = blob
         assets["assets/hc_home/hyperchanger-safety"] = moduleSafetyNativeFlags(local).toString().toByteArray()
 
@@ -423,10 +445,12 @@ internal object HomeApkSolidifier {
                     val existingImpl = method.implementation ?: return@Rewriter base.rewrite(method)
                     val mutable = MutableMethodImplementation(existingImpl)
                     val p0Reg = (existingImpl.registerCount - 1).coerceAtLeast(0)
-                    mutable.addInstruction(
-                        0,
-                        BuilderInstruction35c(Opcode.INVOKE_STATIC, 1, p0Reg, 0, 0, 0, 0, initRef),
-                    )
+                    val invokeInit = if (p0Reg <= 15) {
+                        BuilderInstruction35c(Opcode.INVOKE_STATIC, 1, p0Reg, 0, 0, 0, 0, initRef)
+                    } else {
+                        BuilderInstruction3rc(Opcode.INVOKE_STATIC_RANGE, p0Reg, 1, initRef)
+                    }
+                    mutable.addInstruction(0, invokeInit)
                     val rewrittenMethod = base.rewrite(method)
                     object : Method by rewrittenMethod {
                         override fun getImplementation(): MethodImplementation = mutable
