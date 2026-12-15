@@ -31,6 +31,8 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FilterOutputStream
+import java.io.OutputStream
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -54,12 +56,19 @@ internal object HomeApkSolidifier {
     private const val HOME_PACKAGE = "com.miui.home"
     private const val ENTRY_DESCRIPTOR = "Lbtm/m/os4/hyperpatch/HomeSolidifierEntry;"
     private const val ENTRY_INIT_METHOD = "init"
-    private const val ENTRY_INIT_DESC = "(Landroid/content/Context;)V"
+    private const val FOLDER_LIB_NAME = "libhyperchanger_folder.so"
+    private const val SHADOWHOOK_LIB_NAME = "libshadowhook.so"
     private const val KEYSTORE_NAME = "home_solidifier.p12"
     private const val KEY_ALIAS = "hc_solidifier"
     private val KEYSTORE_PASS = "hyperchanger".toCharArray()
     private const val PAGE_ALIGN = 16384
     internal const val SOLIDIFIED_MARKER_ASSET = "assets/hc_home/solidified"
+
+    private val PREFERRED_RUST_TARGET_LIBS = listOf(
+        "lib/arm64-v8a/libapp_launcher.so",
+        "lib/arm64-v8a/libresources_frb.so",
+        "lib/arm64-v8a/libnative_widget_sdk.so",
+    )
 
     fun isHomeSolidified(context: Context): Boolean = runCatching {
         val info = context.packageManager.getApplicationInfo(
@@ -74,7 +83,7 @@ internal object HomeApkSolidifier {
         return runCatching {
             ZipFile(sourceApkPath).use { zip ->
                 zip.getEntry(SOLIDIFIED_MARKER_ASSET) != null ||
-                    zip.getEntry("lib/arm64-v8a/libhyperchanger_folder.so") != null
+                    zip.getEntry("lib/arm64-v8a/$FOLDER_LIB_NAME") != null
             }
         }.getOrDefault(false)
     }
@@ -90,10 +99,6 @@ internal object HomeApkSolidifier {
         val sourceApk = File(homeInfo.sourceDir)
         check(sourceApk.isFile) { "Cannot read $HOME_PACKAGE base APK: ${homeInfo.sourceDir}" }
 
-        val appClassName = homeInfo.className?.takeIf { it.isNotBlank() }
-            ?: "com.miui.home.launcher.Application"
-        val appDescriptor = "L${appClassName.replace('.', '/')};"
-
         val workDir = File(context.cacheDir, "home_solidifier").apply {
             deleteRecursively()
             mkdirs()
@@ -103,40 +108,79 @@ internal object HomeApkSolidifier {
         val bakedAssets = buildBakedAssets(context)
         val nativeLibs = loadRequiredNativeLibs(context)
 
-        onProgress("正在提取引导类...")
-        val entryClassDef = extractEntryClassDef(context)
+        val splitPaths = homeInfo.splitSourceDirs?.filter { File(it).isFile }.orEmpty()
+        val hasBaseDex = hasDexEntries(sourceApk)
+        val baseHasTargetLib = findTargetArm64Lib(sourceApk) != null
 
-        onProgress("正在修补桌面 DEX...")
-        val unsignedApk = File(workDir, "unsigned.apk")
-        val signedApk = File(workDir, "signed.apk")
-        patchApk(
-            sourceApk = sourceApk,
-            outputApk = unsignedApk,
-            workDir = workDir,
-            appDescriptor = appDescriptor,
-            entryClassDef = entryClassDef,
-            nativeLibs = nativeLibs,
-            bakedAssets = bakedAssets,
-        )
+        val unsignedBase = File(workDir, "unsigned_base.apk")
+        val signedBase = File(workDir, "signed_base.apk")
+        val signedSplits = mutableListOf<File>()
+
+        if (hasBaseDex) {
+            onProgress("正在提取引导类并修补桌面 DEX...")
+            val appClassName = homeInfo.className?.takeIf { it.isNotBlank() }
+                ?: "com.miui.home.launcher.Application"
+            val appDescriptor = "L${appClassName.replace('.', '/')};"
+            val entryClassDef = extractEntryClassDef(context)
+            val dexPatched = patchDexApk(
+                sourceApk = sourceApk,
+                outputApk = unsignedBase,
+                workDir = workDir,
+                appDescriptor = appDescriptor,
+                entryClassDef = entryClassDef,
+                nativeLibs = nativeLibs,
+                bakedAssets = bakedAssets,
+            )
+            if (!dexPatched) {
+                check(baseHasTargetLib || splitPaths.any { findTargetArm64Lib(File(it)) != null }) {
+                    "Application class $appDescriptor not found in $HOME_PACKAGE DEX files"
+                }
+                // Fallback to native ELF injection if DEX lacked the expected Application class.
+                patchNativeBaseOrSplits(
+                    sourceApk = sourceApk,
+                    splitPaths = splitPaths,
+                    unsignedBase = unsignedBase,
+                    workDir = workDir,
+                    nativeLibs = nativeLibs,
+                    bakedAssets = bakedAssets,
+                    onProgress = onProgress,
+                    outUnsignedSplits = signedSplits,
+                )
+            } else {
+                splitPaths.forEachIndexed { idx, path ->
+                    signedSplits += copyStripMetaInf(File(path), File(workDir, "unsigned_split_$idx.apk"))
+                }
+            }
+        } else {
+            onProgress("检测到 Rust 原生桌面，正在注入原生入口...")
+            patchNativeBaseOrSplits(
+                sourceApk = sourceApk,
+                splitPaths = splitPaths,
+                unsignedBase = unsignedBase,
+                workDir = workDir,
+                nativeLibs = nativeLibs,
+                bakedAssets = bakedAssets,
+                onProgress = onProgress,
+                outUnsignedSplits = signedSplits,
+            )
+        }
 
         onProgress("正在签名 APK...")
         val (privateKey, cert) = loadOrCreateSigningIdentity(context)
-        val signerConfig = ApkSigner.SignerConfig.Builder(KEY_ALIAS, privateKey, listOf(cert)).build()
-        ApkSigner.Builder(listOf(signerConfig))
-            .setInputApk(unsignedApk)
-            .setOutputApk(signedApk)
-            .setV1SigningEnabled(true)
-            .setV2SigningEnabled(true)
-            .setV3SigningEnabled(true)
-            .setMinSdkVersion(35)
-            .build()
-            .sign()
+        signApk(unsignedBase, signedBase, privateKey, cert)
+        val finalSignedSplits = signedSplits.mapIndexed { idx, unsignedSplit ->
+            val signedSplit = File(workDir, "signed_split_$idx.apk")
+            signApk(unsignedSplit, signedSplit, privateKey, cert)
+            signedSplit
+        }
+
+        onProgress("正在写入桌面配置文件...")
+        val prefs = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
+        stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(prefs))
 
         onProgress("正在通过 Root 安装覆盖桌面...")
-        installPatchedApk(signedApk, homeInfo.splitSourceDirs)
+        installPatchedApk(signedBase, finalSignedSplits)
 
-        // Also sync live config files into /data/user/0/com.miui.home/files/
-        val prefs = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
         stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(prefs))
         runRoot("am force-stop $HOME_PACKAGE")
 
@@ -150,6 +194,83 @@ internal object HomeApkSolidifier {
             success = false,
             message = error.message ?: error.javaClass.simpleName,
         )
+    }
+
+    private fun patchNativeBaseOrSplits(
+        sourceApk: File,
+        splitPaths: List<String>,
+        unsignedBase: File,
+        workDir: File,
+        nativeLibs: Map<String, ByteArray>,
+        bakedAssets: Map<String, ByteArray>,
+        onProgress: (String) -> Unit,
+        outUnsignedSplits: MutableList<File>,
+    ) {
+        val baseTargetLib = findTargetArm64Lib(sourceApk)
+        if (baseTargetLib != null) {
+            onProgress("正在修补 ${baseTargetLib.substringAfterLast('/')}...")
+            patchNativeApk(
+                sourceApk = sourceApk,
+                outputApk = unsignedBase,
+                targetElfEntryName = baseTargetLib,
+                nativeLibs = nativeLibs,
+                bakedAssets = bakedAssets,
+            )
+            splitPaths.forEachIndexed { idx, path ->
+                outUnsignedSplits += copyStripMetaInf(File(path), File(workDir, "unsigned_split_$idx.apk"))
+            }
+            return
+        }
+
+        // Split APK layout: keep bakedAssets in base.apk, patch the arm64 split APK.
+        patchNativeApk(
+            sourceApk = sourceApk,
+            outputApk = unsignedBase,
+            targetElfEntryName = null,
+            nativeLibs = emptyMap(),
+            bakedAssets = bakedAssets,
+        )
+        var patchedAnySplit = false
+        splitPaths.forEachIndexed { idx, path ->
+            val splitFile = File(path)
+            val unsignedSplit = File(workDir, "unsigned_split_$idx.apk")
+            val splitTargetLib = if (!patchedAnySplit) findTargetArm64Lib(splitFile) else null
+            if (splitTargetLib != null) {
+                onProgress("正在修补 ${splitTargetLib.substringAfterLast('/')}...")
+                patchNativeApk(
+                    sourceApk = splitFile,
+                    outputApk = unsignedSplit,
+                    targetElfEntryName = splitTargetLib,
+                    nativeLibs = nativeLibs,
+                    bakedAssets = emptyMap(),
+                )
+                patchedAnySplit = true
+            } else {
+                copyStripMetaInf(splitFile, unsignedSplit)
+            }
+            outUnsignedSplits += unsignedSplit
+        }
+        check(patchedAnySplit) {
+            "No arm64-v8a native library found in $HOME_PACKAGE APK"
+        }
+    }
+
+    private fun hasDexEntries(apkFile: File): Boolean = ZipFile(apkFile).use { zip ->
+        zip.entries().asSequence().any { it.name.matches(Regex("classes\\d*\\.dex")) }
+    }
+
+    private fun findTargetArm64Lib(apkFile: File): String? = ZipFile(apkFile).use { zip ->
+        for (preferred in PREFERRED_RUST_TARGET_LIBS) {
+            if (zip.getEntry(preferred) != null) return@use preferred
+        }
+        zip.entries().asSequence()
+            .map { it.name }
+            .firstOrNull { name ->
+                name.startsWith("lib/arm64-v8a/") &&
+                    name.endsWith(".so") &&
+                    name != "lib/arm64-v8a/$FOLDER_LIB_NAME" &&
+                    name != "lib/arm64-v8a/$SHADOWHOOK_LIB_NAME"
+            }
     }
 
     private fun buildBakedAssets(context: Context): Map<String, ByteArray> {
@@ -214,7 +335,7 @@ internal object HomeApkSolidifier {
     }
 
     private fun loadRequiredNativeLibs(context: Context): Map<String, ByteArray> {
-        val needed = listOf("libhyperchanger_folder.so", "libshadowhook.so")
+        val needed = listOf(FOLDER_LIB_NAME, SHADOWHOOK_LIB_NAME)
         val found = linkedMapOf<String, ByteArray>()
         val nativeDir = File(context.applicationInfo.nativeLibraryDir)
         for (libName in needed) {
@@ -265,7 +386,87 @@ internal object HomeApkSolidifier {
         error("Could not locate $ENTRY_DESCRIPTOR in HyperChanger DEX")
     }
 
-    private fun patchApk(
+    private fun patchNativeApk(
+        sourceApk: File,
+        outputApk: File,
+        targetElfEntryName: String?,
+        nativeLibs: Map<String, ByteArray>,
+        bakedAssets: Map<String, ByteArray>,
+    ) {
+        ZipFile(sourceApk).use { srcZip ->
+            val countingOut = CountingOutputStream(FileOutputStream(outputApk))
+            ZipOutputStream(countingOut).use { zos ->
+                val writtenNames = hashSetOf<String>()
+                for (entry in srcZip.entries().asSequence()) {
+                    val name = entry.name
+                    if (name.startsWith("META-INF/")) continue
+                    if (nativeLibs.containsKey(name) || bakedAssets.containsKey(name)) continue
+                    var bytes = srcZip.getInputStream(entry).use { it.readBytes() }
+                    if (name == targetElfEntryName) {
+                        bytes = patchElfAddNeeded(bytes, FOLDER_LIB_NAME)
+                    }
+                    val storeUncompressed = entry.method == ZipEntry.STORED ||
+                        name == "resources.arsc" ||
+                        name.endsWith(".so")
+                    val align = if (name.endsWith(".so")) PAGE_ALIGN else 4
+                    writeZipEntry(
+                        zos = zos,
+                        countingOut = countingOut,
+                        name = name,
+                        data = bytes,
+                        stored = storeUncompressed,
+                        alignment = align,
+                    )
+                    writtenNames.add(name)
+                }
+                for ((name, bytes) in nativeLibs) {
+                    if (writtenNames.add(name)) {
+                        writeZipEntry(
+                            zos = zos,
+                            countingOut = countingOut,
+                            name = name,
+                            data = bytes,
+                            stored = true,
+                            alignment = PAGE_ALIGN,
+                        )
+                    }
+                }
+                for ((name, bytes) in bakedAssets) {
+                    if (writtenNames.add(name)) {
+                        writeZipEntry(
+                            zos = zos,
+                            countingOut = countingOut,
+                            name = name,
+                            data = bytes,
+                            stored = false,
+                            alignment = 4,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun copyStripMetaInf(sourceApk: File, outputApk: File): File {
+        ZipFile(sourceApk).use { srcZip ->
+            val countingOut = CountingOutputStream(FileOutputStream(outputApk))
+            ZipOutputStream(countingOut).use { zos ->
+                for (entry in srcZip.entries().asSequence()) {
+                    val name = entry.name
+                    if (name.startsWith("META-INF/")) continue
+                    val bytes = srcZip.getInputStream(entry).use { it.readBytes() }
+                    val storeUncompressed = entry.method == ZipEntry.STORED ||
+                        name == "resources.arsc" ||
+                        name.endsWith(".so")
+                    val align = if (name.endsWith(".so")) PAGE_ALIGN else 4
+                    writeZipEntry(zos, countingOut, name, bytes, storeUncompressed, align)
+                }
+            }
+        }
+        return outputApk
+    }
+
+    private fun patchDexApk(
         sourceApk: File,
         outputApk: File,
         workDir: File,
@@ -273,7 +474,7 @@ internal object HomeApkSolidifier {
         entryClassDef: ClassDef,
         nativeLibs: Map<String, ByteArray>,
         bakedAssets: Map<String, ByteArray>,
-    ) {
+    ): Boolean {
         val opcodes = Opcodes.forApi(35)
         ZipFile(sourceApk).use { srcZip ->
             val dexNames = srcZip.entries().asSequence()
@@ -301,9 +502,7 @@ internal object HomeApkSolidifier {
                 patchedDexBytes = outDexFile.readBytes()
             }
 
-            check(patchedDexBytes != null) {
-                "Application class $appDescriptor not found in $HOME_PACKAGE DEX files"
-            }
+            if (patchedDexBytes == null) return false
 
             val entryDexName = "classes${maxDexIndex + 1}.dex"
             val entryDexFile = File(workDir, entryDexName)
@@ -313,8 +512,8 @@ internal object HomeApkSolidifier {
             )
             val entryDexBytes = entryDexFile.readBytes()
 
-            ZipOutputStream(FileOutputStream(outputApk)).use { zos ->
-                var currentOffset = 0L
+            val countingOut = CountingOutputStream(FileOutputStream(outputApk))
+            ZipOutputStream(countingOut).use { zos ->
                 val writtenNames = hashSetOf<String>()
 
                 for (entry in srcZip.entries().asSequence()) {
@@ -332,9 +531,9 @@ internal object HomeApkSolidifier {
                         name == "resources.arsc" ||
                         name.endsWith(".so")
                     val align = if (name.endsWith(".so")) PAGE_ALIGN else 4
-                    currentOffset = writeZipEntry(
+                    writeZipEntry(
                         zos = zos,
-                        currentOffset = currentOffset,
+                        countingOut = countingOut,
                         name = name,
                         data = bytes,
                         stored = storeUncompressed,
@@ -344,9 +543,9 @@ internal object HomeApkSolidifier {
                 }
 
                 if (writtenNames.add(entryDexName)) {
-                    currentOffset = writeZipEntry(
+                    writeZipEntry(
                         zos = zos,
-                        currentOffset = currentOffset,
+                        countingOut = countingOut,
                         name = entryDexName,
                         data = entryDexBytes,
                         stored = false,
@@ -355,9 +554,9 @@ internal object HomeApkSolidifier {
                 }
                 for ((name, bytes) in nativeLibs) {
                     if (writtenNames.add(name)) {
-                        currentOffset = writeZipEntry(
+                        writeZipEntry(
                             zos = zos,
-                            currentOffset = currentOffset,
+                            countingOut = countingOut,
                             name = name,
                             data = bytes,
                             stored = true,
@@ -367,9 +566,9 @@ internal object HomeApkSolidifier {
                 }
                 for ((name, bytes) in bakedAssets) {
                     if (writtenNames.add(name)) {
-                        currentOffset = writeZipEntry(
+                        writeZipEntry(
                             zos = zos,
-                            currentOffset = currentOffset,
+                            countingOut = countingOut,
                             name = name,
                             data = bytes,
                             stored = false,
@@ -379,6 +578,216 @@ internal object HomeApkSolidifier {
                 }
             }
         }
+        return true
+    }
+
+    /**
+     * Injects a DT_NEEDED entry into an ELF64 little-endian shared library by appending a new
+     * 16KB-aligned PT_LOAD segment (repurposing PT_NOTE) that holds the extended .dynstr and
+     * .dynamic tables. Idempotent if [libName] is already present in DT_NEEDED.
+     */
+    internal fun patchElfAddNeeded(elfBytes: ByteArray, libName: String): ByteArray {
+        check(elfBytes.size >= 64) { "Invalid ELF: too small" }
+        check(
+            elfBytes[0] == 0x7F.toByte() &&
+                elfBytes[1] == 'E'.code.toByte() &&
+                elfBytes[2] == 'L'.code.toByte() &&
+                elfBytes[3] == 'F'.code.toByte() &&
+                elfBytes[4] == 2.toByte() && // ELFCLASS64
+                elfBytes[5] == 1.toByte(), // ELFDATA2LSB
+        ) { "Unsupported ELF format (expected ELF64 LE)" }
+
+        val hdr = ByteBuffer.wrap(elfBytes).order(ByteOrder.LITTLE_ENDIAN)
+        val ePhOff = hdr.getLong(32)
+        val eShOff = hdr.getLong(40)
+        val ePhEntSize = hdr.getShort(54).toInt() and 0xFFFF
+        val ePhNum = hdr.getShort(56).toInt() and 0xFFFF
+        val eShEntSize = hdr.getShort(58).toInt() and 0xFFFF
+        val eShNum = hdr.getShort(60).toInt() and 0xFFFF
+
+        val ptLoad = 1
+        val ptDynamic = 2
+        val ptNote = 4
+        val pfR = 4
+        val pfW = 2
+
+        data class Phdr(
+            val hdrOff: Int,
+            val type: Int,
+            val flags: Int,
+            val offset: Long,
+            val vaddr: Long,
+            val paddr: Long,
+            val filesz: Long,
+            val memsz: Long,
+            val align: Long,
+        )
+
+        val phdrs = ArrayList<Phdr>(ePhNum)
+        var maxVaddr = 0L
+        var dynPhdr: Phdr? = null
+        var notePhdr: Phdr? = null
+
+        for (i in 0 until ePhNum) {
+            val off = (ePhOff + i.toLong() * ePhEntSize).toInt()
+            val p = Phdr(
+                hdrOff = off,
+                type = hdr.getInt(off),
+                flags = hdr.getInt(off + 4),
+                offset = hdr.getLong(off + 8),
+                vaddr = hdr.getLong(off + 16),
+                paddr = hdr.getLong(off + 24),
+                filesz = hdr.getLong(off + 32),
+                memsz = hdr.getLong(off + 40),
+                align = hdr.getLong(off + 48),
+            )
+            phdrs.add(p)
+            if (p.type == ptLoad) {
+                val end = p.vaddr + p.memsz
+                if (end > maxVaddr) maxVaddr = end
+            } else if (p.type == ptDynamic) {
+                dynPhdr = p
+            } else if (p.type == ptNote && notePhdr == null) {
+                notePhdr = p
+            }
+        }
+
+        val dyn = checkNotNull(dynPhdr) { "ELF missing PT_DYNAMIC" }
+        val note = checkNotNull(notePhdr) { "ELF missing PT_NOTE slot for PT_LOAD injection" }
+
+        fun vaddrToOffset(vaddr: Long): Int {
+            for (p in phdrs) {
+                if (p.type == ptLoad && vaddr >= p.vaddr && vaddr < p.vaddr + p.filesz) {
+                    return (p.offset + (vaddr - p.vaddr)).toInt()
+                }
+            }
+            error("ELF vaddr 0x${vaddr.toString(16)} not mapped in any PT_LOAD")
+        }
+
+        val dtNull = 0L
+        val dtNeeded = 1L
+        val dtStrtab = 5L
+        val dtStrsz = 10L
+
+        val dynEntries = ArrayList<Pair<Long, Long>>()
+        var strtabVaddr = -1L
+        var strsz = -1L
+        var pos = dyn.offset.toInt()
+        val dynEnd = pos + dyn.filesz.toInt()
+        while (pos + 16 <= dynEnd) {
+            val tag = hdr.getLong(pos)
+            val value = hdr.getLong(pos + 8)
+            dynEntries.add(tag to value)
+            if (tag == dtStrtab) strtabVaddr = value
+            if (tag == dtStrsz) strsz = value
+            if (tag == dtNull) break
+            pos += 16
+        }
+        check(strtabVaddr >= 0L && strsz > 0L) { "ELF missing DT_STRTAB / DT_STRSZ" }
+
+        val strtabOff = vaddrToOffset(strtabVaddr)
+        val oldStrtab = elfBytes.copyOfRange(strtabOff, strtabOff + strsz.toInt())
+
+        // Idempotent check: skip if already injected.
+        val neededBytes = libName.toByteArray(Charsets.UTF_8) + 0.toByte()
+        for ((tag, value) in dynEntries) {
+            if (tag == dtNeeded && value >= 0L && value < oldStrtab.size) {
+                val start = value.toInt()
+                var end = start
+                while (end < oldStrtab.size && oldStrtab[end] != 0.toByte()) end++
+                if (String(oldStrtab, start, end - start, Charsets.UTF_8) == libName) {
+                    return elfBytes
+                }
+            }
+        }
+
+        val newStrOffset = oldStrtab.size.toLong()
+        val newStrtab = oldStrtab + neededBytes
+
+        fun alignUp(value: Long, align: Long): Long = (value + align - 1L) and (align - 1L).inv()
+
+        val page = PAGE_ALIGN.toLong()
+        val newSegOff = alignUp(elfBytes.size.toLong(), page)
+        val newSegVaddr = alignUp(maxVaddr, page)
+        val newStrtabVaddr = newSegVaddr
+
+        val newDynEntries = ArrayList<Pair<Long, Long>>(dynEntries.size + 1)
+        var inserted = false
+        for ((tag, value) in dynEntries) {
+            when {
+                tag == dtStrtab -> newDynEntries.add(dtStrtab to newStrtabVaddr)
+                tag == dtStrsz -> newDynEntries.add(dtStrsz to newStrtab.size.toLong())
+                tag == dtNull && !inserted -> {
+                    newDynEntries.add(dtNeeded to newStrOffset)
+                    newDynEntries.add(dtNull to 0L)
+                    inserted = true
+                }
+                else -> newDynEntries.add(tag to value)
+            }
+        }
+        if (!inserted) {
+            newDynEntries.add(dtNeeded to newStrOffset)
+            newDynEntries.add(dtNull to 0L)
+        }
+
+        val strtabPaddedLen = alignUp(newStrtab.size.toLong(), 16L).toInt()
+        val newDynOff = newSegOff + strtabPaddedLen
+        val newDynVaddr = newSegVaddr + strtabPaddedLen
+        val newDynSz = newDynEntries.size.toLong() * 16L
+        val newSegSz = strtabPaddedLen.toLong() + newDynSz
+        val totalSize = (newSegOff + newSegSz).toInt()
+
+        val out = ByteArray(totalSize)
+        System.arraycopy(elfBytes, 0, out, 0, elfBytes.size)
+        System.arraycopy(newStrtab, 0, out, newSegOff.toInt(), newStrtab.size)
+
+        val outBuf = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        var writePos = newDynOff.toInt()
+        for ((tag, value) in newDynEntries) {
+            outBuf.putLong(writePos, tag)
+            outBuf.putLong(writePos + 8, value)
+            writePos += 16
+        }
+
+        // Update PT_DYNAMIC
+        outBuf.putInt(dyn.hdrOff, ptDynamic)
+        outBuf.putInt(dyn.hdrOff + 4, pfR or pfW)
+        outBuf.putLong(dyn.hdrOff + 8, newDynOff)
+        outBuf.putLong(dyn.hdrOff + 16, newDynVaddr)
+        outBuf.putLong(dyn.hdrOff + 24, newDynVaddr)
+        outBuf.putLong(dyn.hdrOff + 32, newDynSz)
+        outBuf.putLong(dyn.hdrOff + 40, newDynSz)
+        outBuf.putLong(dyn.hdrOff + 48, 8L)
+
+        // Repurpose PT_NOTE into PT_LOAD for the appended segment
+        outBuf.putInt(note.hdrOff, ptLoad)
+        outBuf.putInt(note.hdrOff + 4, pfR)
+        outBuf.putLong(note.hdrOff + 8, newSegOff)
+        outBuf.putLong(note.hdrOff + 16, newSegVaddr)
+        outBuf.putLong(note.hdrOff + 24, newSegVaddr)
+        outBuf.putLong(note.hdrOff + 32, newSegSz)
+        outBuf.putLong(note.hdrOff + 40, newSegSz)
+        outBuf.putLong(note.hdrOff + 48, page)
+
+        // Update .dynstr and .dynamic section headers if present
+        if (eShOff > 0L && eShNum > 0) {
+            for (i in 0 until eShNum) {
+                val soff = (eShOff + i.toLong() * eShEntSize).toInt()
+                if (soff + 40 > out.size) break
+                val shType = outBuf.getInt(soff + 4)
+                val shAddr = outBuf.getLong(soff + 16)
+                if (shType == 3 && shAddr == strtabVaddr) {
+                    outBuf.putLong(soff + 16, newStrtabVaddr)
+                    outBuf.putLong(soff + 24, newSegOff)
+                    outBuf.putLong(soff + 32, newStrtab.size.toLong())
+                } else if (shType == 6 && shAddr == dyn.vaddr) {
+                    outBuf.putLong(soff + 16, newDynVaddr)
+                    outBuf.putLong(soff + 24, newDynOff)
+                    outBuf.putLong(soff + 32, newDynSz)
+                }
+            }
+        }
+        return out
     }
 
     private fun injectBootstrapIntoApplication(
@@ -460,20 +869,37 @@ internal object HomeApkSolidifier {
         return rewriter.dexFileRewriter.rewrite(dexFile)
     }
 
+    private class CountingOutputStream(out: OutputStream) : FilterOutputStream(out) {
+        var bytesWritten: Long = 0L
+            private set
+
+        override fun write(b: Int) {
+            out.write(b)
+            bytesWritten++
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            out.write(b, off, len)
+            bytesWritten += len
+        }
+    }
+
     private fun writeZipEntry(
         zos: ZipOutputStream,
-        currentOffset: Long,
+        countingOut: CountingOutputStream,
         name: String,
         data: ByteArray,
         stored: Boolean,
         alignment: Int,
-    ): Long {
+    ) {
         val entry = ZipEntry(name)
         if (stored) {
             entry.method = ZipEntry.STORED
             entry.size = data.size.toLong()
             entry.compressedSize = data.size.toLong()
             entry.crc = CRC32().apply { update(data) }.value
+            zos.flush()
+            val currentOffset = countingOut.bytesWritten
             val nameBytesLen = name.toByteArray(Charsets.UTF_8).size
             val headerEnd = currentOffset + 30L + nameBytesLen
             val rem = ((headerEnd % alignment) + alignment) % alignment
@@ -487,16 +913,28 @@ internal object HomeApkSolidifier {
         zos.putNextEntry(entry)
         zos.write(data)
         zos.closeEntry()
-        return if (stored) {
-            val extraLen = entry.extra?.size ?: 0
-            currentOffset + 30L + name.toByteArray(Charsets.UTF_8).size + extraLen + data.size
-        } else {
-            currentOffset + 30L + name.toByteArray(Charsets.UTF_8).size + entry.compressedSize.coerceAtLeast(0L)
-        }
     }
 
-    private fun installPatchedApk(signedApk: File, splitPaths: Array<String>?) {
-        if (splitPaths.isNullOrEmpty()) {
+    private fun signApk(
+        unsignedApk: File,
+        signedApk: File,
+        privateKey: PrivateKey,
+        cert: X509Certificate,
+    ) {
+        val signerConfig = ApkSigner.SignerConfig.Builder(KEY_ALIAS, privateKey, listOf(cert)).build()
+        ApkSigner.Builder(listOf(signerConfig))
+            .setInputApk(unsignedApk)
+            .setOutputApk(signedApk)
+            .setV1SigningEnabled(true)
+            .setV2SigningEnabled(true)
+            .setV3SigningEnabled(true)
+            .setMinSdkVersion(35)
+            .build()
+            .sign()
+    }
+
+    private fun installPatchedApk(signedApk: File, signedSplits: List<File>) {
+        if (signedSplits.isEmpty()) {
             runRoot("pm install -r -d ${shellQuote(signedApk.absolutePath)}")
             return
         }
@@ -505,8 +943,7 @@ internal object HomeApkSolidifier {
             ?: error("Could not create pm install session: $createOut")
         runCatching {
             runRoot("pm install-write -S ${signedApk.length()} $sessionId base.apk ${shellQuote(signedApk.absolutePath)}")
-            splitPaths.forEachIndexed { index, path ->
-                val split = File(path)
+            signedSplits.forEachIndexed { index, split ->
                 if (split.isFile) {
                     runRoot("pm install-write -S ${split.length()} $sessionId split_$index.apk ${shellQuote(split.absolutePath)}")
                 }
