@@ -28,6 +28,7 @@ int (*original_property)(const char *, char *) = nullptr;
 pid_t entry_pid = 0;
 Hook reveal_hook = nullptr;
 std::atomic<bool> standalone_initialized{false};
+std::atomic<bool> solidified_mode{false};
 
 bool launcher() {
     char name[128]{};
@@ -47,7 +48,10 @@ void start_in_child() {
     // A forked launcher still executes hyos_spawner. Its PID, unlike its exe,
     // differs from the pre-fork entry process. Also exclude the root spawner
     // that may temporarily use the launcher's process name.
-    if (launcher() && (!spawner() || getpid() != entry_pid || getuid() >= 10000)) {
+    const bool is_launcher_proc = solidified_mode.load(std::memory_order_acquire)
+        ? (getuid() >= 10000)
+        : (launcher() && (!spawner() || getpid() != entry_pid || getuid() >= 10000));
+    if (is_launcher_proc) {
         if (!hc_native_features_allowed()) return;
         start_folder_spacing();
         start_dock_native_reveal(reveal_hook);
@@ -102,7 +106,7 @@ void init_standalone_shadowhook() {
     __android_log_print(ANDROID_LOG_INFO, "HyperChangerFolder",
         "Standalone ShadowHook entry pid=%d uid=%d launcher=%d", entry_pid, getuid(), launcher());
     start_in_child();
-    if (launcher() && getuid() >= 10000 && hc_native_features_allowed()) {
+    if (getuid() >= 10000 && hc_native_features_allowed()) {
         void *app_handle = dlopen("libapp.so", RTLD_NOLOAD);
         if (app_handle != nullptr) {
             note_widget_library("libapp.so", app_handle);
@@ -113,7 +117,9 @@ void init_standalone_shadowhook() {
 }
 
 [[gnu::constructor]] void on_hyperchanger_folder_loaded() {
-    if (!launcher() || getuid() < 10000) return;
+    // Do not require /proc/self/cmdline == "com.miui.home" here: hyos_spawner can
+    // dlopen libapp_launcher.so before setprogname() updates cmdline.
+    if (getuid() < 10000) return;
     Dl_info dli{};
     if (dladdr(reinterpret_cast<const void *>(&on_hyperchanger_folder_loaded), &dli) == 0 ||
         dli.dli_fname == nullptr) {
@@ -124,6 +130,7 @@ void init_standalone_shadowhook() {
     if (std::string_view(dli.dli_fname).find("com.miui.home") == std::string_view::npos) {
         return;
     }
+    solidified_mode.store(true, std::memory_order_release);
     init_standalone_shadowhook();
 }
 }
