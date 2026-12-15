@@ -759,7 +759,6 @@ internal object HomeApkSolidifier {
         }
 
         val dyn = checkNotNull(dynPhdr) { "ELF missing PT_DYNAMIC" }
-        val note = checkNotNull(notePhdr) { "ELF missing PT_NOTE slot for PT_LOAD injection" }
 
         fun vaddrToOffset(vaddr: Long): Int {
             for (p in phdrs) {
@@ -807,6 +806,7 @@ internal object HomeApkSolidifier {
             }
         }
 
+        val note = checkNotNull(notePhdr) { "ELF missing PT_NOTE slot for PT_LOAD injection" }
         val newStrOffset = oldStrtab.size.toLong()
         val newStrtab = oldStrtab + neededBytes
 
