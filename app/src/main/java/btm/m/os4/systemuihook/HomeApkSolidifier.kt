@@ -402,7 +402,9 @@ internal object HomeApkSolidifier {
                     if (name.startsWith("META-INF/")) continue
                     if (nativeLibs.containsKey(name) || bakedAssets.containsKey(name)) continue
                     var bytes = srcZip.getInputStream(entry).use { it.readBytes() }
-                    if (name == targetElfEntryName) {
+                    if (name == "AndroidManifest.xml") {
+                        bytes = stripConflictingPermissionsFromManifest(bytes)
+                    } else if (name == targetElfEntryName) {
                         bytes = patchElfAddNeeded(bytes, FOLDER_LIB_NAME)
                     }
                     val storeUncompressed = entry.method == ZipEntry.STORED ||
@@ -522,10 +524,13 @@ internal object HomeApkSolidifier {
                     if (nativeLibs.containsKey(name) || bakedAssets.containsKey(name) || name == entryDexName) {
                         continue
                     }
-                    val bytes = if (name == patchedDexName) {
+                    var bytes = if (name == patchedDexName) {
                         patchedDexBytes
                     } else {
                         srcZip.getInputStream(entry).use { it.readBytes() }
+                    }
+                    if (name == "AndroidManifest.xml") {
+                        bytes = stripConflictingPermissionsFromManifest(bytes)
                     }
                     val storeUncompressed = entry.method == ZipEntry.STORED ||
                         name == "resources.arsc" ||
@@ -586,6 +591,107 @@ internal object HomeApkSolidifier {
      * 16KB-aligned PT_LOAD segment (repurposing PT_NOTE) that holds the extended .dynstr and
      * .dynamic tables. Idempotent if [libName] is already present in DT_NEEDED.
      */
+    /**
+     * Removes `<permission>` declarations not owned by `com.miui.home` / `com.android.launcher`
+     * (e.g. `com.miui.securitycenter.POWER_CENTER_COMMON_PERMISSION` owned by `com.miui.rom`)
+     * so re-signing with HyperChanger's key does not fail with INSTALL_FAILED_DUPLICATE_PERMISSION.
+     */
+    private fun stripConflictingPermissionsFromManifest(axml: ByteArray): ByteArray {
+        if (axml.size < 16) return axml
+        val buf = ByteBuffer.wrap(axml).order(ByteOrder.LITTLE_ENDIAN)
+        val magic = buf.getInt(0)
+        if (magic != 0x00080003) return axml
+
+        val spType = buf.getShort(8).toInt() and 0xFFFF
+        if (spType != 0x0001) return axml
+        val spHdrSz = buf.getShort(10).toInt() and 0xFFFF
+        val spSz = buf.getInt(12)
+        val strCnt = buf.getInt(16)
+        val flags = buf.getInt(24)
+        val strStart = buf.getInt(28)
+        val isUtf8 = (flags and 0x100) != 0
+
+        val poolBase = 8 + strStart
+        val strings = ArrayList<String>(strCnt)
+        for (i in 0 until strCnt) {
+            val strOff = buf.getInt(8 + spHdrSz + i * 4)
+            var p = poolBase + strOff
+            if (isUtf8) {
+                if ((axml[p++].toInt() and 0x80) != 0) p++
+                val b2 = axml[p++].toInt() and 0xFF
+                val u8Len = if ((b2 and 0x80) != 0) ((b2 and 0x7F) shl 8) or (axml[p++].toInt() and 0xFF) else b2
+                strings.add(String(axml, p, u8Len, Charsets.UTF_8))
+            } else {
+                var u16Len = buf.getShort(p).toInt() and 0xFFFF
+                p += 2
+                if ((u16Len and 0x8000) != 0) {
+                    val low = buf.getShort(p).toInt() and 0xFFFF
+                    p += 2
+                    u16Len = ((u16Len and 0x7FFF) shl 16) or low
+                }
+                strings.add(String(axml, p, u16Len * 2, Charsets.UTF_16LE))
+            }
+        }
+
+        val out = ByteArrayOutputStream(axml.size)
+        val headerAndPoolEnd = 8 + spSz
+        out.write(axml, 0, headerAndPoolEnd)
+
+        var pos = headerAndPoolEnd
+        var skipDepth = 0
+        while (pos + 8 <= axml.size) {
+            val cType = buf.getShort(pos).toInt() and 0xFFFF
+            val cSz = buf.getInt(pos + 4)
+            if (cSz < 8 || pos + cSz > axml.size) return axml
+
+            if (cType == 0x0102) { // START_TAG
+                if (skipDepth > 0) {
+                    skipDepth++
+                    pos += cSz
+                    continue
+                }
+                val nameIdx = buf.getInt(pos + 20)
+                val tagName = strings.getOrNull(nameIdx)
+                if (tagName == "permission") {
+                    val attrCnt = buf.getShort(pos + 28).toInt() and 0xFFFF
+                    var permName: String? = null
+                    for (a in 0 until attrCnt) {
+                        val aOff = pos + 36 + a * 20
+                        if (aOff + 20 > pos + cSz) break
+                        val aNameIdx = buf.getInt(aOff + 4)
+                        if (strings.getOrNull(aNameIdx) == "name") {
+                            val vType = (buf.getInt(aOff + 12) ushr 24) and 0xFF
+                            val vData = buf.getInt(aOff + 16)
+                            if (vType == 3) {
+                                permName = strings.getOrNull(vData)
+                            }
+                        }
+                    }
+                    if (permName != null &&
+                        !permName.startsWith("com.miui.home.") &&
+                        !permName.startsWith("com.android.launcher.")
+                    ) {
+                        skipDepth = 1
+                        pos += cSz
+                        continue
+                    }
+                }
+            } else if (cType == 0x0103) { // END_TAG
+                if (skipDepth > 0) {
+                    skipDepth--
+                    pos += cSz
+                    continue
+                }
+            }
+            out.write(axml, pos, cSz)
+            pos += cSz
+        }
+
+        val result = out.toByteArray()
+        ByteBuffer.wrap(result).order(ByteOrder.LITTLE_ENDIAN).putInt(4, result.size)
+        return result
+    }
+
     internal fun patchElfAddNeeded(elfBytes: ByteArray, libName: String): ByteArray {
         check(elfBytes.size >= 64) { "Invalid ELF: too small" }
         check(
