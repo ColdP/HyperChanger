@@ -8,7 +8,7 @@ import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Executable
 import java.util.Collections
 
-/** SecurityCenter 13.6.3: synchronize the selector capacity and the rail's edit slots. */
+/** SecurityCenter: synchronize the selector capacity and the rail's edit slots. */
 internal class SidebarIconCountHooks(
     private val module: XposedModule,
     private val hookDeoptimized: (Executable) -> HookBuilder,
@@ -22,18 +22,19 @@ internal class SidebarIconCountHooks(
         val limit = readSidebarIconCountSettings(preferences).limit ?: return
         installed = true
         runCatching {
+            val targets = SidebarTargets.resolve(loader)
             val helper = loader.loadClass("com.miui.gamebooster.windowmanager.newbox.r0")
             val edit = helper.getDeclaredMethod("c", List::class.java, Int::class.javaPrimitiveType)
             val add = helper.getDeclaredMethod("d", List::class.java,
-                loader.loadClass("com.miui.gamebooster.windowmanager.newbox.y"), loader.loadClass("a8.i"), Int::class.javaPrimitiveType)
+                loader.loadClass("com.miui.gamebooster.windowmanager.newbox.y"), loader.loadClass(targets.item), Int::class.javaPrimitiveType)
             val viewModel = loader.loadClass("com.miui.dock.allapps.g0")
             val count = viewModel.getDeclaredMethod("J")
             val callers = listOf("x", "y", "z").map { viewModel.getDeclaredMethod(it, List::class.java) } +
                 loader.loadClass("com.miui.dock.allapps.g0\$i").getDeclaredMethod("invokeSuspend", Any::class.java)
-            val app = loader.loadClass("a8.c")
-            val shortcut = loader.loadClass("c8.c")
+            val app = loader.loadClass(targets.app)
+            val shortcut = loader.loadClass(targets.shortcut)
             val getApp = app.getDeclaredMethod("g")
-            val appKind = loader.loadClass("z7.c").getDeclaredField("e").apply { isAccessible = true }
+            val appKind = getApp.returnType.getDeclaredField("e").apply { isAccessible = true }
             // Resolve the entire version-specific boundary before registering any hook.
             callers.forEach { method ->
                 hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)

@@ -116,6 +116,32 @@ inline constexpr auto kRelease9239LightCallShape = [] {
     shape[12] = 0xf941ac84;
     return shape;
 }();
+inline constexpr auto kRelease338ConstructorShape = [] {
+    auto shape = kRelease9239ConstructorShape;
+    shape[3] = 0xf962f364;
+    return shape;
+}();
+inline constexpr auto kRelease338FactoryTailShape = [] {
+    auto shape = kRelease9239FactoryTailShape;
+    shape[7] = 0xf85e03a2;
+    return shape;
+}();
+inline constexpr auto kRelease338DarkCallShape = [] {
+    auto shape = kRelease9239DarkCallShape;
+    shape[7] = 0x91422371;
+    shape[8] = 0xfd46e623;
+    shape[11] = 0x9143f364;
+    shape[12] = 0xf9453484;
+    return shape;
+}();
+inline constexpr auto kRelease338LightCallShape = [] {
+    auto shape = kRelease9239LightCallShape;
+    shape[7] = 0x9140a371;
+    shape[8] = 0xfd456223;
+    shape[11] = 0x9143f364;
+    shape[12] = 0xf9453484;
+    return shape;
+}();
 struct Profile {
     uintptr_t v7, constructor, factory_tail, factory_call;
     uintptr_t dark_call, dark_return, light_call, light_return, factory;
@@ -134,6 +160,10 @@ inline constexpr std::array kProfiles{
         0x10d4c7c, 0x10d4cb4, 0x10d600c, 0x10d6044, 0x10d4cc4,
         kRelease9239DarkCallShape, kRelease9239LightCallShape,
         &kRelease9239ConstructorShape, &kRelease9239FactoryTailShape},
+    Profile{0x1a0405c, 0x1384094, 0x1383f64, 0x1383fa8,
+        0x13836e4, 0x138371c, 0x1384aa0, 0x1384ad8, 0x138372c,
+        kRelease338DarkCallShape, kRelease338LightCallShape,
+        &kRelease338ConstructorShape, &kRelease338FactoryTailShape},
 };
 // Only PC-relative BL displacements vary; pool offsets and every field write
 // are exact for the supplied 8583 image. Other versions fail closed.
@@ -197,7 +227,33 @@ inline std::vector<uint32_t> island_program(uintptr_t pc, uintptr_t data,
     const size_t light=c.size(); c.push_back(0);
     adr(data);
     const size_t choose=c.size(); c.push_back(0);
-    const size_t dock=c.size(); adr(data+40);
+    const size_t dock=c.size();
+    // 9239 and 338 both spill _DockGlassWidgetState at FP-8 in the
+    // dark/light builder. Only inspect that frame for verified profiles.
+    literal(data+104, 0x58000011); // expected widget class id (zero on older builds)
+    const size_t legacy=c.size(); c.push_back(0);
+    c.push_back(0xf94003b0); // factory FP
+    c.push_back(0xf9400210); // builder FP
+    c.push_back(0xf85f8210); // ldur x16,[x16,#-8] (state)
+    c.push_back(0xb840b210); // ldur w16,[x16,#0xb] (widget)
+    c.push_back(0x8b1c8210); // add x16,x16,x28,lsl #32
+    c.push_back(0xf81f0ff0); // str x16,[sp,#-16]!
+    c.push_back(0xf85ff210); // ldur x16,[x16,#-1]
+    c.push_back(0xd34c7e10); // ubfx x16,x16,#12,#20
+    c.push_back(0xca110211);
+    c.push_back(0xf84107f0); // ldr x16,[sp],#16
+    const size_t other=c.size(); c.push_back(0);
+    c.push_back(0xf840b210); // unboxed widget field at +0xb
+    literal(data+112, 0x58000011);
+    c.push_back(0xca110211);
+    const size_t normal=c.size(); c.push_back(0);
+    adr(data+120);
+    const size_t menu=c.size(); c.push_back(0);
+    const size_t regular=c.size(); adr(data+40);
+    branch(legacy,regular,0xb4000011);
+    branch(other,regular,0xb5000011);
+    branch(normal,regular,0xb5000011);
+    c[menu]=0x14000000 | static_cast<uint32_t>(c.size()-menu);
     const size_t selected=c.size();
     c[choose]=0x14000000 | static_cast<uint32_t>(selected-choose);
     branch(dark,dock,0xb4000011); branch(light,dock,0xb4000011);

@@ -262,6 +262,13 @@ internal class MiniPlayerController(
      * faded all the way back in after the wake - switching earlier, it dropped with their fade
      * and came back: a flash.
      */
+    private fun shadeCapsuleActive(): Boolean =
+        btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isCapsuleActive()
+
+    private fun hostLockedOrShade(): Boolean = Main.keyguardLocked() || shadeCapsuleActive()
+
+    private fun hostNotGoingAway(): Boolean = !MiniPlayerScene.keyguardGoingAway || shadeCapsuleActive()
+
     private fun followShortcuts() {
         val view = player ?: return
         // The spread's morphs place the pill; out as the list, it is not drawn.
@@ -277,6 +284,39 @@ internal class MiniPlayerController(
             // The small island still in its place under the media card's morph: waiting for its
             // row, or coming and going there with no row.
             if (group != null) smallIsland?.let { placeSmallIsland(null, it.transitionAlpha) }
+            return
+        }
+        if (shadeCapsuleActive() && !Main.keyguardLocked()) {
+            followBranch = "shade"
+            val fade = btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.capsuleAlpha()
+            val matrix = followRelative
+            matrix.reset()
+            matrix.setTranslate(
+                btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.capsuleTranslationX(),
+                btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.capsuleTranslationY(),
+            )
+            placeSmallIsland(matrix, fade)
+            matrix.preTranslate(view.left.toFloat(), view.top.toFloat())
+            matrix.postTranslate(-view.left.toFloat(), -view.top.toFloat())
+            val sx = squeeze.pillScaleX(view.width.toFloat())
+            val sy = squeeze.pillScaleY()
+            val shift = squeeze.pillShiftPx()
+            if (kotlin.math.abs(sx - 1f) > 0.0005f || kotlin.math.abs(sy - 1f) > 0.0005f
+                || kotlin.math.abs(shift) > 0.25f) {
+                pillSqueeze.setScale(sx, sy, view.translationX + view.width / 2f,
+                    view.translationY + view.height / 2f)
+                pillSqueeze.postTranslate(shift, 0f)
+                matrix.preConcat(pillSqueeze)
+            }
+            matrix.getValues(followValues)
+            if (!followValues.contentEquals(lastFollow)) {
+                System.arraycopy(followValues, 0, lastFollow, 0, 9)
+                if (matrix.isIdentity) view.setAnimationMatrix(null) else view.setAnimationMatrix(matrix)
+            }
+            val pillFade = if (pillHeld() || exchangeHoldsPill() || pillUnbound) 0f else fade
+            followPillFade = pillFade
+            view.yieldTouches = false
+            if (kotlin.math.abs(view.transitionAlpha - pillFade) > 0.002f) view.transitionAlpha = pillFade
             return
         }
         if (shortcutRow?.get()?.isAttachedToWindow != true) findRow()?.let { shortcutRow = WeakReference(it) }
@@ -677,8 +717,9 @@ internal class MiniPlayerController(
             tapIsland(key)
             return
         }
-        // With one island out as its card, a tap on another opens it in that one's stead.
-        if (key != MUSIC_ISLAND || expandedKey() != null) {
+        // With one island out as its card on lockscreen, a tap on another opens it in that one's
+        // stead. In the unlocked Immersive Notification Center, multiple notifications may coexist.
+        if (key != MUSIC_ISLAND || (!isUnlockedShade() && expandedKey() != null)) {
             expandNote(key)
             return
         }
@@ -1143,7 +1184,7 @@ internal class MiniPlayerController(
     private val swapFrame = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) { android.os.Trace.beginSection("MC swap"); try {
             val s = swap ?: return
-            if (s.kind == SWAP_STACK && (destroyed || !Main.keyguardLocked() ||
+            if (s.kind == SWAP_STACK && (destroyed || !hostLockedOrShade() ||
                 MiniPlayerScene.aodActive || !stackedStyle() || player?.visibility != View.VISIBLE)) {
                 endSwap()
                 return
@@ -1833,7 +1874,7 @@ internal class MiniPlayerController(
     }
 
     /** The pill is on screen enough to be seen changing: lit or held into the AOD, the keyguard staying. */
-    private fun pillSeen(): Boolean = !MiniPlayerScene.keyguardGoingAway && followPillFade > 0.5f &&
+    private fun pillSeen(): Boolean = hostNotGoingAway() && followPillFade > 0.5f &&
         (Main.screenOnCached() || MiniPlayerScene.aodActive)
 
     /** The way back as it was drawn, for its gone line: frames, frames the pill was in its morph, narrowest, start. */
@@ -3187,12 +3228,16 @@ internal class MiniPlayerController(
      */
     private fun musicFlies(): Boolean = !Main.coverSceneActive() && othersBesideMusic()
 
+    /** True when hosted inside the unlocked Immersive Notification Center (not keyguard). */
+    private fun isUnlockedShade(): Boolean = !Main.keyguardLocked() && shadeCapsuleActive()
+
     /** There are islands other than the music's, in the row or out as their rows. */
     private fun othersBesideMusic(): Boolean {
         if (controller?.takeIf(::isUsable) == null) return false
-        // A notification out as its row counts: the music going out takes its place.
+        // In the unlocked notification center, released rows coexist freely with the media card
+        // and do not trigger lockscreen single-expanded-card mutual exclusion.
         return LockIslands.notes.isNotEmpty() || islandKeys.any { it != MUSIC_ISLAND } ||
-            LockIslands.releasedKeys().any { rowFor(it) != null }
+            (!isUnlockedShade() && LockIslands.releasedKeys().any { rowFor(it) != null })
     }
 
     /**
@@ -4039,7 +4084,7 @@ internal class MiniPlayerController(
             }
         }
         if (kept.isEmpty()) return
-        val stale = kept.filter { (_, k) -> !k.row.isAttachedToWindow || now - k.since > KEPT_MAX_MS || !Main.keyguardLocked() }
+        val stale = kept.filter { (_, k) -> !k.row.isAttachedToWindow || now - k.since > KEPT_MAX_MS || !hostLockedOrShade() }
         for (key in stale.keys) {
             trace("kept ${shortKey(key)} dropped: attached=${stale[key]?.row?.isAttachedToWindow}")
             letGo(key)
@@ -4673,7 +4718,7 @@ internal class MiniPlayerController(
         // the cover, one after the other.
         val moving = noteMorphKey?.takeIf { it != MUSIC_ISLAND }
         when {
-            moving != null && morph != null -> {
+            !isUnlockedShade() && moving != null && morph != null -> {
                 val m = morph!!
                 trace("cover takes ${moving.takeLast(6)} in: p=${"%.2f".format(m.progress)} toRow=${m.toNative} " +
                     "out=$flightOut drag=${noteDrag != null} " + smallState())
@@ -4686,12 +4731,12 @@ internal class MiniPlayerController(
                 requestUp(x, MUSIC_ISLAND, inPill, cover = true)
                 MiniPlayerRuntime.noteTouch("cover: ${moving.takeLast(6)} taken in, music up")
             }
-            moving != null && rowWaitKey == moving -> {
+            !isUnlockedShade() && moving != null && rowWaitKey == moving -> {
                 noteDrag = null
                 abandonNoteMorph(moving)
                 MiniPlayerRuntime.noteTouch("cover: ${moving.takeLast(6)} not opened")
             }
-            expandedKey()?.let { it != MUSIC_ISLAND } == true -> startExchange(MUSIC_ISLAND, toCover = true)
+            !isUnlockedShade() && expandedKey()?.let { it != MUSIC_ISLAND } == true -> startExchange(MUSIC_ISLAND, toCover = true)
         }
         Main.miniPlayerEnterCover()
     }
@@ -4999,6 +5044,7 @@ internal class MiniPlayerController(
 
     /** Even a lone stacked card uses the list whose downward pull returns it to its island. */
     fun beginStackSpread(startY: Float): Boolean {
+        if (!Main.keyguardLocked() && shadeCapsuleActive()) return false
         if (!stackedStyle() || islandKeys.isEmpty() || spread != null ||
             morph != null || exchange != null || noteMorphKey != null || group != null ||
             flight != null || player?.visibility != View.VISIBLE) return false
@@ -5124,7 +5170,7 @@ internal class MiniPlayerController(
     private val spreadFrame = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) { android.os.Trace.beginSection("MC spread"); try {
             val s = spread ?: return
-            if (destroyed || !Main.keyguardLocked() || MiniPlayerScene.keyguardGoingAway) {
+            if (destroyed || !hostLockedOrShade() || !hostNotGoingAway()) {
                 // Open, it opens again on the next lock screen (the user, 2026-10-24).
                 listKept = s.phase == SPREAD_OPEN && s.progress >= 0.5f
                 endSpread(folded = s.progress < 0.5f, why = "lock screen gone")
@@ -5713,8 +5759,9 @@ internal class MiniPlayerController(
             return
         }
         if (noteMorphKey != null || morph != null || exchange != null) return
-        // Every layout shares one expanded card: the previous island returns as this one opens.
-        if (expandedKey()?.let { it != key } == true) {
+        // On lockscreen, layouts share one expanded card (mutual exclusion). In the unlocked
+        // Immersive Notification Center, allow multiple notifications and media to expand together.
+        if (!isUnlockedShade() && expandedKey()?.let { it != key } == true) {
             startExchange(key)
             return
         }
@@ -6291,9 +6338,10 @@ internal class MiniPlayerController(
         if (view.visibility != View.VISIBLE) return false
         if (fromSmall && key != smallKey) return false
         if (!fromSmall && selectedIsland != key) return false
-        // Another island out as its card: the pull opens this one in its stead, the two
-        // exchanged on their own spring (not under the finger, which only asked for it).
-        if (expandedKey()?.let { it != key } == true) {
+        // On lockscreen, another island out as its card is exchanged in place. In the unlocked
+        // Immersive Notification Center, let each capsule expand independently without forcing
+        // already-expanded notifications back into a capsule.
+        if (!isUnlockedShade() && expandedKey()?.let { it != key } == true) {
             player?.springNudgeBack(0f, 0f)
             springSmallNudgeBack(0f, 0f)
             // The music left the cover for the island out now (a page opened from it): pulled
@@ -7788,26 +7836,75 @@ internal class MiniPlayerController(
      * pill is a small target, and a swipe up that began just off it went to swipe-to-unlock.
      * The margin stops short of the torch and camera buttons, which keep their own touches.
      */
+    fun isMorphingOrDragging(): Boolean =
+        morph != null || noteDrag != null || spread != null || exchange != null ||
+            flight != null || rowWaitKey != null
+
+    fun isMorphTarget(view: View): Boolean {
+        if (view in hiddenRows) return true
+        if (pinned?.get() === view) return true
+        if (kept.values.any { it.row === view }) return true
+        if (morph != null && header?.get() === view) return true
+        noteMorphKey?.let { key ->
+            if (key == MUSIC_ISLAND) {
+                if (header?.get() === view) return true
+            } else if (rowFor(key) === view) {
+                return true
+            }
+        }
+        exchange?.movers?.values?.forEach { m ->
+            if (m.native === view) return true
+        }
+        return false
+    }
+
+    /**
+     * Bottom boundary of the capsule touch zone in the unlocked Immersive Notification Center.
+     * Reserves the bottom screen edge (navigation bar / gesture strip) for swipe-up shade
+     * dismissal while keeping the entire capsule itself draggable.
+     */
+    private fun unlockedShadeCapsuleFoot(view: View, xy: IntArray, d: Float): Float {
+        val hostScreen = IntArray(2).also(host::getLocationOnScreen)
+        val screenBottom = (hostScreen[1] + host.height).toFloat()
+        val navBottom = host.rootWindowInsets?.getInsetsIgnoringVisibility(
+            android.view.WindowInsets.Type.navigationBars()
+        )?.bottom?.toFloat() ?: 0f
+        val dismissEdgeTop = screenBottom - maxOf(24f * d, navBottom + 10f * d)
+        val capsuleBottom = (xy[1] + view.height).toFloat()
+        return maxOf(capsuleBottom, minOf(capsuleBottom + 8f * d, dismissEdgeTop))
+    }
+
+    fun inCapsuleTouchArea(x: Float, y: Float): Boolean {
+        val view = player ?: return false
+        if (view.visibility != View.VISIBLE || !view.isAttachedToWindow) return false
+        val d = density()
+        val xy = IntArray(2).also(view::getLocationOnScreen)
+        val lx = buttonEdge(left, inner = true) ?: (xy[0] - 8f * d)
+        val rx = buttonEdge(right, inner = false) ?: (xy[0] + view.width + 8f * d)
+        val foot = unlockedShadeCapsuleFoot(view, xy, d)
+        return x >= minOf(lx, xy[0].toFloat()) && x < maxOf(rx, xy[0] + view.width.toFloat()) &&
+            y >= xy[1] - 16f * d && y < foot &&
+            !onButton(left, x, y) && !onButton(right, x, y)
+    }
+
     fun touchTarget(x: Float, y: Float): MiniPlayerView? {
         val view = player ?: return null
         if (editButtonUp()) return null
         val d = density()
+        val unlockedShade = isUnlockedShade()
         val xy = IntArray(2).also(view::getLocationOnScreen)
         // Across to the torch and camera, which keep their own touches.
         val lx = buttonEdge(left, inner = true) ?: (xy[0] - 8f * d)
         val rx = buttonEdge(right, inner = false) ?: (xy[0] + view.width + 8f * d)
-        // From just above the pill down to the foot of the screen - a thumb starts a swipe low.
-        // A row lifted off the sensor has left that room, though: unlifted it ends at the foot,
-        // where the pill itself is, but lifted the region down there took swipes the row was no
-        // longer under, and the islands switched from the bottom of the screen with the pill up
-        // in the air (#81). Lifted, it ends 12dp under the pill's own bottom instead - the same
-        // margin the lift keeps from the sensor, so the sensor's own rect begins about where the
-        // region does and a finger put there is unlocking either way (#66).
-        val foot = if (fodLiftPx > 0.5f) (xy[1] + view.height + dp(FOD_MARGIN_DP)).toFloat()
-            else host.height.toFloat()
+        val foot = when {
+            unlockedShade -> unlockedShadeCapsuleFoot(view, xy, d)
+            fodLiftPx > 0.5f -> (xy[1] + view.height + dp(FOD_MARGIN_DP)).toFloat()
+            else -> host.height.toFloat()
+        }
+        val topMargin = if (unlockedShade) 16f * d else 36f * d
         val inside = x >= minOf(lx, xy[0].toFloat()) && x < maxOf(rx, xy[0] + view.width.toFloat())
-            && y >= xy[1] - 36f * d && y < foot
-            && fingerprintInHost()?.contains(x.toInt(), y.toInt()) != true
+            && y >= xy[1] - topMargin && y < foot
+            && (unlockedShade || fingerprintInHost()?.contains(x.toInt(), y.toInt()) != true)
         // The small island first: the camera's button (its shortcut_view_right_layout above
         // all) reaches well past its disc, over the small island's right half. Asked second, a
         // tap there was the camera's - and opened it (filmed 2026-09-25). Taken here, the whole
@@ -7996,7 +8093,7 @@ internal class MiniPlayerController(
         // Two can be on their way back at once: a tap mid-switch brings one down as another lands.
         val now = android.os.SystemClock.uptimeMillis()
         returning.entries.removeAll { (key, since) ->
-            notes.any { it.key == key } || now - since > RETURN_WAIT_MS || !Main.keyguardLocked()
+            notes.any { it.key == key } || now - since > RETURN_WAIT_MS || !hostLockedOrShade()
         }
         for (key in returning.keys) islandKeys = keptInPlace(islandKeys, key)
         // A notification on its way out to its row, or in from it, stays in the pill till it lands.
@@ -8004,7 +8101,7 @@ internal class MiniPlayerController(
         // Every island of a switch holds its place in the row till it is over.
         exchange?.let { x -> for (key in x.keys()) islandKeys = keptInPlace(islandKeys, key) }
         // The time unlocked does not count against an island: the row comes back as it was left.
-        val locked = Main.keyguardLocked()
+        val locked = hostLockedOrShade()
         if (locked && !knownLocked) for (k in islandMissing.keys) islandMissing[k] = now
         knownLocked = locked
         // The island in the pill missing from one run - 高德 re-posts its island every second, and
@@ -9083,12 +9180,12 @@ internal class MiniPlayerController(
         // Handing the card back then showed the whole OEM card through that fade - the
         // artwork flashing on every unlock. Until the lock screen is actually off the screen,
         // it keeps what it had; the pill fades with it (followShortcuts).
-        if (enabled && sessionUsable && MiniPlayerScene.keyguardGoingAway && Main.onKeyguardNow()) {
+        if (enabled && sessionUsable && !shadeCapsuleActive() && MiniPlayerScene.keyguardGoingAway && Main.onKeyguardNow()) {
             player?.setInteractionsEnabled(false)
             return
         }
         val keyguardOwned = enabled && sessionUsable &&
-            !MiniPlayerScene.keyguardGoingAway && Main.keyguardLocked()
+            hostNotGoingAway() && hostLockedOrShade()
         // The lock screen's own choice of pill or card holds through everything that passes over
         // the lock screen - the doze, the PIN pad, the control centre. It used to be dropped
         // for each of them, so the card came back for the doze and for every swipe that raised
@@ -9108,7 +9205,7 @@ internal class MiniPlayerController(
         // The discs are the lock screen's, not the row's: with no island at all - no music, no
         // notification, or the last one pulled out as its row - the torch and camera kept losing
         // their glass (2026-09-25, and #10/#17 after it). They stay wherever the row could be.
-        discsWanted = enabled && !MiniPlayerScene.keyguardGoingAway && Main.keyguardLocked()
+        discsWanted = enabled && hostNotGoingAway() && hostLockedOrShade()
         rowWanted = keyguardOwned || discsWanted && LockIslands.releasedKeys().isNotEmpty()
         // The control centre stands in for the lock screen's scene block, not for the row being
         // presentable at all. Tapped into the cover, the music is still the pill's choice - the
@@ -9156,7 +9253,7 @@ internal class MiniPlayerController(
         // it had come, the row let it into the stack first, and its row was drawn there, text and
         // icon, for the frames before the island took it (the torch's own notification after a
         // double tap on it, 2026-09-29).
-        val noteWouldShow = enabled && !MiniPlayerScene.keyguardGoingAway && Main.keyguardLocked() &&
+        val noteWouldShow = enabled && hostNotGoingAway() && hostLockedOrShade() &&
             sceneLandedAt == 0L && MiniPlayerPresentationPolicy.evaluate(
                 MiniPlayerPresentationInput(
                     enabled = true,
@@ -9200,7 +9297,7 @@ internal class MiniPlayerController(
         if (!keyguardOwned) preferredSmall = null
         // Cards still out across an unlock (LockIslands keeps the focus ones) go home where they
         // came from; the rest of the record is this lock screen's.
-        if (!Main.keyguardLocked()) {
+        if (!hostLockedOrShade()) {
             releasedFromPill.retainAll { it != MUSIC_ISLAND && LockIslands.isReleased(it) }
             releasedFromSmall.retainAll { it != MUSIC_ISLAND && LockIslands.isReleased(it) }
         }
@@ -9228,7 +9325,7 @@ internal class MiniPlayerController(
                 val rowGone = target == View.GONE && !pillShowsMusic &&
                     islandKeys.none { it != MUSIC_ISLAND } &&
                     (islandKeys.isEmpty() || nativeRequested || Main.coverModeOn()) && enabled &&
-                    Main.keyguardLocked() && !coverMoving() && !MiniPlayerScene.blocksMiniPlayer &&
+                    hostLockedOrShade() && !coverMoving() && !MiniPlayerScene.blocksMiniPlayer &&
                     !controlCenterOpen && !frameTaken()
                 // Only a pill on screen goes back where it can be seen. The power key takes the
                 // torch's island in the same moment it starts the screen off - the row faded to

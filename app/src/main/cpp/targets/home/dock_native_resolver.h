@@ -419,6 +419,21 @@ inline std::vector<ScaleCallback> scale_callbacks(const std::vector<Match> &all_
                 fields.push_back(memory_offset(function.words[i]));
             }
         }
+        // 8.01.03.338 forwards the same boxed x2 to both scale setters, then
+        // reads alpha and updates the composite transform. Only accept this
+        // exact additional path, including its four relative call targets.
+        constexpr std::array<uint32_t, 30> scale338{
+            0xa9bf79fd, 0xaa0f03fd, 0xd10041ef, 0xaa0103e3, 0xaa0203e0, 0xf81f83a1,
+            0xf81f03a2, 0xb845f061, 0x8b1c8021, 0xaa0003e2, 0x97eea22f, 0xf85f83a0,
+            0xb8463001, 0x8b1c8021, 0xf85f03a2, 0x97eea22a, 0xf85f83a0, 0xb845b001,
+            0x8b1c8021, 0x94288e9f, 0xaa0003e1, 0xf85f03a0, 0xfc407001, 0xfc407020,
+            0xf85f83a1, 0x97feab10, 0xaa1603e0, 0xaa1d03ef, 0xa8c179fd, 0xd65f03c0,
+        };
+        if (std::ranges::equal(function.words, scale338) && targets.size() == 4
+            && targets[0] == targets[1] && fields.size() == 3) {
+            result.push_back({function, targets[0], {fields[0], fields[1]}});
+            continue;
+        }
         if (targets.size() != 2 || targets[0] != targets[1] || fields.size() != 2
             || fields[0] == fields[1]) continue;
         result.push_back({function, targets[0], {fields[0], fields[1]}});

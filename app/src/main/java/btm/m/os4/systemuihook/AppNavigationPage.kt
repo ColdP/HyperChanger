@@ -965,6 +965,8 @@ private fun AppNavigationSettings(appItem: AppNavItem, store: AppNavigationSetti
                                 title = when (surface) {
                                     WeChatChatSettings.Surface.TITLE ->
                                         tr("wechatFloatingChatTitle", "悬浮标题栏")
+                                    WeChatChatSettings.Surface.TITLE_AVATAR ->
+                                        tr("wechatChatTitleAvatar", "标题栏显示头像")
                                     WeChatChatSettings.Surface.COMPOSER ->
                                         tr("wechatFloatingChatComposer", "悬浮输入框")
                                 },

@@ -243,7 +243,10 @@ public final class CardTouch {
                 // stack's own answer to a pull down is to start opening the shade.
                 // Nor when the row of islands takes them: their rows come down with the card,
                 // each into its own island, and folded they had nothing to come out of.
-                sCardSwipeShared = keyguardCanFoldNotifications()
+                boolean unlockedShadeCapsule = !Main.keyguardLocked()
+                        && btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isCapsuleActive();
+                sCardSwipeShared = !unlockedShadeCapsule
+                        && keyguardCanFoldNotifications()
                         && !MiniPlayerRuntime.islandsTakeRows();
                 MiniPlayerRuntime.noteTouch("card swipe fired cover=" + Main.sCoverMode
                         + " shared=" + sCardSwipeShared);

@@ -9,6 +9,7 @@ import org.json.JSONObject
 internal object WeChatChatSettings {
     enum class Surface(name: String) {
         TITLE("floating_chat_title"),
+        TITLE_AVATAR("floating_chat_title_avatar"),
         COMPOSER("floating_chat_composer");
 
         val key = ScopedSettings.key(WeChatNavigation.PACKAGE, name)

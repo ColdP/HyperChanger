@@ -1163,8 +1163,9 @@ class HyperSystemUiModule : XposedModule() {
                 val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
                 syncHomeRecentsNativeConfig(
                     param, readHomeRecentsSettings(preferences), readHomeFolderSettings(preferences), readHomeMaterialSettings(preferences), readHomeNativeDockSettings(preferences), readHomeMultiSplitSettings(preferences), resolveHomeGlassNativeSettings(preferences), readWidgetSettings(preferences),
-                    folderBackground = readHomeFolderBackground(preferences),
                     folderViewport = readHomeFolderViewport(preferences),
+                    appearance = readHomeAppearance(preferences),
+                    menu = resolveShortcutMenu(preferences),
                     launchAnimation = readHomeLaunchAnimationSettings(preferences),
                 )
             }.onFailure { error ->
@@ -1278,6 +1279,12 @@ class HyperSystemUiModule : XposedModule() {
             runCatching {
                 SuperXiaoAiWindowHook.install(this, param.defaultClassLoader, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
             }.onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install Super XiaoAI floating window hooks", error) }
+            return
+        }
+        if (param.packageName == SOGOU_IME_XIAOMI_PACKAGE) {
+            runCatching {
+                othersHooks.installSogouImeXiaomiHooks(param, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+            }.onFailure { error -> HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install Sogou IME Xiaomi hooks", error) }
             return
         }
         if (param.packageName !in SYSTEM_UI_TARGETS) return
@@ -4167,7 +4174,7 @@ class HyperSystemUiModule : XposedModule() {
                 if (retainClock || retainClassicShade) {
                     synchronized(softGlassBaselines) {
                         val retired = softGlassBaselines.keys.filterNot {
-                            (retainClock && btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView(it)) ||
+                            (retainClock && btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isHostedClockView(it)) ||
                                 (retainClassicShade && isClassicCcShadeSurface(it))
                         }
                         retired.forEach { softGlassBaselines.remove(it); softGlassArrayPairs.remove(it); softGlassLegacyBlends.remove(it); volumeGlobalRecipes.remove(it) }
@@ -4195,7 +4202,7 @@ class HyperSystemUiModule : XposedModule() {
     private fun volumeGlobalGlassSelected(): Boolean = volumeGlassRuntime?.state?.globalSelected == true
 
     private fun iosClockGlassSettings(view: View): btm.m.os4.systemuihook.SoftGlassSettings? {
-        if (!btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView(view)) return null
+        if (!btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isHostedClockView(view)) return null
         val selected = iosNotificationClockGlassRuntime?.settings?.takeIf { it.enabled } ?: return null
         return if (selected.useGlobal) (softGlassRuntime?.settings ?: SoftGlassSettings(enabled = true)).copy(enabled = true)
         else selected.glass.copy(enabled = true)
@@ -6560,9 +6567,9 @@ class HyperSystemUiModule : XposedModule() {
     ) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
         val widgetRuntime = btm.m.os4.systemuihook.newnotificationcenter.IosNotificationWidgetRuntime(preferences) {
-            btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.invalidateLockscreenWidgets()
+            btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.invalidateLockscreenWidgets()
         }
-        btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.configureLockscreenWidgets(
+        btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.configureLockscreenWidgets(
             widgetRuntime::enabled,
             { host -> createLockscreenWidgetController(host, null, null, preferences, classLoader) },
         )

@@ -363,11 +363,11 @@ private enum class PageId {
     CAMERA_WATERMARKS,
     CAMERA_SHUTTER_SOUNDS,
     IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_TILE_GROUP, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CONTROL_CENTER_FOCUS_MODE_EDITOR, CLASSIC_CONTROL_CENTER, CLASSIC_CONTROL_CENTER_PRESETS,
-    GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_FOLDER, DESKTOP_DOCK, DESKTOP_ICONS_AND_MATERIAL, DESKTOP_LAUNCH_ANIMATION, DESKTOP_RECENTS, DESKTOP_MATERIAL, DESKTOP_CUSTOM_ICONS, DESKTOP_CUSTOM_ICON_PACKS,
+    GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_FOLDER, DESKTOP_DOCK, DESKTOP_ICONS_AND_MATERIAL, DESKTOP_LAUNCH_ANIMATION, DESKTOP_RECENTS, DESKTOP_SHORTCUT_MENU, DESKTOP_MATERIAL, DESKTOP_CUSTOM_ICONS, DESKTOP_CUSTOM_ICON_PACKS,
     ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, ISLAND_NOTIFICATION, ISLAND_SIMULATION, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD,
     STATUS, STATUS_BAR_SECTION, CONTROL_CENTER_SECTION, STATUS_ADJUSTMENT, STATUS_BAR_LEFT_ICONS, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL,
     LOCK, LOCK_APPEARANCE, LOCK_CLOCK_STATUS, LOCK_NOTIFICATION_ISLAND, LOCK_MEDIA, LOCK_WIDGETS, LOCK_BOTTOM_SHORTCUTS, LOCKSCREEN_MUSIC, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER,
-    SUPER_XIAOAI, SUPER_XIAOAI_ASSISTANT, SUPER_XIAOAI_IME,
+    SUPER_XIAOAI, SUPER_XIAOAI_ASSISTANT, SUPER_XIAOAI_IME, SOGOU_IME_XIAOMI,
     CAMERA, CAMERA_PALETTE,
     SYSTEM_UPDATE, SYSTEM_UPDATE_APPEARANCE, SYSTEM_UPDATE_CONTROL, SYSTEM_UPDATE_SPOOF, SYSTEM_UPDATE_UI,
     SYSTEM_SETTINGS, SETTINGS_SOUND, SETTINGS_APP, SETTINGS_GOOGLE, SETTINGS_ENTRIES, SETTINGS_DEVICE_INFO,
@@ -432,6 +432,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.DESKTOP_ICONS_AND_MATERIAL,
     PageId.DESKTOP_LAUNCH_ANIMATION,
     PageId.DESKTOP_RECENTS,
+    PageId.DESKTOP_SHORTCUT_MENU,
     PageId.DESKTOP_MATERIAL,
     PageId.DESKTOP_CUSTOM_ICONS,
     PageId.DESKTOP_CUSTOM_ICON_PACKS,
@@ -491,7 +492,8 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.FRAMEWORK_SCREENSHOT -> R.drawable.hc_home_framework
     PageId.SUPER_XIAOAI,
     PageId.SUPER_XIAOAI_ASSISTANT,
-    PageId.SUPER_XIAOAI_IME -> R.drawable.hc_home_xiaoai
+    PageId.SUPER_XIAOAI_IME,
+    PageId.SOGOU_IME_XIAOMI -> R.drawable.hc_home_xiaoai
     PageId.CAMERA,
     PageId.CAMERA_MAIN,
     PageId.CAMERA_GALLERY_EDITOR,
@@ -591,7 +593,7 @@ private fun categorySearchItems(): List<CategorySearchItem> = listOf(
     CategorySearchItem(
         tr("超级小爱与输入法", "超级小爱与输入法"),
         tr("category_search_xiaoai_description", "调整超级小爱悬浮窗口和输入法。"),
-        setOf(ScopeApplication.SUPER_XIAOAI, ScopeApplication.SUPER_XIAOAI_IME),
+        setOf(ScopeApplication.SUPER_XIAOAI, ScopeApplication.SUPER_XIAOAI_IME, ScopeApplication.SOGOU_IME_XIAOMI),
         PageId.SUPER_XIAOAI,
     ),
     CategorySearchItem(
@@ -661,7 +663,7 @@ private fun categorySearchItems(): List<CategorySearchItem> = listOf(
         PageId.CONTACTS_DIALER,
     ),
     CategorySearchItem(
-        tr("iosNotificationCenter", "iOS 风格通知中心"),
+        tr("iosNotificationCenter", "沉浸通知中心"),
         tr("iosNotificationCenterSummary", "下拉时展示圆角壁纸面板、锁屏时钟及景深效果。动态壁纸暂不支持。"),
         setOf(ScopeApplication.SYSTEM_UI),
         PageId.IOS_NOTIFICATION_CENTER,
@@ -828,6 +830,7 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("desktopIconsAndMaterialTitle", "图标与材质", PageId.DESKTOP_ICONS_AND_MATERIAL, ScopeApplication.DESKTOP),
         entry("desktopLaunchAnimationTitle", "应用启动动画", PageId.DESKTOP_LAUNCH_ANIMATION, ScopeApplication.DESKTOP),
         entry("多任务", "多任务", PageId.DESKTOP_RECENTS, ScopeApplication.DESKTOP),
+        entry("长按快捷菜单", "长按快捷菜单", PageId.DESKTOP_SHORTCUT_MENU, ScopeApplication.DESKTOP),
         entry("homeLaunchCurveAdvancedTitle", "动画曲线高级设置", PageId.HOME_LAUNCH_ANIMATION_PARAMETERS, ScopeApplication.DESKTOP),
         entry("homeLaunchCurvePresetLibraryTitle", "动画曲线预设库", PageId.HOME_LAUNCH_ANIMATION_PRESETS, ScopeApplication.DESKTOP),
         entry("clearFrostTitle", "清透磨砂材质参数调整", PageId.CLEAR_FROST_PARAMETERS, ui),
@@ -939,11 +942,12 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.DESKTOP -> "桌面 启动器 文件夹 最近任务 Dock 动画 launcher home folder recents"
     PageId.DESKTOP_FOLDER -> "桌面 文件夹 背景 视口 列数 行间距 launcher folder columns spacing"
     PageId.DESKTOP_DOCK -> "桌面 Dock 栏 图标 垂直偏移 背景材质 柔光玻璃 launcher dock bar glass"
-    PageId.DESKTOP_ICONS_AND_MATERIAL -> "桌面 图标 材质 图标包 玻璃 模糊 launcher icons material pack"
+    PageId.DESKTOP_ICONS_AND_MATERIAL -> "桌面 图标 材质 图标包 玻璃 模糊 图标尺寸 launcher icon size icons material pack"
     PageId.DESKTOP_LAUNCH_ANIMATION,
     PageId.HOME_LAUNCH_ANIMATION_PARAMETERS,
     PageId.HOME_LAUNCH_ANIMATION_PRESETS -> "桌面 应用启动动画 返回动效 动画曲线 预设 iOS 倾斜 预测性返回 launcher launch animation curve spring tilt predictive back"
-    PageId.DESKTOP_RECENTS -> "桌面 多任务 最近任务 清除按钮 launcher recents clear button"
+    PageId.DESKTOP_SHORTCUT_MENU -> "桌面 长按 快捷菜单 柔光玻璃 模糊 压暗 launcher shortcut menu glass blur dim"
+    PageId.DESKTOP_RECENTS -> "桌面 多任务 最近任务 清除按钮 卡片圆角 背景模糊 radius blur launcher recents clear button"
     PageId.DESKTOP_MATERIAL -> "桌面 材质 玻璃 模糊 launcher blur glass material"
     PageId.DESKTOP_CUSTOM_ICONS -> "桌面 图标 自定义 图标包 替换 图片 launcher custom icon pack theme"
     PageId.DESKTOP_CUSTOM_ICON_PACKS -> "图标包 管理 预览 搜索 桌面 icon pack manager preview search"
@@ -953,8 +957,8 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.ISLAND -> "通知 超级岛 灵动岛 dynamic island notifications"
     PageId.ISLAND_COLLAPSED -> "超级岛 收起态 胶囊 dynamic island collapsed capsule"
     PageId.ISLAND_EXPANDED, PageId.ISLAND_EXPANDED_BACKGROUND -> "超级岛 展开态 背景 dynamic island expanded background"
-    PageId.IOS_NOTIFICATION_CENTER -> "苹果 通知中心 分段展开 清除按钮 ios notification center"
-    PageId.IOS_NOTIFICATION_HEADER_SETTINGS -> "通知 横条 标题 清除 ios notification header clear"
+    PageId.IOS_NOTIFICATION_CENTER -> "沉浸 通知中心 壁纸 景深 时钟 分段展开 清除按钮 模糊 暗角 immersive notification center"
+    PageId.IOS_NOTIFICATION_HEADER_SETTINGS -> "通知 横条 标题 清除 immersive notification header clear"
     PageId.IOS_NOTIFICATION_CLOCK_GLASS -> "通知中心 大时钟 玻璃 notification clock glass"
     PageId.NOTIFICATION_RESTRICTIONS -> "通知 限制 黑名单 白名单 notification restrictions blacklist whitelist"
     PageId.NOTIFICATION_MEDIA_CARD -> "通知 音乐 媒体 封面 notification music media cover"
@@ -989,7 +993,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.SETTINGS_ENTRY_LABELS -> "设置 入口 文案 名称 settings entry labels names"
     PageId.SETTINGS_ENTRY_ICONS -> "设置 入口 图标 settings entry icons"
     PageId.SETTINGS_APPEARANCE_HOME, PageId.SETTINGS_APPEARANCE_DEVICE -> "设置 背景 壁纸 模糊 settings background wallpaper blur"
-    PageId.SUPER_XIAOAI -> "超级小爱 输入法 悬浮窗口 super xiaoai assistant ime keyboard"
+    PageId.SUPER_XIAOAI, PageId.SOGOU_IME_XIAOMI -> "超级小爱 输入法 悬浮窗口 搜狗输入法小米版 键盘 模糊 活动提醒 性能 监控 super xiaoai assistant ime keyboard sogou xiaomi"
     PageId.PORTAL, PageId.PORTAL_MATERIAL -> "传送门 背景 卡片 识屏 portal background card ocr"
     PageId.CAMERA, PageId.CAMERA_PALETTE -> "相机 相册 编辑 调色板 camera gallery editor palette"
     PageId.SYSTEM_UPDATE, PageId.SYSTEM_UPDATE_UI -> "系统更新 自动更新 伪装版本 版本伪装 伪装SOTA版本 禁用更新 移除OTA限制 自定义系统更新界面 ColorOS iOS OneUI ota system updater ui custom style version spoof fake version"
@@ -1350,8 +1354,9 @@ private fun Root(
         val previousHomeRecentsSettings = homeRecentsStore.settings
         val previousHomeMultiSplitSettings = homeMultiSplitStore.settings
         val previousHomeFolderSettings = homeFolderStore.settings
-        val previousHomeFolderBackground = HomeFolderBackgroundSettingsStore(context).settings
         val previousHomeFolderViewport = HomeFolderViewportSettingsStore(context).settings
+        val previousHomeAppearance = HomeAppearanceStore(context).settings
+        val previousMenu = ShortcutMenuStore(context).settings
         val previousGalleryPhotoHook = GalleryPhotoHookSettingsStore(context).settings
         val previousHomeMaterialSettings = homeMaterialStore.settings
         runCatching {
@@ -1414,9 +1419,8 @@ private fun Root(
                 markRestartTargets(setOf(ScopeApplication.SUBSCREEN_CENTER))
             }
             if (previousDockSettings != dockSettings) markRestartTargets(setOf(ScopeApplication.DESKTOP))
-            if (previousHomeFolderBackground != readHomeFolderBackground(preferences) ||
-                previousHomeFolderViewport != readHomeFolderViewport(preferences)
-            ) {
+            if (previousHomeFolderViewport != readHomeFolderViewport(preferences) ||
+                previousHomeAppearance != readHomeAppearance(preferences) || previousMenu != readShortcutMenu(preferences)) {
                 markRestartTargets(setOf(ScopeApplication.DESKTOP))
             }
             if (previousHomeRecentsSettings != homeRecentsSettings || previousHomeMultiSplitSettings != homeMultiSplitSettings || previousHomeFolderSettings != homeFolderSettings || previousHomeMaterialSettings != homeMaterialSettings) {
@@ -1573,8 +1577,9 @@ private fun Root(
                 LockscreenWidgetGlassSettingsStore(context).syncRemote(it)
                 LockscreenWidgetBackgroundShapeStore(context).syncRemote(it)
                 musicStore.syncRemote(it)
-                HomeFolderBackgroundSettingsStore(context).syncRemote(it)
                 HomeFolderViewportSettingsStore(context).syncRemote(it)
+                HomeAppearanceStore(context).syncRemote(it)
+                ShortcutMenuStore(context).syncRemote(it)
                 GalleryPhotoHookSettingsStore(context).syncRemote(it)
                 HomeLaunchAnimationSettingsStore(context).syncRemote(it)
                 HomeGlassSettingsStore(context).syncRemote(it)
@@ -1593,6 +1598,7 @@ private fun Root(
                 SettingsFloatingSearchSettingsStore(context).syncRemote(it)
                 SettingsLayoutSettingsStore(context).syncRemote(it)
                 superXiaoAiStore.syncRemote(it)
+                SogouImeXiaomiSettingsStore(context).syncRemote(it)
                 systemUpdateStore.syncRemote(it)
                 SystemUpdateUiStore(context).syncRemote(it)
                 SystemUpdateTitleBarBlurSettingsStore(context).syncRemote(it)
@@ -4987,6 +4993,10 @@ private fun Desktop(
                     title = tr("多任务", "多任务"),
                     onClick = { openPage(PageId.DESKTOP_RECENTS) },
                 )
+                SharedViewArrowPreference(
+                    title = tr("长按快捷菜单", "长按快捷菜单"),
+                    onClick = { openPage(PageId.DESKTOP_SHORTCUT_MENU) },
+                )
             }
         }
         item {
@@ -5027,7 +5037,6 @@ private fun DesktopFolderPage(
     AppList(padding, scroll) {
         item {
             Group(tr("文件夹", "文件夹")) {
-                HomeFolderBackgroundPreference(LocalDesktopSettingsChanged.current)
                 HomeFolderViewportPreferences(LocalDesktopSettingsChanged.current)
                 val columns = listOf(0, 4, 5, 6, HOME_FOLDER_CUSTOM_COLUMNS)
                 OverlayDropdownPreference(
@@ -5190,6 +5199,7 @@ private fun DesktopIconsAndMaterialPage(
         }
         item {
             Group(tr("home_custom_icons_group_entry", "桌面图标")) {
+                HomeAppearancePreferences(true, LocalDesktopSettingsChanged.current)
                 SharedViewArrowPreference(
                     title = tr("home_custom_icons_title", "桌面图标自定义"),
                     summary = tr("home_custom_icons_entry_summary", "自定义单个应用图标或应用第三方图标包，支持丰富的渲染参数"),
@@ -5226,6 +5236,7 @@ private fun DesktopRecentsPage(
     AppList(padding, scroll) {
         item {
             Group(tr("多任务", "多任务")) {
+                HomeAppearancePreferences(false, LocalDesktopSettingsChanged.current)
                 OverlayDropdownPreference(
                     title = tr("隐藏多任务界面的清除按钮", "隐藏多任务界面的清除按钮"),
                     items = listOf(
@@ -5243,6 +5254,15 @@ private fun DesktopRecentsPage(
             }
         }
     }
+}
+
+@Composable
+internal fun HomeGlassVisibility(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
+        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
+    ) { content() }
 }
 
 @Composable
@@ -5278,11 +5298,7 @@ private fun HomeGlassMaterialControls(dock: Boolean) {
                 onCheckedChange = { value -> apply { it.copy(useGlobal = value) } },
             )
         }
-        AnimatedVisibility(
-            visible = if (dock) selected.dockSource == DockGlassParameterSource.CUSTOM else !selected.useGlobal,
-            enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
-            exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
-        ) {
+        HomeGlassVisibility(if (dock) selected.dockSource == DockGlassParameterSource.CUSTOM else !selected.useGlobal) {
             SoftGlassMaterialSliders(
                 glass = selected.glass,
                 onChange = { transform -> apply { it.copy(glass = transform(it.glass)) } },
@@ -6974,6 +6990,7 @@ private fun Detail(
         PageId.DESKTOP_ICONS_AND_MATERIAL -> DesktopIconsAndMaterialPage(homeMaterialSettings, updateHomeMaterial, openPage, back)
         PageId.DESKTOP_LAUNCH_ANIMATION -> DesktopLaunchAnimationPage(openPage, back)
         PageId.DESKTOP_RECENTS -> DesktopRecentsPage(homeRecentsSettings, updateHomeRecents, back)
+        PageId.DESKTOP_SHORTCUT_MENU -> HomeShortcutMenuPage(back, LocalDesktopSettingsChanged.current)
         PageId.DESKTOP_MATERIAL -> HomeMaterialPage(back)
         PageId.DESKTOP_CUSTOM_ICONS -> HomeCustomIconsPage(
             onDesktopChanged = LocalDesktopSettingsChanged.current,
@@ -7055,6 +7072,7 @@ private fun Detail(
         PageId.SUPER_XIAOAI -> SuperXiaoAi(openPage, back)
         PageId.SUPER_XIAOAI_ASSISTANT,
         PageId.SUPER_XIAOAI_IME -> SuperXiaoAiSectionPage(page, settings, superXiaoAi, updateSuperXiaoAi, openPage, back)
+        PageId.SOGOU_IME_XIAOMI -> SogouImeXiaomiPage(back)
         PageId.CAMERA -> Camera(openPage, back)
         PageId.CAMERA_MAIN,
         PageId.CAMERA_GALLERY_EDITOR -> CameraSectionPage(page, cameras, updateCamera, openPage, back)
@@ -7678,7 +7696,7 @@ private fun XiaoAiGlassSliders(value: XiaoAiGlassParameters, update: (XiaoAiGlas
 private fun SuperXiaoAi(
     openPage: (PageId) -> Unit,
     back: () -> Unit,
-) = AppPage(tr("超级小爱与输入法", "超级小爱与输入法"), back, restartScopes = setOf(ScopeApplication.SUPER_XIAOAI, ScopeApplication.SUPER_XIAOAI_IME)) { padding, scroll ->
+) = AppPage(tr("超级小爱与输入法", "超级小爱与输入法"), back, restartScopes = setOf(ScopeApplication.SUPER_XIAOAI, ScopeApplication.SUPER_XIAOAI_IME, ScopeApplication.SOGOU_IME_XIAOMI)) { padding, scroll ->
     AppList(padding, scroll, 28) {
         item {
             Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
@@ -7691,8 +7709,143 @@ private fun SuperXiaoAi(
                     onClick = { openPage(PageId.PORTAL) },
                 )
                 SharedViewArrowPreference(
-                    title = tr("superXiaoAiImeSectionTitle", "输入法与键盘"),
+                    title = tr("superXiaoAiImeSectionTitle", "超级小爱输入法"),
                     onClick = { openPage(PageId.SUPER_XIAOAI_IME) },
+                )
+                SharedViewArrowPreference(
+                    title = tr("sogouImeXiaomiSectionTitle", "搜狗输入法小米版"),
+                    onClick = { openPage(PageId.SOGOU_IME_XIAOMI) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SogouImeXiaomiPage(
+    back: () -> Unit,
+) = AppPage(
+    tr("sogouImeXiaomiSectionTitle", "搜狗输入法小米版"),
+    back,
+    restartScopes = setOf(ScopeApplication.SOGOU_IME_XIAOMI),
+) { padding, scroll ->
+    val context = LocalContext.current
+    val service by HookApplication.service.collectAsStateWithLifecycle()
+    val store = remember(context) { SogouImeXiaomiSettingsStore(context) }
+    var state by remember { mutableStateOf(store.settings) }
+    LaunchedEffect(service) {
+        service?.let(store::syncRemote)
+        state = store.settings
+    }
+    val updateState: ((SogouImeXiaomiSettings) -> SogouImeXiaomiSettings) -> Unit = { transform ->
+        store.update(service, transform)
+        state = store.settings
+    }
+    AppList(padding, scroll, 28) {
+        item {
+            Group(tr("sogouImeKeyboardAppearanceGroup", "键盘外观调整（仅支持默认皮肤）")) {
+                SwitchPreference(
+                    title = tr("sogouImeKeyboardAppearanceEnable", "开启键盘外观调整"),
+                    summary = tr("sogouImeKeyboardAppearanceSummary", "仅支持默认皮肤。可调整圆角、背景模糊、不透明度、高光、描边厚度与阴影强度。"),
+                    checked = state.keyboardAppearanceEnabled,
+                    onCheckedChange = { enabled -> updateState { it.copy(keyboardAppearanceEnabled = enabled) } },
+                )
+                if (state.keyboardAppearanceEnabled) {
+                    ParameterDpSlide(
+                        tr("sogouImeKeyboardCornerRadius", "键盘圆角"),
+                        state.keyboardCornerRadius,
+                        0f..48f,
+                        defaultValue = 24f,
+                    ) { value -> updateState { it.copy(keyboardCornerRadius = value) } }
+                    SwitchPreference(
+                        title = tr("sogouImeKeyboardBlurEnable", "添加模糊"),
+                        checked = state.keyboardBlurEnabled,
+                        onCheckedChange = { enabled -> updateState { it.copy(keyboardBlurEnabled = enabled) } },
+                    )
+                    if (state.keyboardBlurEnabled) {
+                        ParameterDpSlide(
+                            tr("sogouImeKeyboardBlurRadius", "背景模糊度"),
+                            state.keyboardBlurRadius,
+                            0f..45f,
+                            defaultValue = 18f,
+                        ) { value -> updateState { it.copy(keyboardBlurRadius = value) } }
+                    }
+                    ParameterIntSlide(
+                        tr("sogouImeKeyboardOpacity", "背景不透明度"),
+                        state.keyboardBackgroundOpacity,
+                        0..100,
+                        "%",
+                        defaultValue = 65,
+                    ) { value -> updateState { it.copy(keyboardBackgroundOpacity = value) } }
+                    SwitchPreference(
+                        title = tr("sogouImeKeyboardHighlightEnable", "添加高光"),
+                        checked = state.keyboardHighlightEnabled,
+                        onCheckedChange = { enabled -> updateState { it.copy(keyboardHighlightEnabled = enabled) } },
+                    )
+                    ParameterDpSlide(
+                        tr("sogouImeKeyboardStrokeWidth", "描边厚度"),
+                        state.keyboardStrokeWidth,
+                        0f..4f,
+                        defaultValue = 1.5f,
+                    ) { value -> updateState { it.copy(keyboardStrokeWidth = value) } }
+                    ParameterIntSlide(
+                        tr("sogouImeKeyboardShadowIntensity", "阴影强度"),
+                        state.keyboardShadowIntensity,
+                        0..100,
+                        "%",
+                        defaultValue = 20,
+                    ) { value -> updateState { it.copy(keyboardShadowIntensity = value) } }
+                    SwitchPreference(
+                        title = tr("sogouImeKeycapOpacityEnable", "调整按键背景透明度"),
+                        summary = tr("sogouImeKeycapOpacitySummary", "让主要按键呈现通透质感，同时保持按键文字与图标清晰。"),
+                        checked = state.keyboardKeycapOpacityEnabled,
+                        onCheckedChange = { enabled -> updateState { it.copy(keyboardKeycapOpacityEnabled = enabled) } },
+                    )
+                    if (state.keyboardKeycapOpacityEnabled) {
+                        ParameterIntSlide(
+                            tr("sogouImeKeycapOpacity", "按键背景不透明度"),
+                            state.keyboardKeycapOpacity,
+                            10..100,
+                            "%",
+                            defaultValue = 80,
+                        ) { value -> updateState { it.copy(keyboardKeycapOpacity = value) } }
+                    }
+                }
+            }
+        }
+        item {
+            Group(tr("sogouImePerformanceGroup", "性能优化")) {
+                SwitchPreference(
+                    title = tr("sogouImeDisableMonitors", "去除性能与异常监控"),
+                    summary = tr("sogouImeDisableMonitorsSummary", "关闭 RMonitor 卡顿/堆栈监控、Bugly 异常监控与流畅度统计记录，降低后台开销。"),
+                    checked = state.disablePerformanceMonitors,
+                    onCheckedChange = { enabled -> updateState { it.copy(disablePerformanceMonitors = enabled) } },
+                )
+                SwitchPreference(
+                    title = tr("sogouImeDisableTelemetry", "去除数据上报与埋点"),
+                    summary = tr("sogouImeDisableTelemetrySummary", "拦截 Beacon、SLog 与 Pingback 后台统计与数据上报。"),
+                    checked = state.disableTelemetryUpload,
+                    onCheckedChange = { enabled -> updateState { it.copy(disableTelemetryUpload = enabled) } },
+                )
+            }
+        }
+        item {
+            Group(tr("sogouImeCleanGroup", "体验净化")) {
+                SwitchPreference(
+                    title = tr("sogouImeDisableActivityReminders", "去除活动提醒与运营推送"),
+                    summary = tr("sogouImeDisableActivityRemindersSummary", "屏蔽热门/节日活动提醒、商业通知弹窗、工具栏运营活动图标与我的页面红点。"),
+                    checked = state.disableActivityReminders,
+                    onCheckedChange = { enabled -> updateState { it.copy(disableActivityReminders = enabled) } },
+                )
+            }
+        }
+        item {
+            Group(tr("sogouImeSettingsUiGroup", "设置界面")) {
+                SwitchPreference(
+                    title = tr("sogouImeSettingsTitleBarBlur", "设置界面标题栏渐进式模糊"),
+                    summary = tr("sogouImeSettingsTitleBarBlurSummary", "参考系统设置实现，为搜狗输入法设置界面顶部标题栏背景开启跟随滚动渐显的渐进式模糊。"),
+                    checked = state.settingsTitleBarBlur,
+                    onCheckedChange = { enabled -> updateState { it.copy(settingsTitleBarBlur = enabled) } },
                 )
             }
         }
@@ -7708,7 +7861,7 @@ private fun SuperXiaoAiSectionPage(
     openPage: (PageId) -> Unit,
     back: () -> Unit,
 ) = AppPage(
-    title = if (section == PageId.SUPER_XIAOAI_ASSISTANT) tr("superXiaoAiAssistantSectionTitle", "超级小爱") else tr("superXiaoAiImeSectionTitle", "输入法与键盘"),
+    title = if (section == PageId.SUPER_XIAOAI_ASSISTANT) tr("superXiaoAiAssistantSectionTitle", "超级小爱") else tr("superXiaoAiImeSectionTitle", "超级小爱输入法"),
     back,
     restartScopes = setOf(ScopeApplication.SUPER_XIAOAI, ScopeApplication.SUPER_XIAOAI_IME),
 ) { padding, scroll ->
@@ -8013,6 +8166,10 @@ private fun IosNotificationCenterPage(
     var showLockscreenWidget by remember { mutableStateOf(widgetStore.enabled) }
     val layoutStore = remember(context) { IosNotificationLayoutSettingsStore(context) }
     var headerGapDp by remember { mutableIntStateOf(layoutStore.headerGapDp) }
+    val motionStore = remember(context) { btm.m.os4.systemuihook.newnotificationcenter.ImmersiveNotificationMotionSettingsStore(context) }
+    var motionSettings by remember { mutableStateOf(motionStore.settings) }
+    val extensionsStore = remember(context) { btm.m.os4.systemuihook.newnotificationcenter.ImmersiveNotificationExtensionsSettingsStore(context) }
+    var extensionsSettings by remember { mutableStateOf(extensionsStore.settings) }
     LaunchedEffect(service) {
         service?.let(iosStore::syncRemote)
         service?.let(expansionStore::syncRemote)
@@ -8022,6 +8179,8 @@ private fun IosNotificationCenterPage(
         service?.let(shortcutStore::syncRemote)
         service?.let(widgetStore::syncRemote)
         service?.let(layoutStore::syncRemote)
+        service?.let(motionStore::syncRemote)
+        service?.let(extensionsStore::syncRemote)
         iosSettings = iosStore.settings
         stagedExpansion = expansionStore.enabled
         bottomRefraction = refractionStore.enabled
@@ -8031,13 +8190,15 @@ private fun IosNotificationCenterPage(
         shortcutOffsetDp = shortcutStore.bottomOffsetDp
         showLockscreenWidget = widgetStore.enabled
         headerGapDp = layoutStore.headerGapDp
+        motionSettings = motionStore.settings
+        extensionsSettings = extensionsStore.settings
     }
-    AppPage(tr("iosNotificationCenter", "iOS 风格通知中心"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER)) { p, scroll ->
+    AppPage(tr("iosNotificationCenter", "沉浸通知中心"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER)) { p, scroll ->
         AppList(p, scroll, 28) {
             item {
-                Group(tr("iosNotificationCenter", "iOS 风格通知中心")) {
+                Group(tr("iosNotificationCenter", "沉浸通知中心")) {
                     SwitchPreference(
-                        title = tr("iosNotificationCenter", "iOS 风格通知中心"),
+                        title = tr("iosNotificationCenter", "沉浸通知中心"),
                         summary = tr("iosNotificationCenterSummary", "下拉时展示圆角壁纸面板、锁屏时钟及景深效果。动态壁纸暂不支持。"),
                         checked = iosSettings.enabled,
                         onCheckedChange = { enabled ->
@@ -8071,6 +8232,15 @@ private fun IosNotificationCenterPage(
                             onCheckedChange = { enabled ->
                                 widgetStore.update(service, enabled)
                                 showLockscreenWidget = widgetStore.enabled
+                            },
+                        )
+                        SwitchPreference(
+                            title = tr("immersiveNotificationCapsule", "显示锁屏胶囊"),
+                            summary = tr("immersiveNotificationCapsuleSummary", "在沉浸通知中心底部显示锁屏胶囊与歌词卡片，沿用锁屏胶囊的外观与材质设置。"),
+                            checked = extensionsSettings.showCapsule,
+                            onCheckedChange = { enabled ->
+                                extensionsStore.update(service) { it.copy(showCapsule = enabled) }
+                                extensionsSettings = extensionsStore.settings
                             },
                         )
                         OverlayDropdownPreference(
@@ -8113,6 +8283,66 @@ private fun IosNotificationCenterPage(
                         SharedViewArrowPreference(
                             title = tr("iosNotificationClockGlass", "通知中心大时钟柔光玻璃"),
                             onClick = { openPage(PageId.IOS_NOTIFICATION_CLOCK_GLASS) },
+                        )
+                        SwitchPreference(
+                            title = tr("immersiveNotificationLowPowerMode", "低功耗流畅模式"),
+                            summary = tr("immersiveNotificationLowPowerModeSummary", "关闭下拉过渡时的多层离屏模糊与边缘折射着色器，显著降低 GPU 功耗并提升帧率稳定性。"),
+                            checked = motionSettings.lowPowerMode,
+                            onCheckedChange = { enabled ->
+                                motionStore.update(service) { it.copy(lowPowerMode = enabled) }
+                                motionSettings = motionStore.settings
+                            },
+                        )
+                        if (!motionSettings.lowPowerMode) {
+                            EditableSliderPreference(
+                                title = tr("immersiveNotificationBlurIntensity", "展开过渡模糊强度"),
+                                value = motionSettings.blurIntensity.toFloat(),
+                                valueText = "${motionSettings.blurIntensity}%",
+                                valueRange = 0f..100f,
+                                steps = 19,
+                                defaultValue = 100f,
+                                onValueChange = { value ->
+                                    val rounded = (value.roundToInt() / 5 * 5).coerceIn(0, 100)
+                                    motionSettings = motionSettings.copy(blurIntensity = rounded)
+                                },
+                                onValueChangeFinished = {
+                                    motionStore.update(service) { it.copy(blurIntensity = motionSettings.blurIntensity) }
+                                    motionSettings = motionStore.settings
+                                },
+                            )
+                        }
+                        EditableSliderPreference(
+                            title = tr("immersiveNotificationWallpaperDim", "壁纸暗角遮罩强度"),
+                            value = motionSettings.wallpaperDim.toFloat(),
+                            valueText = "${motionSettings.wallpaperDim}%",
+                            valueRange = 0f..60f,
+                            steps = 11,
+                            defaultValue = 0f,
+                            onValueChange = { value ->
+                                val rounded = (value.roundToInt() / 5 * 5).coerceIn(0, 60)
+                                motionSettings = motionSettings.copy(wallpaperDim = rounded)
+                            },
+                            onValueChangeFinished = {
+                                motionStore.update(service) { it.copy(wallpaperDim = motionSettings.wallpaperDim) }
+                                motionSettings = motionStore.settings
+                            },
+                        )
+                        EditableSliderPreference(
+                            title = tr("immersiveNotificationSettleSpeed", "回弹动画时长缩放"),
+                            value = motionSettings.settleSpeed.toFloat(),
+                            valueText = "${motionSettings.settleSpeed}%",
+                            valueRange = 50f..150f,
+                            steps = 19,
+                            defaultValue = 100f,
+                            centerValue = 100f,
+                            onValueChange = { value ->
+                                val rounded = (value.roundToInt() / 5 * 5).coerceIn(50, 150)
+                                motionSettings = motionSettings.copy(settleSpeed = rounded)
+                            },
+                            onValueChangeFinished = {
+                                motionStore.update(service) { it.copy(settleSpeed = motionSettings.settleSpeed) }
+                                motionSettings = motionStore.settings
+                            },
                         )
                         EditableSliderPreference(
                             title = tr("iosNotificationHeaderGap", "通知横条和通知的间距"),
@@ -10070,7 +10300,7 @@ private fun Island(
         item {
             Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
                 SharedViewArrowPreference(
-                    title = tr("iosNotificationCenter", "iOS 风格通知中心"),
+                    title = tr("iosNotificationCenter", "沉浸通知中心"),
                     onClick = { openPage(PageId.IOS_NOTIFICATION_CENTER) },
                 )
                 SharedViewArrowPreference(

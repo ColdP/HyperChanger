@@ -1,8 +1,8 @@
 package btm.m.os4.systemuihook.hypermusiccover;
 
-import btm.m.os4.systemuihook.newnotificationcenter.IosShadeMaterial;
-import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterHooks;
-import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation;
+import btm.m.os4.systemuihook.newnotificationcenter.ImmersiveShadeController;
+import btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation;
+import btm.m.os4.systemuihook.newnotificationcenter.ShadeWallpaperHelper;
 
 import btm.m.os4.systemuihook.BuildConfig;
 
@@ -749,7 +749,6 @@ public class Main extends XposedModule {
                 !btm.m.os4.systemuihook.ModuleSafetyRuntime.allows(btm.m.os4.systemuihook.SafetySection.NOTIFICATIONS)) return;
         Xp.attach(this);
         final ClassLoader cl = param.getDefaultClassLoader();
-        IosShadeMaterial.install();
         try {
             Class<?> wallpaperManager = Xp.findClass(CLS_KG_WALLPAPER_MANAGER, cl);
             Xp.hookAllConstructors(wallpaperManager, chain -> {
@@ -763,31 +762,21 @@ public class Main extends XposedModule {
                 // An earlier shade request may have run before the OEM preview service.
                 main().post(() -> {
                     invalidateShadeWallpaper();
-                    if (ShadeLayer.iosWallpaperEnabled()) requestShadeWallpaper();
+                    if (ImmersiveShadeController.isWallpaperEnabled()) requestShadeWallpaper();
                 });
                 return result;
             });
         } catch (Throwable error) {
-            Xp.log("[IOSShade] wallpaper preview capture unavailable: " + error);
-        }
-        try {
-            Class<?> glass = Xp.findClass(
-                    "com.android.systemui.statusbar.notification.style.vieweffect.MediaViewGlassEffect", param.getDefaultClassLoader());
-            Xp.hookAll(glass, "apply", chain -> {
-                // Enroll before the native recipe so its setters are redirected as well.
-                if (!chain.getArgs().isEmpty() && chain.getArgs().get(0) instanceof View)
-                    IosShadeMaterial.registerMedia((View) chain.getArgs().get(0));
-                return chain.proceed();
-            });
-        } catch (Throwable error) {
-            Xp.log("[IOSShade] media glass hook unavailable: " + error);
+            Xp.log("[ImmersiveShade] wallpaper preview capture unavailable: " + error);
         }
 
+        android.content.SharedPreferences shadePrefs = null;
         try {
-            ShadeLayer.bindPreferences(getRemotePreferences("hyper_system_ui_hook"));
+            shadePrefs = getRemotePreferences("hyper_system_ui_hook");
         } catch (Throwable t) {
             Xp.log(TAG + "notification centre preferences unavailable: " + t);
         }
+        ImmersiveShadeController.install(cl, shadePrefs);
 
 
         // Notification-only attachment. The new runtime exclusively owns clock/media hooks.
@@ -795,7 +784,7 @@ public class Main extends XposedModule {
             sContainerCls = Xp.findClass(CLS_CONTAINER, cl);
             Xp.hookAll(sContainerCls, "onAttachedToWindow", chain -> {
                 Object result = chain.proceed();
-                if (!IosNotificationCenterPresentation.isHostedClock((View) chain.getThisObject())) {
+                if (!ShadePresentation.isHostedClock((View) chain.getThisObject())) {
                     sContainer = (View) chain.getThisObject();
                     registerReceiver(sContainer.getContext().getApplicationContext());
                 }
@@ -852,9 +841,7 @@ public class Main extends XposedModule {
                     + "nothing will animate it: " + t);
         }
 
-        IosNotificationCenterHooks.install(cl);
-
-        // The legacy shade experiment's spring only; the iOS sheet keeps native window blur.
+        // The legacy shade experiment's spring only; the immersive sheet keeps native window blur.
         //
         // Two hooks on the same class, each with its own catch, because they cost different
         // things: without the constructor one the picture still shrinks as it is pulled (a
@@ -1072,7 +1059,7 @@ public class Main extends XposedModule {
         }
         sReceiverRegistered = true;
         sAppCtx = ctx;
-        if (ShadeLayer.iosEnabled()) requestShadeWallpaper();
+        if (ImmersiveShadeController.isEnabled()) requestShadeWallpaper();
         BroadcastReceiver r = new BroadcastReceiver() {
             @Override
             public void onReceive(Context c, Intent i) {
@@ -5652,11 +5639,11 @@ public class Main extends XposedModule {
 
     /** Asked for by the shade layer when mode 1 wants a background and has none. */
     static void requestShadeWallpaper() {
-        if (ShadeLayer.iosEnabled() && !ShadeLayer.iosWallpaperEnabled()) return;
+        if (ImmersiveShadeController.isEnabled() && !ImmersiveShadeController.isWallpaperEnabled()) return;
         final Context ctx = sAppCtx;
         if (ctx == null || sShadeWpLoading) return;
         if (android.os.SystemClock.uptimeMillis() < sShadeWpRetryAt) return;
-        final boolean lock = ShadeLayer.lockWallpaperSelected();
+        final boolean lock = ImmersiveShadeController.isLockWallpaperSelected();
         final int generation = sShadeWpGeneration;
         sShadeWpLoading = true;
         worker().post(new Runnable() {
@@ -5687,7 +5674,7 @@ public class Main extends XposedModule {
                         sShadeWpLoading = false;
                         if (generation != sShadeWpGeneration) {
                             if (result != null && !result.isRecycled()) result.recycle();
-                            if (ShadeLayer.iosWallpaperEnabled()) requestShadeWallpaper();
+                            if (ImmersiveShadeController.isWallpaperEnabled()) requestShadeWallpaper();
                             return;
                         }
                         if (result == null) {
@@ -5763,10 +5750,10 @@ public class Main extends XposedModule {
             // ratio. ImageView keeps the existing crop, including after rotation, aligned with
             // the independently hosted depth foreground. Never recycle the OEM bitmap.
             android.util.DisplayMetrics metrics = context.getResources().getDisplayMetrics();
-            return btm.m.os4.systemuihook.newnotificationcenter.IosShadeWallpaper.copyPreview(
+            return ShadeWallpaperHelper.copyPreview(
                     source, metrics.widthPixels, metrics.heightPixels);
         } catch (Throwable error) {
-            Xp.log("[IOSShade] lock preview unavailable: " + error);
+            Xp.log("[ImmersiveShade] lock preview unavailable: " + error);
             return null;
         }
     }

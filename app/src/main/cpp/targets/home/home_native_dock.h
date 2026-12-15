@@ -52,6 +52,13 @@ inline constexpr uintptr_t kRelease9239BackgroundGateRva = 0x10d3a84;
 inline constexpr uintptr_t kRelease9239NoLabelLayoutGateRva = 0x1772370;
 inline constexpr uintptr_t kRelease9239NoLabelOffsetGateRva = 0xadd4e8;
 inline constexpr uintptr_t kRelease9239NoLabelPositionGateRva = 0xd1913c;
+// 8.01.03.338 (libapp.so 47dcbc53...). All three no-label gates call 0x983604.
+inline constexpr uintptr_t kRelease338SupportRva = 0x11a1c70;
+inline constexpr uintptr_t kRelease338BackgroundGateRva = 0x13822f4;
+inline constexpr uintptr_t kRelease338NoLabelLayoutGateRva = 0x104a700;
+inline constexpr uintptr_t kRelease338NoLabelOffsetGateRva = 0xa33084;
+inline constexpr uintptr_t kRelease338NoLabelPositionGateRva = 0xe2c54c;
+inline constexpr uintptr_t kRelease338GateRva = 0x138aab8;
 inline constexpr uint32_t kNoLabelFallthrough = 0xd503201f;
 // Include the predicate call and the first four fallthrough instructions so a
 // single coincidental branch word cannot select a target in an unknown image.
@@ -206,6 +213,55 @@ inline constexpr auto kRelease9239PaddingShape = [] {
     shape[5] = 0xfd458e20;
     shape[7] = 0x91405771;
     shape[8] = 0xfd458e20;
+    return shape;
+}();
+inline constexpr auto kRelease338GateShape = [] {
+    auto shape = kGateShape;
+    shape[2] = 0x372004a1;
+    return shape;
+}();
+inline constexpr auto kRelease338NoLabelOffsetShape = [] {
+    auto shape = kNoLabelOffsetShape;
+    shape[2] = 0xfc5f83a1;
+    shape[3] = 0xfc5f03a0;
+    return shape;
+}();
+inline constexpr auto kRelease338StrategyShape = [] {
+    auto shape = kRelease9239StrategyShape;
+    shape[48] = 0x9143c761;
+    shape[49] = 0xf9458c21;
+    shape[56] = 0x9143c761;
+    shape[57] = 0xf9458c21;
+    shape[62] = 0x9143c764;
+    shape[63] = 0xf9458c84;
+    shape[70] = 0x9143c764;
+    shape[71] = 0xf9458c84;
+    shape[80] = 0x9143c761;
+    shape[81] = 0xf9459021;
+    shape[93] = 0x9143c761;
+    shape[94] = 0xf9458c21;
+    return shape;
+}();
+inline constexpr auto kRelease338GlassRadiusShape = [] {
+    auto shape = kRelease9239GlassRadiusShape;
+    shape[8] = 0xf9547800;
+    shape[18] = 0x9143df70;
+    shape[19] = 0xf942e210;
+    return shape;
+}();
+inline constexpr auto kRelease338AdvancedRadiusShape = [] {
+    auto shape = kRelease9239AdvancedRadiusShape;
+    shape[14] = 0xf9547800;
+    shape[24] = 0x9143df70;
+    shape[25] = 0xf942d210;
+    return shape;
+}();
+inline constexpr auto kRelease338PaddingShape = [] {
+    auto shape = kRelease9239PaddingShape;
+    shape[4] = 0x91406771;
+    shape[5] = 0xfd476220;
+    shape[7] = 0x9140a371;
+    shape[8] = 0xfd467a20;
     return shape;
 }();
 template<size_t N> inline bool matches(std::span<const uint32_t> code, const std::array<uint32_t,N> &shape) {

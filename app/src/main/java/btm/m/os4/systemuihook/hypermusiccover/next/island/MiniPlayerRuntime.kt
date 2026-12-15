@@ -673,7 +673,7 @@ object MiniPlayerRuntime {
 
     /** Only ordinary rows supply the glass; expanded focus cards have their own darker material. */
     private fun recordNotificationMaterial(method: Method, args: Array<Any?>) {
-        if (!Main.keyguardLocked() || MiniPlayerScene.aodActive) return
+        if ((!Main.keyguardLocked() && !btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isCapsuleActive()) || MiniPlayerScene.aodActive) return
         if (method.name != "applyElementViewBlend" && method.name != "setMiGlassCompat") return
         val element = args.firstOrNull { it is View } as? View ?: return
         if (element is MaterialElement) return
@@ -1368,6 +1368,21 @@ object MiniPlayerRuntime {
                     routedBaseY = pill.nudgeY
                 }
             }
+            if (routed == null && !Main.keyguardLocked() &&
+                btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isCapsuleActive()
+            ) {
+                // In the unlocked notification center, if a morph is still settling when the finger
+                // lands on the capsule area, absorb the gesture so it never leaks into the shade's
+                // swipe-up close handler.
+                val morphOwner = live().firstOrNull {
+                    it.isMorphingOrDragging() && it.inCapsuleTouchArea(ev.rawX, ev.rawY)
+                }
+                if (morphOwner != null) {
+                    routed = morphOwner.pill()?.let(::WeakReference)
+                    routedOwner = morphOwner
+                    routedTracker = if (routed != null) VelocityTracker.obtain() else null
+                }
+            }
             // The finger swells what it is on: the pill, or the torch or camera's disc - whose
             // button still takes the touch itself.
             releasePress()
@@ -1590,6 +1605,8 @@ object MiniPlayerRuntime {
 
     private fun endRoute() {
         routedOwner?.stopAnticipating()
+        routedDrag = false
+        routedMorph = false
         routedIsland = false
         routedNote = false
         routedSpread = false
@@ -2237,6 +2254,21 @@ object MiniPlayerRuntime {
             view.setImageDrawable(GradientDrawable().apply { setColor(0x9E1F2324.toInt()) })
         }
     }
+
+    /** True while any capsule touch gesture or drag is currently owned by the mini player. */
+    @JvmStatic fun isGestureActive(): Boolean =
+        routed?.get() != null || routedDrag || routedMorph || routedSpread ||
+            routedNote || routedIsland || routedStack ||
+            dragOwner != null || noteOwner != null || spreadCollapseOwner != null
+
+    /** True while a music/note card morph animation or drag is in progress. */
+    @JvmStatic fun isMorphActive(): Boolean =
+        routedMorph || routedNote || routedSpread ||
+            dragOwner != null || noteOwner != null || spreadCollapseOwner != null ||
+            live().any { it.isMorphingOrDragging() }
+
+    /** True when [view] is currently being hidden, pinned, or morphed by any capsule animation. */
+    @JvmStatic fun isMorphTarget(view: View): Boolean = live().any { it.isMorphTarget(view) }
 }
 
 /** The full-screen AOD's colour run quiet this long: over, whether or not it said so. */

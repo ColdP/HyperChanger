@@ -26,6 +26,12 @@
   <img src="https://img.shields.io/badge/License-AGPL--3.0-yellow?style=flat-square" alt="License">
 </p>
 
+<p align="center">
+  <a href="https://trendshift.io/repositories/179010?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-179010" target="_blank" rel="noopener noreferrer">
+    <img src="https://trendshift.io/api/badge/trendshift/repositories/179010/daily?language=Kotlin" alt="ColdP%2FHyperChanger | Trendshift" width="250" height="55" />
+  </a>
+</p>
+
 ## Overview
 
 HyperChanger is a modern Xposed module for Xiaomi HyperOS 4. Its companion app configures the appearance and behavior of System UI, notifications, Control Center, the lock screen, the launcher, Settings, the rear screen, and supported apps. The module requires root and modifies existing components through hooks.
@@ -80,7 +86,7 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 - Add a Dock to compatible HyperOS 4 Rust launchers, with solid-color, advanced-material, or soft-glass backgrounds and an entrance animation.
 - Adjust Dock height, horizontal and bottom margins, corners, colors, opacity, and blur.
 - Adjust glass blur and optical parameters independently for the launcher and Dock, or use global parameters; Dock also offers system defaults. Folders and recents have their own material settings. Customize folder columns, icon row spacing, and Dock icon vertical offset.
-- Folder enhancements (requires Rust launcher `8.01.02.9239`): supports an iOS-style folder background following the launcher material, with adjustable continuous corners, background scale, and full-screen blur; portrait 3-column folders can display 9 apps per page with horizontal full-page swiping; vertical scrolling supports progressive top and bottom edge blur, blurring icons and labels more as they approach the edges.
+- Launcher versions `8.01.02.9239` and `8.01.03.338` support adjustable full-screen folder blur and a gradual blur and fade at the top and bottom of scrollable folders.
 - Customize launcher icons with icon packs, per-app replacements, and imported images. Adjust the crop shape, corner radius, background color, and outline. Applying the icons requires Root access.
 - Customize launcher app opening and closing animations. Preview, save, and share spring curve presets and adjust damping, response time, transition tilt, and corner compensation.
 - Remove HyperOS widget whitelist restrictions, allow Android widgets in widget stacks, and unlock soft-glass backgrounds for Android widgets.

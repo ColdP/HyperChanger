@@ -738,10 +738,10 @@ public final class CoverCardLayer extends View implements Choreographer.FrameCal
     }
 
     private CoverCardStyle.Rect placeNow() {
-        float clock = ClockCollapse.contentBottomFor(this);
-        float media = ClockCollapse.unzoomY(this, Main.coverCardMediaTop());
         int[] loc = tmpLoc;
         getLocationOnScreen(loc);
+        float clock = ClockCollapse.contentBottomFor(this);
+        float media = ClockCollapse.unzoomY(this, Main.coverCardMediaTop());
         return place(style, getWidth(), getHeight(), getResources().getDisplayMetrics().density,
                 clock - loc[1], media - loc[1]);
     }

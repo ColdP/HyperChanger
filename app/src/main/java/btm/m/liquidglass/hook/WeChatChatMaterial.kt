@@ -6,14 +6,20 @@ import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.IntState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import btm.m.liquidglass.AppColorMode
 import btm.m.liquidglass.NavigationMaterialSettings
@@ -35,6 +41,14 @@ import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 
+internal data class GlassRegionSpec(
+    val left: Int,
+    val top: Int,
+    val width: Int,
+    val height: Int,
+    val cornerRadiusDp: Float? = null,
+)
+
 internal class WeChatChatMaterial(prefs: SharedPreferences) {
     private val pkg = WeChatNavigation.PACKAGE
     private val style = NavigationStyle.fromPreference(
@@ -47,70 +61,115 @@ internal class WeChatChatMaterial(prefs: SharedPreferences) {
         ScopedSettings.getString(prefs, pkg, ScopedSettings.KEY_COLOR_MODE, AppColorMode.DEFAULT_VALUE)
     )
 
+    fun isDark(configuration: Configuration): Boolean = when (colorMode) {
+        AppColorMode.SYSTEM -> configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        AppColorMode.LIGHT -> false
+        AppColorMode.DARK -> true
+    }
+
+    /**
+     * Renders multiple glass pills/circles in ONE Compose tree sharing a SINGLE backdrop recorder,
+     * avoiding redundant full-screen chat recordings and preventing memory/ANR pressure.
+     */
     @Composable
-    fun Surface(source: View, refresh: IntState) {
-        val dark = when (colorMode) {
-            AppColorMode.SYSTEM -> LocalConfiguration.current.uiMode and
-                Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-            AppColorMode.LIGHT -> false
-            AppColorMode.DARK -> true
-        }
+    fun MultiSurface(
+        source: View,
+        refresh: IntState,
+        regions: State<List<GlassRegionSpec>>,
+    ) {
+        val list = regions.value
+        if (list.isEmpty()) return
+        val dark = isDark(LocalConfiguration.current)
         val theme = remember(dark) { ThemeController(if (dark) ColorSchemeMode.Dark else ColorSchemeMode.Light) }
-        val capsule = remember { Capsule() }
-        val fallbackColor = if (dark) Color(0xE0242424) else Color(0xD1F5F5F5)
-        val fallback = Modifier.clip(capsule).background(fallbackColor)
+        val density = LocalDensity.current
+        val fallbackColor = if (dark) Color(0xE0242424) else Color(0xD8F6F6F8)
+        val useShader = advanced && isRuntimeShaderSupported()
+        val isHyperOs = useShader && style == NavigationStyle.HYPER_OS
+
         MiuixTheme(controller = theme) {
-            val material = when {
-                !advanced || !isRuntimeShaderSupported() -> fallback
-                style == NavigationStyle.HYPER_OS -> {
-                    val backdrop = remember(source, refresh) {
-                        NativeViewMiuixBackdrop(source, keepSampleInsideSource = true) {
-                            @Suppress("UNUSED_EXPRESSION")
-                            refresh.intValue
-                        }
+            val miuixBackdrop = if (isHyperOs) {
+                remember(source, refresh) {
+                    NativeViewMiuixBackdrop(source, keepSampleInsideSource = true) {
+                        @Suppress("UNUSED_EXPRESSION")
+                        refresh.intValue
                     }
-                    val shape = remember { GlassShape(CornerSize(50), CornerSize(50), CornerSize(50), CornerSize(50)) }
-                    Modifier.glassPanel(
-                        backdrop = backdrop,
-                        shape = shape,
-                        material = GlassNavigationBarDefaults.material().translucentHyperGlass(),
-                        stroke = GlassNavigationBarDefaults.stroke(),
-                        shadow = GlassShadows.Float,
-                        shading = false,
-                        fallback = fallback,
-                    )
                 }
-                else -> {
-                    val backdrop = rememberNativeViewBackdrop(source, {}, useRecordedChildren = true,
-                        keepSampleInsideSource = true, refresh = refresh)
-                    val liquid = style == NavigationStyle.LIQUID_GLASS
-                    val harmony = style == NavigationStyle.HARMONY_OS_FLOATING
-                    val tint = if (dark) Color.Black else Color(0xFFF5F5F5)
-                    val opacity = if (dark) (if (harmony) .36f else .30f) else (if (harmony) .48f else .42f)
-                    Modifier.drawBackdrop(
-                        backdrop = backdrop,
-                        shape = { capsule },
-                        effects = {
-                            vibrancy()
-                            blur((radius * recipe.blur / 100f * when {
-                                liquid -> 1f
-                                harmony -> .29f
-                                else -> .24f
-                            }).dp.toPx())
-                            val thickness = if (liquid) 24 else 16
-                            val refraction = if (liquid) 24 else 32
-                            lens(
-                                refractionHeight = thickness.dp.toPx() * recipe.thickness / 100f,
-                                refractionAmount = refraction.dp.toPx() * recipe.refraction / 100f,
-                                chromaticAberration = recipe.dispersion ?: false,
+            } else null
+
+            val kyantBackdrop = if (useShader && !isHyperOs) {
+                rememberNativeViewBackdrop(
+                    sourceView = source,
+                    onHostPreDraw = {},
+                    useRecordedChildren = true,
+                    keepSampleInsideSource = true,
+                    refresh = refresh,
+                )
+            } else null
+
+            val liquid = style == NavigationStyle.LIQUID_GLASS
+            val harmony = style == NavigationStyle.HARMONY_OS_FLOATING
+            val tint = if (dark) Color.Black else Color(0xFFF5F5F5)
+            val opacity = if (dark) (if (harmony) .36f else .30f) else (if (harmony) .48f else .42f)
+
+            Box(Modifier.fillMaxSize()) {
+                for (region in list) {
+                    if (region.width <= 0 || region.height <= 0) continue
+                    val shape = if (region.cornerRadiusDp == null) {
+                        Capsule()
+                    } else {
+                        RoundedCornerShape(region.cornerRadiusDp.dp)
+                    }
+                    val fallback = Modifier.clip(shape).background(fallbackColor)
+                    val materialMod = when {
+                        !useShader -> fallback
+                        miuixBackdrop != null -> {
+                            val c = if (region.cornerRadiusDp == null) CornerSize(50) else CornerSize(region.cornerRadiusDp.dp)
+                            Modifier.glassPanel(
+                                backdrop = miuixBackdrop,
+                                shape = GlassShape(c, c, c, c),
+                                material = GlassNavigationBarDefaults.material().translucentHyperGlass(),
+                                stroke = GlassNavigationBarDefaults.stroke(),
+                                shadow = GlassShadows.Float,
+                                shading = false,
+                                fallback = fallback,
                             )
-                        },
-                        highlight = { Highlight.Default.copy(alpha = recipe.light(if (dark) .78f else .96f)) },
-                        onDrawSurface = { drawRect(tint.copy(alpha = recipe.alpha(opacity))) },
+                        }
+                        kyantBackdrop != null -> {
+                            Modifier.drawBackdrop(
+                                backdrop = kyantBackdrop,
+                                shape = { shape },
+                                effects = {
+                                    vibrancy()
+                                    blur((radius * recipe.blur / 100f * when {
+                                        liquid -> 1f
+                                        harmony -> .29f
+                                        else -> .24f
+                                    }).dp.toPx())
+                                    val thickness = if (liquid) 24 else 16
+                                    val refraction = if (liquid) 24 else 32
+                                    lens(
+                                        refractionHeight = thickness.dp.toPx() * recipe.thickness / 100f,
+                                        refractionAmount = refraction.dp.toPx() * recipe.refraction / 100f,
+                                        chromaticAberration = recipe.dispersion ?: false,
+                                    )
+                                },
+                                highlight = { Highlight.Default.copy(alpha = recipe.light(if (dark) .78f else .96f)) },
+                                onDrawSurface = { drawRect(tint.copy(alpha = recipe.alpha(opacity))) },
+                            )
+                        }
+                        else -> fallback
+                    }
+                    val wDp = with(density) { region.width.toDp() }
+                    val hDp = with(density) { region.height.toDp() }
+                    Box(
+                        Modifier
+                            .offset { IntOffset(region.left, region.top) }
+                            .size(wDp, hDp)
+                            .then(materialMod)
                     )
                 }
             }
-            Box(Modifier.fillMaxSize().then(material))
         }
     }
 }

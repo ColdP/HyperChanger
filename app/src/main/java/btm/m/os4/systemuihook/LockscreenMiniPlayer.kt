@@ -229,6 +229,8 @@ internal class LockscreenMiniPlayerController(
     private val appearance: () -> MiniPlayerAppearance,
     private val applyPlatformMaterial: (ImageView, MiniPlayerAppearance) -> Unit,
     private val onImmersiveRequest: () -> Unit = {},
+    private val notificationCenterMode: Boolean = false,
+    private val centerYProvider: (() -> Float)? = null,
 ) : LockscreenMediaPresentationListener {
     private val context: Context = host.context
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -482,6 +484,25 @@ internal class LockscreenMiniPlayerController(
 
     internal fun onMaterialSettingsChanged() = scheduleRefresh()
 
+    internal fun updateNotificationCenterPosition() {
+        schedulePosition()
+    }
+
+    internal fun isCapsuleVisible(): Boolean {
+        val v = player ?: return false
+        return v.visibility == View.VISIBLE && v.height > 0
+    }
+
+    internal fun bottomReservedSpacePx(): Float {
+        val v = player ?: return 0f
+        if (v.visibility != View.VISIBLE || v.height <= 0 || host.height <= 0) return 0f
+        val topInHost = v.top + v.translationY
+        val insets = host.rootWindowInsets
+        val navBottom = insets?.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
+        val safeBottom = (host.height - navBottom).toFloat()
+        return (safeBottom - topInHost).coerceAtLeast(0f)
+    }
+
     private fun refresh() {
         runCatching { refreshUnsafe() }
     }
@@ -526,7 +547,7 @@ internal class LockscreenMiniPlayerController(
                 ),
             )
         }
-        val showMiniPlayer = LockscreenMediaPresentationBridge.showMiniPlayer
+        val showMiniPlayer = notificationCenterMode || LockscreenMediaPresentationBridge.showMiniPlayer
         if (showMiniPlayer) {
             view.visibility = View.VISIBLE
         } else if (!mediaPresentationExitAnimating) {
@@ -709,11 +730,16 @@ internal class LockscreenMiniPlayerController(
         } else {
             host.width / 2f
         }
-        val centerY = if (leftLocation != null && rightLocation != null) {
-            ((leftLocation[1] + leftShortcut.height / 2f) +
-                (rightLocation[1] + rightShortcut.height / 2f)) / 2f - hostLocation[1]
-        } else {
-            host.height / 2f
+        val centerY = when {
+            centerYProvider != null -> {
+                val provided = centerYProvider.invoke()
+                if (provided.isFinite()) provided else host.height / 2f
+            }
+            leftLocation != null && rightLocation != null -> {
+                ((leftLocation[1] + leftShortcut.height / 2f) +
+                    (rightLocation[1] + rightShortcut.height / 2f)) / 2f - hostLocation[1]
+            }
+            else -> host.height / 2f
         }
         val requested = appearance()
         val horizontalRoom = min(centerX, host.width - centerX) * 2f - dp(12f)

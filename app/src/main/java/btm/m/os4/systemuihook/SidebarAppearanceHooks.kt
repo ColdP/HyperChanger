@@ -185,7 +185,8 @@ internal class SidebarAppearanceHooks(
         val specWidth = spec.getDeclaredMethod("a")
         val specColumns = spec.getDeclaredMethod("b")
         val newSpec = spec.getConstructor(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-        val vertical = loader.loadClass("com.miui.gamebooster.utils.q4").getDeclaredMethod("M", Context::class.java)
+        val targets = SidebarTargets.resolve(loader)
+        val vertical = loader.loadClass("com.miui.gamebooster.utils.${targets.displayUtils}").getDeclaredMethod("M", Context::class.java)
         val nativeLimit = loader.loadClass(UTILS).getDeclaredMethod("i")
         val heightChanged = settings.heightScaleEnabled && settings.heightScale != 0f
         hook(loader.loadClass("com.miui.dock.allapps.x").getDeclaredMethod("c", Context::class.java, wrapper), "all-apps-spec") { chain ->
@@ -317,8 +318,9 @@ internal class SidebarAppearanceHooks(
         val layoutManager = loader.loadClass("androidx.recyclerview.widget.RecyclerView\$n")
         val getAdapter = recycler.getMethod("getAdapter")
         val getLookup = grid.getDeclaredMethod("M")
-        val getType = loader.loadClass("x7.e").getMethod("getItemViewType", Int::class.javaPrimitiveType)
-        val getCount = loader.loadClass("x7.e").getMethod("getItemCount")
+        val targets = SidebarTargets.resolve(loader)
+        val getType = loader.loadClass(targets.adapter).getMethod("getItemViewType", Int::class.javaPrimitiveType)
+        val getCount = loader.loadClass(targets.adapter).getMethod("getItemCount")
         fun table(adapter: Any): SidebarSpanTable = synchronized(spanTables) {
             spanTables.getOrPut(adapter) { SidebarSpanTable() }
         }.also { cache ->
@@ -374,10 +376,11 @@ internal class SidebarAppearanceHooks(
     }
 
     private fun installIcons(loader: ClassLoader, percent: Float) {
-        val holder = loader.loadClass("x7.e\$f")
+        val targets = SidebarTargets.resolve(loader)
+        val holder = loader.loadClass("${targets.adapter}\$f")
         val icon = holder.getDeclaredField("b").apply { isAccessible = true }
         val placeholder = holder.getDeclaredField("c").apply { isAccessible = true }
-        val adapter = loader.loadClass("x7.e")
+        val adapter = loader.loadClass(targets.adapter)
         hook(adapter.getDeclaredMethod("H", ViewGroup::class.java, Int::class.javaPrimitiveType), "new-icon") { chain ->
             val result = chain.proceed()
             runCatching {

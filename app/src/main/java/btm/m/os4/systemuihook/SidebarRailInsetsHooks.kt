@@ -51,7 +51,8 @@ internal class SidebarRailInsetsHooks(
         val gridParams = loader.loadClass("androidx.recyclerview.widget.GridLayoutManager\$b")
         val spanIndex = gridParams.getDeclaredMethod("a")
         val position = gridParams.getMethod("getViewLayoutPosition")
-        val holder = loader.loadClass("x7.e\$f")
+        val targets = SidebarTargets.resolve(loader)
+        val holder = loader.loadClass("${targets.adapter}\$f")
         val iconField = holder.getDeclaredField("b").apply { isAccessible = true }
         val placeholderField = holder.getDeclaredField("c").apply { isAccessible = true }
         val indicatorField = holder.getDeclaredField("e").apply { isAccessible = true }
@@ -93,7 +94,7 @@ internal class SidebarRailInsetsHooks(
                 }
         }
 
-        hook(loader.loadClass("x7.e").getDeclaredMethod("H", ViewGroup::class.java,
+        hook(loader.loadClass(targets.adapter).getDeclaredMethod("H", ViewGroup::class.java,
             Int::class.javaPrimitiveType), "register-item") { chain ->
             val result = chain.proceed()
             runCatching {

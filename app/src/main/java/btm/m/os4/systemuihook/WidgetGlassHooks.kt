@@ -87,14 +87,20 @@ internal class WidgetGlassHooks(
      */
     private fun installWidgetSampling(loader: ClassLoader) {
         runCatching {
-            val observer = loader.loadClass("a6.l")
+            val maml = loader.loadClass("com.miui.personalassistant.core.view.MaMlHostView")
+            // WidgetBackgroundBlurManager observer moved from a6.l to a6.k in 25.41.89.
+            val observer = maml.interfaces.single { type ->
+                type.methods.any { it.name == "needBackgroundBlur" && it.parameterCount == 0 }
+            }
             val needsBackground = observer.getMethod("needBackgroundBlur")
             val isContainer = observer.getMethod("isBlurContainer")
             val supportsBackground = observer.getMethod("supportWidgetBackgroundBlur")
-            val maml = loader.loadClass("com.miui.personalassistant.core.view.MaMlHostView")
-            val registeredTag = loader.loadClass("com.miui.personalassistant.R\$id")
-                .getField("pa_tag_widget_container_glass_registered").getInt(null)
-            val helper = listOf("o", "l").firstNotNullOfOrNull { name ->
+            // Newer builds inline the tag ID and omit R$id from DEX.
+            val tagName = "pa_tag_widget_container_glass_registered"
+            var registeredTag = runCatching {
+                loader.loadClass("com.miui.personalassistant.R\$id").getField(tagName).getInt(null)
+            }.getOrDefault(0)
+            val helper = listOf("n", "o", "l").firstNotNullOfOrNull { name ->
                 runCatching {
                     val type = loader.loadClass("com.miui.personalassistant.homepage.utils.$name")
                     val token = type.getDeclaredMethod("c")
@@ -115,7 +121,12 @@ internal class WidgetGlassHooks(
                             needsBackground.invoke(view) == true && isContainer.invoke(view) == false &&
                                 (maml.isInstance(view) || supportsBackground.invoke(view) == true)
                         }.getOrDefault(false)
-                        if (eligible) view.setTag(registeredTag, true)
+                        if (eligible) {
+                            if (registeredTag == 0) {
+                                registeredTag = view.resources.getIdentifier(tagName, "id", "com.miui.personalassistant")
+                            }
+                            if (registeredTag != 0) view.setTag(registeredTag, true)
+                        }
                     }
                     chain.proceed()
                 }

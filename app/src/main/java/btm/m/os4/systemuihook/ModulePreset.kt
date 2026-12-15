@@ -3,6 +3,8 @@
 package btm.m.os4.systemuihook
 
 import android.content.Context
+import btm.m.os4.systemuihook.newnotificationcenter.completeImmersiveNotificationExtensionsPreset
+import btm.m.os4.systemuihook.newnotificationcenter.completeImmersiveNotificationMotionPreset
 import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationExpansionPreset
 import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationWidgetPreset
 import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationRefractionPreset
@@ -126,9 +128,12 @@ object ModulePresetCodec {
                 completeIosNotificationExpansionPreset(values)
                 completeIosNotificationWidgetPreset(values)
                 completeIosNotificationRefractionPreset(values)
+                completeImmersiveNotificationMotionPreset(values)
+                completeImmersiveNotificationExtensionsPreset(values)
                 completeDockRevealPreset(values)
-                completeHomeFolderBackgroundPreset(values)
                 completeHomeFolderViewportPreset(values)
+                completeHomeAppearancePreset(values)
+                completeShortcutMenuPreset(values)
                 completeGalleryPhotoHookPreset(values)
                 completeHomeCustomIconPreset(values)
                 completeHomeLaunchAnimationPreset(values)
@@ -145,6 +150,7 @@ object ModulePresetCodec {
                 completeGmsUnlockPreset(values)
                 completeGmsQuickShareIslandPreset(values)
                 completeSettingsTitleBarBlurPreset(values)
+                completeSogouImeXiaomiPreset(values)
                 completeSettingsFloatingSearchPreset(values)
                 completeSettingsLayoutPreset(values)
                 completeClearFrostPreset(values)
@@ -264,9 +270,12 @@ object ModulePresetCodec {
                 completeIosNotificationExpansionPreset(values)
                 completeIosNotificationWidgetPreset(values)
                 completeIosNotificationRefractionPreset(values)
+                completeImmersiveNotificationMotionPreset(values)
+                completeImmersiveNotificationExtensionsPreset(values)
                 completeDockRevealPreset(values)
-                completeHomeFolderBackgroundPreset(values)
                 completeHomeFolderViewportPreset(values)
+                completeHomeAppearancePreset(values)
+                completeShortcutMenuPreset(values)
                 completeGalleryPhotoHookPreset(values)
                 completeHomeCustomIconPreset(values)
                 completeHomeLaunchAnimationPreset(values)
@@ -283,6 +292,7 @@ object ModulePresetCodec {
                 completeGmsUnlockPreset(values)
                 completeGmsQuickShareIslandPreset(values)
                 completeSettingsTitleBarBlurPreset(values)
+                completeSogouImeXiaomiPreset(values)
                 completeSettingsFloatingSearchPreset(values)
                 completeSettingsLayoutPreset(values)
                 completeClearFrostPreset(values)
@@ -407,9 +417,12 @@ object ModulePresetCodec {
                 completeIosNotificationExpansionPreset(values)
                 completeIosNotificationWidgetPreset(values)
                 completeIosNotificationRefractionPreset(values)
+                completeImmersiveNotificationMotionPreset(values)
+                completeImmersiveNotificationExtensionsPreset(values)
                 completeDockRevealPreset(values)
-                completeHomeFolderBackgroundPreset(values)
                 completeHomeFolderViewportPreset(values)
+                completeHomeAppearancePreset(values)
+                completeShortcutMenuPreset(values)
                 completeGalleryPhotoHookPreset(values)
                 completeHomeCustomIconPreset(values)
                 completeHomeLaunchAnimationPreset(values)
@@ -426,6 +439,7 @@ object ModulePresetCodec {
                 completeGmsUnlockPreset(values)
                 completeGmsQuickShareIslandPreset(values)
                 completeSettingsTitleBarBlurPreset(values)
+                completeSogouImeXiaomiPreset(values)
                 completeSettingsFloatingSearchPreset(values)
                 completeSettingsLayoutPreset(values)
                 completeClearFrostPreset(values)

@@ -832,7 +832,50 @@ object AppBottomNavHooks {
         showBadges: Boolean = true
     ) {
         ImmersiveNavigationHooks.install(module)
-        install(module, loader, wechat, blurRadius, labelMode, navigationStyle, advancedMaterial, colorMode, accentColor, showBadges = showBadges)
+        // WeChat's Tinker hotfix replaces LoadedApk.mClassLoader with a DelegateLastClassLoader
+        // inside Application.attachBaseContext after onPackageLoaded runs. Hooking Instrumentation
+        // receives the live LauncherUI instance regardless of which ClassLoader loaded it.
+        for (name in listOf("callActivityOnResume", "callActivityOnPause", "callActivityOnDestroy")) {
+            val method = Instrumentation::class.java.getDeclaredMethod(name, Activity::class.java)
+            module.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .setId("wechat-navigation:instrumentation:$name")
+                .intercept { chain ->
+                    val activity = chain.getArg(0) as? Activity
+                    val matches = activity?.packageName == wechat.packageName &&
+                        activity.javaClass.name == wechat.activityName
+                    if (matches && name == "callActivityOnDestroy") {
+                        synchronized(sessions) { sessions.remove(activity) }?.destroy()
+                    }
+                    val result = chain.proceed()
+                    if (matches) {
+                        when (name) {
+                            "callActivityOnResume" -> synchronized(sessions) {
+                                sessions.getOrPut(activity) {
+                                    Session(
+                                        module,
+                                        activity,
+                                        wechat,
+                                        blurRadius.coerceIn(0, 40),
+                                        labelMode,
+                                        navigationStyle,
+                                        advancedMaterial,
+                                        colorMode,
+                                        accentColor,
+                                        null,
+                                        showBadges
+                                    )
+                                }
+                            }.resume()
+                            "callActivityOnPause" -> synchronized(sessions) { sessions[activity] }?.pause()
+                        }
+                    }
+                    result
+                }
+        }
+        btm.m.os4.systemuihook.HookModuleLogger.log(
+            module, Log.INFO, TAG, "Hooks installed for ${wechat.displayName} ${wechat.targetVersion}"
+        )
     }
 
     @JvmStatic
