@@ -87,6 +87,45 @@ void on_dl_init_post(struct dl_phdr_info *info, size_t, void *) {
     void *handle = dlopen(info->dlpi_name, RTLD_NOLOAD);
     loaded(info->dlpi_name, handle);
 }
+
+void init_standalone_shadowhook() {
+    if (standalone_initialized.exchange(true) || reveal_hook != nullptr) return;
+    const int init_ret = shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
+    if (init_ret != 0) {
+        __android_log_print(ANDROID_LOG_WARN, "HyperChangerFolder",
+            "ShadowHook init returned %d", init_ret);
+    }
+    entry_pid = getpid();
+    reveal_hook = standalone_hook_func;
+    initialize_widget_backend(standalone_hook_func);
+    shadowhook_register_dl_init_callback(nullptr, on_dl_init_post, nullptr);
+    __android_log_print(ANDROID_LOG_INFO, "HyperChangerFolder",
+        "Standalone ShadowHook entry pid=%d uid=%d launcher=%d", entry_pid, getuid(), launcher());
+    start_in_child();
+    if (launcher() && getuid() >= 10000 && hc_native_features_allowed()) {
+        void *app_handle = dlopen("libapp.so", RTLD_NOLOAD);
+        if (app_handle != nullptr) {
+            note_widget_library("libapp.so", app_handle);
+            start_folder_spacing();
+            refresh_home_effects_on_load();
+        }
+    }
+}
+
+[[gnu::constructor]] void on_hyperchanger_folder_loaded() {
+    if (!launcher() || getuid() < 10000) return;
+    Dl_info dli{};
+    if (dladdr(reinterpret_cast<const void *>(&on_hyperchanger_folder_loaded), &dli) == 0 ||
+        dli.dli_fname == nullptr) {
+        return;
+    }
+    // Auto-init only when loaded from com.miui.home's own solidified APK/lib directory,
+    // never when injected from HyperChanger's APK by LSPosed (which calls native_init).
+    if (std::string_view(dli.dli_fname).find("com.miui.home") == std::string_view::npos) {
+        return;
+    }
+    init_standalone_shadowhook();
+}
 }
 
 extern "C" [[gnu::visibility("default")]] [[gnu::used]]
@@ -111,25 +150,5 @@ Loaded native_init(const NativeApiEntries *api) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_btm_m_os4_hyperpatch_HomeSolidifierEntry_nativeInit(JNIEnv *, jclass) {
-    if (standalone_initialized.exchange(true) || reveal_hook != nullptr) return;
-    const int init_ret = shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
-    if (init_ret != 0) {
-        __android_log_print(ANDROID_LOG_WARN, "HyperChangerFolder",
-            "ShadowHook init returned %d", init_ret);
-    }
-    entry_pid = getpid();
-    reveal_hook = standalone_hook_func;
-    initialize_widget_backend(standalone_hook_func);
-    shadowhook_register_dl_init_callback(nullptr, on_dl_init_post, nullptr);
-    __android_log_print(ANDROID_LOG_INFO, "HyperChangerFolder",
-        "Standalone ShadowHook entry pid=%d uid=%d launcher=%d", entry_pid, getuid(), launcher());
-    start_in_child();
-    if (launcher() && getuid() >= 10000 && hc_native_features_allowed()) {
-        void *app_handle = dlopen("libapp.so", RTLD_NOLOAD);
-        if (app_handle != nullptr) {
-            note_widget_library("libapp.so", app_handle);
-            start_folder_spacing();
-            refresh_home_effects_on_load();
-        }
-    }
+    init_standalone_shadowhook();
 }
