@@ -385,6 +385,7 @@ private enum class PageId {
     PRIVACY_GUARD,
     INTERFACE_ELEMENTS,
     ICON_CATALOG,
+    POWER_MENU,
 }
 
 private data class CategorySearchItem(
@@ -423,7 +424,8 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.SOFT_GLASS_PRESETS,
     PageId.CLEAR_FROST_PARAMETERS,
     PageId.CLEAR_FROST_PRESETS,
-    PageId.GESTURE_HANDLE_STYLE -> R.drawable.hc_home_systemui_material
+    PageId.GESTURE_HANDLE_STYLE,
+    PageId.POWER_MENU -> R.drawable.hc_home_systemui_material
     PageId.DESKTOP,
     PageId.DESKTOP_FOLDER,
     PageId.DESKTOP_DOCK,
@@ -557,6 +559,12 @@ private fun categorySearchItems(): List<CategorySearchItem> = listOf(
         tr("category_search_system_ui_description", "调整通知、控制中心、状态栏和手势提示线。"),
         setOf(ScopeApplication.SYSTEM_UI),
         PageId.SHADE,
+    ),
+    CategorySearchItem(
+        tr("power_menu_title", "电源菜单"),
+        tr("power_menu_desc", "启用多功能电源菜单滑条，快速重启至 Recovery、Fastboot、Fastbootd 或 EDL。"),
+        setOf(ScopeApplication.SYSTEM_UI),
+        PageId.POWER_MENU,
     ),
     CategorySearchItem(
         tr("桌面", "桌面"),
@@ -944,6 +952,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.DESKTOP_CUSTOM_ICONS -> "桌面 图标 自定义 图标包 替换 图片 launcher custom icon pack theme"
     PageId.DESKTOP_CUSTOM_ICON_PACKS -> "图标包 管理 预览 搜索 桌面 icon pack manager preview search"
     PageId.SHADE -> "系统界面 通知中心 液态玻璃 手势提示线 notification shade liquid glass"
+    PageId.POWER_MENU -> "电源菜单 多功能菜单 关机 重启 recovery fastboot fastbootd edl 9008 power menu global actions"
     PageId.GESTURE_HANDLE_STYLE -> "手势提示线 小白条 gesture handle navigation bar"
     PageId.ISLAND -> "通知 超级岛 灵动岛 dynamic island notifications"
     PageId.ISLAND_COLLAPSED -> "超级岛 收起态 胶囊 dynamic island collapsed capsule"
@@ -2857,6 +2866,86 @@ private fun CategoryHome(
                     open = open,
                 )
             }
+        }
+    }
+}
+
+
+private const val VERSION_NOTICE_PREFS = "version_notices"
+private const val KEY_DESKTOP_VERSION_NOTICE_DISMISSED = "desktop_version_notice_dismissed"
+
+private fun isDesktopVersionNoticeDismissed(context: Context): Boolean =
+    context.getSharedPreferences(VERSION_NOTICE_PREFS, Context.MODE_PRIVATE)
+        .getBoolean(KEY_DESKTOP_VERSION_NOTICE_DISMISSED, false)
+
+private fun dismissDesktopVersionNotice(context: Context) {
+    context.getSharedPreferences(VERSION_NOTICE_PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .putBoolean(KEY_DESKTOP_VERSION_NOTICE_DISMISSED, true)
+        .apply()
+}
+
+@Composable
+private fun DesktopVersionNoticeDialog(
+    show: Boolean,
+    onDismissRequest: () -> Unit,
+    onGotIt: () -> Unit,
+    onDontShowAgain: () -> Unit,
+) {
+    WindowDialog(
+        show = show,
+        title = tr("desktopVersionNoticeTitle", "版本提示"),
+        summary = tr(
+            "desktopVersionNoticeMessage",
+            "需要桌面版本%1\$s",
+        ).format(RequiredVersions.DESKTOP_VERSION_NAME),
+        titleTextAlign = TextAlign.Start,
+        summaryTextAlign = TextAlign.Start,
+        onDismissRequest = onDismissRequest,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            GlassDialogButton(
+                modifier = Modifier.weight(1f),
+                onClick = onDontShowAgain,
+            ) {
+                Text(tr("versionNoticeDontShowAgain", "以后不再提示"))
+            }
+            GlassDialogButton(
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColorsPrimary(),
+                onClick = onGotIt,
+            ) {
+                Text(tr("versionNoticeGotIt", "我知道了"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraVersionNoticeDialog(
+    show: Boolean,
+    onDismiss: () -> Unit,
+) {
+    WindowDialog(
+        show = show,
+        title = tr("cameraVersionNoticeTitle", "版本提示"),
+        summary = tr(
+            "cameraVersionNoticeMessage",
+            "需要相机版本%1\$s",
+        ).format(RequiredVersions.CAMERA_VERSION_NAME),
+        titleTextAlign = TextAlign.Start,
+        summaryTextAlign = TextAlign.Start,
+        onDismissRequest = onDismiss,
+    ) {
+        GlassDialogButton(
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColorsPrimary(),
+            onClick = onDismiss,
+        ) {
+            Text(tr("versionNoticeGotIt", "我知道了"))
         }
     }
 }
@@ -4861,6 +4950,23 @@ private fun Desktop(
     openPage: (PageId) -> Unit,
     back: () -> Unit,
 ) = AppPage(tr("桌面", "桌面"), back, restartScopes = setOf(ScopeApplication.DESKTOP)) { padding, scroll ->
+    val context = LocalContext.current
+    var showDesktopVersionNotice by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!isDesktopVersionNoticeDismissed(context)) {
+            delay(320)
+            showDesktopVersionNotice = true
+        }
+    }
+    DesktopVersionNoticeDialog(
+        show = showDesktopVersionNotice,
+        onDismissRequest = { showDesktopVersionNotice = false },
+        onGotIt = { showDesktopVersionNotice = false },
+        onDontShowAgain = {
+            dismissDesktopVersionNotice(context)
+            showDesktopVersionNotice = false
+        },
+    )
     AppList(padding, scroll) {
         item {
             Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
@@ -6844,6 +6950,7 @@ private fun Detail(
         )
         PageId.MODULE_LOGS -> ModuleLogsPage(back)
         PageId.SHADE -> Shade(openPage, back)
+        PageId.POWER_MENU -> PowerMenuPage(back)
         PageId.SHADE_SOFT_GLASS,
         PageId.SHADE_CLEAR_FROST,
         PageId.SHADE_INTERFACE,
@@ -8600,6 +8707,10 @@ private fun Shade(
                 SharedViewArrowPreference(
                     title = tr("音量面板", "音量面板"),
                     onClick = { openPage(PageId.SHADE_VOLUME_PANEL) },
+                )
+                SharedViewArrowPreference(
+                    title = tr("power_menu_title", "电源菜单"),
+                    onClick = { openPage(PageId.POWER_MENU) },
                 )
             }
         }
@@ -15180,12 +15291,28 @@ private fun CameraSectionPage(section: PageId, c: CameraSettings, update: ((Came
     back,
     restartScopes = setOf(ScopeApplication.CAMERA, ScopeApplication.GALLERY, ScopeApplication.MEDIA_EDITOR),
 ) { p, scroll ->
+    val context = LocalContext.current
+    var showCameraVersionNotice by remember { mutableStateOf(false) }
     var showWatermarkModelDialog by remember { mutableStateOf(false) }
     var showCustomFocalLengthsDialog by remember { mutableStateOf(false) }
     var showWatermarkSuffixDialog by remember { mutableStateOf(false) }
+    CameraVersionNoticeDialog(
+        show = showCameraVersionNotice,
+        onDismiss = { showCameraVersionNotice = false },
+    )
     AppList(p, scroll, 28) {
         if (section == PageId.CAMERA_MAIN) item { Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
-        SwitchPreference(title = tr("\u542f\u7528\u76f8\u673a\u6a21\u5757", "\u542f\u7528\u76f8\u673a\u6a21\u5757"), checked = c.masterEnabled, onCheckedChange = { v -> update { it.copy(masterEnabled = v) } })
+        SwitchPreference(
+            title = tr("\u542f\u7528\u76f8\u673a\u6a21\u5757", "\u542f\u7528\u76f8\u673a\u6a21\u5757"),
+            checked = c.masterEnabled,
+            onCheckedChange = { v ->
+                if (v && !CameraVersionCompatibility.isSupported(context)) {
+                    showCameraVersionNotice = true
+                } else {
+                    update { it.copy(masterEnabled = v) }
+                }
+            },
+        )
         AnimatedVisibility(
             visible = c.masterEnabled,
             enter = expandVertically(tween(220)) + fadeIn(tween(180)),

@@ -8,8 +8,8 @@ import io.github.libxposed.service.XposedService
 
 /** One version contract for the settings app, presets and the camera entry point. */
 internal object CameraVersionCompatibility {
-    const val VERSION_NAME = "6.8.002090.2"
-    const val VERSION_CODE = 680020902L
+    const val VERSION_NAME = RequiredVersions.CAMERA_VERSION_NAME
+    const val VERSION_CODE = RequiredVersions.CAMERA_VERSION_CODE
 
     @JvmStatic
     fun matches(name: String?, code: Long): Boolean = name == VERSION_NAME && code == VERSION_CODE

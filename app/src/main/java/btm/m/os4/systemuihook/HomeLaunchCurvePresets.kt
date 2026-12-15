@@ -131,6 +131,7 @@ internal const val PRESET_ID_SNAPPY = "builtin-snappy"
 internal const val PRESET_ID_SILKY = "builtin-silky"
 internal const val PRESET_ID_BOUNCY = "builtin-bouncy"
 internal const val PRESET_ID_SYSTEM_CURVE = "builtin-system-curve"
+internal const val PRESET_ID_ZHOU = "builtin-zhou"
 
 internal fun builtInHomeLaunchCurvePresets(): List<HomeLaunchCurvePreset> = listOf(
     HomeLaunchCurvePreset(
@@ -140,7 +141,7 @@ internal fun builtInHomeLaunchCurvePresets(): List<HomeLaunchCurvePreset> = list
             dampingPercent = 82,
             responseMs = 260,
             velocityBoostPercent = 135,
-            tiltAngleTenths = 120,
+            tiltAngleTenths = 65,
             tiltEnvelopePercent = 78,
             cornerCompensationPercent = 120,
             maxDurationMs = 460,
@@ -238,6 +239,21 @@ internal fun builtInHomeLaunchCurvePresets(): List<HomeLaunchCurvePreset> = list
         id = PRESET_ID_SYSTEM_CURVE,
         builtIn = true,
     ),
+    HomeLaunchCurvePreset(
+        name = "homeLaunchCurveZhou",
+        params = HomeLaunchCurveParameters(
+            useSystemSpring = false,
+            dampingPercent = 100,
+            responseMs = 408,
+            velocityBoostPercent = 123,
+            tiltAngleTenths = 80,
+            tiltEnvelopePercent = 78,
+            cornerCompensationPercent = 100,
+            maxDurationMs = 500,
+        ),
+        id = PRESET_ID_ZHOU,
+        builtIn = true,
+    ),
 )
 
 internal fun HomeLaunchCurvePreset.localizedName(): String = when (id) {
@@ -248,5 +264,6 @@ internal fun HomeLaunchCurvePreset.localizedName(): String = when (id) {
     PRESET_ID_SILKY -> tr("homeLaunchCurveSilky", "丝滑阻尼")
     PRESET_ID_BOUNCY -> tr("homeLaunchCurveBouncy", "柔和回弹")
     PRESET_ID_SYSTEM_CURVE -> tr("homeLaunchCurveSystem", "跟随系统曲线")
+    PRESET_ID_ZHOU -> tr("homeLaunchCurveZhou", "周-zhou的预设")
     else -> name
 }

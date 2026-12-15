@@ -3699,5 +3699,15 @@
   "smartCardExportPng": "导出 PNG",
   "smartCardInUse": "使用中 · %1$s",
   "smartCardRename": "重命名",
-  "smartCardManage": "管理卡面"
+  "smartCardManage": "管理卡面",
+  "desktopVersionNoticeTitle": "版本提示",
+  "desktopVersionNoticeMessage": "需要桌面版本%1$s",
+  "cameraVersionNoticeTitle": "版本提示",
+  "cameraVersionNoticeMessage": "需要相机版本%1$s",
+  "versionNoticeGotIt": "我知道了",
+  "versionNoticeDontShowAgain": "以后不再提示",
+  "power_menu_title": "电源菜单",
+  "power_menu_desc": "启用多功能电源菜单滑条，快速重启至 Recovery、Fastboot、Fastbootd 或 EDL。",
+  "power_menu_multi_function": "多功能菜单",
+  "power_menu_multi_function_desc": "在系统电源菜单原滑条左右各新增一条功能滑条：左侧上滑进入 Recovery、下滑进入 Fastboot；右侧上滑进入 Fastbootd、下滑进入 EDL。"
 }

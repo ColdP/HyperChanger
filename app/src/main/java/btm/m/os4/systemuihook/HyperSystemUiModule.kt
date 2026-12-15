@@ -1338,6 +1338,7 @@ class HyperSystemUiModule : XposedModule() {
                     if (!globalActionsHookInstalled) {
                         installGlobalActionsHook(param.defaultClassLoader)
                     }
+                    systemUiHooks.installPowerMenuHooks(param.defaultClassLoader, preferences)
                     if (!dynamicIslandClassDiscoveryInstalled) {
                         installDynamicIslandClassDiscovery(preferences, param.defaultClassLoader)
                         dynamicIslandClassDiscoveryInstalled = true
@@ -3926,6 +3927,7 @@ class HyperSystemUiModule : XposedModule() {
                 ) {
                     loadedClass.classLoader?.let { pluginClassLoader ->
                         installGlobalActionsHook(pluginClassLoader, loadedClass)
+                        systemUiHooks.installPowerMenuHooks(pluginClassLoader, preferences)
                     }
                 }
                 if (loadedClass.name == DYNAMIC_ISLAND_BACKGROUND_CLASS && !dynamicIslandHooksInstalled) {
@@ -8318,10 +8320,17 @@ class HyperSystemUiModule : XposedModule() {
         if (flows.isEmpty()) return
         synchronized(fodEnrollmentFlowOverrides) {
             if (fodEnrollmentFlowOverrides.containsKey(owner)) return
-            val sourceFlow = flows.lastOrNull() ?: return
             val flowClass = classLoader.loadClass("kotlinx.coroutines.flow.Flow")
+            // Keep original lastIndex behavior on stock 7-flow ROMs; only fall back to slot 6
+            // (hasEnrolledTemplatesFlow) when a ROM appends extra flows after it.
+            val targetIndex = if (flows.size <= 7) {
+                flows.lastIndex
+            } else {
+                6.takeIf { flowClass.isInstance(flows.getOrNull(it)) } ?: flows.lastIndex
+            }
+            val sourceFlow = flows.getOrNull(targetIndex) ?: return
             if (!flowClass.isInstance(sourceFlow)) return
-            flows[flows.lastIndex] = createFodEnrollmentFlowOverride(
+            flows[targetIndex] = createFodEnrollmentFlowOverride(
                 sourceFlow,
                 flowClass,
                 classLoader,
