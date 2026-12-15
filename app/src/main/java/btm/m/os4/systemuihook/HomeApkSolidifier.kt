@@ -163,10 +163,11 @@ internal object HomeApkSolidifier {
         val materialSettings = readHomeMaterialSettings(local)
         val nativeDock = readHomeNativeDockSettings(local)
         val multiSplitSettings = readLocalHomeMultiSplitSettings(context)
-        val folderBackground = readHomeFolderBackground(local)
         val folderViewport = readHomeFolderViewport(local)
         val launchAnim = readHomeLaunchAnimationSettings(local)
         val widgets = readWidgetSettings(local)
+        val appearance = readHomeAppearance(local)
+        val menu = resolveShortcutMenu(local)
 
         val blob = if (!desktopAllowed) {
             buildHomeLauncherBlob(0, 0, fullGlass = HomeGlassNativeSettings())
@@ -181,11 +182,9 @@ internal object HomeApkSolidifier {
                 multiSplitSettings.enabled,
                 if (glassAllowed) resolveHomeGlassNativeSettings(local) else HomeGlassNativeSettings(),
                 widgets.copy(androidGlass = glassAllowed && widgets.androidGlass),
-                folderBackground.enabled,
-                folderBackground.radius,
-                folderBackground.scale,
-                folderBackground.fullscreenBlur,
                 folderViewport,
+                appearance,
+                if (glassAllowed) menu else menu.copy(glass = HomeGlassNativeRecord()),
             )
         }
 
