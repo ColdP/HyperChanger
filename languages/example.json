@@ -3669,5 +3669,8 @@
   "power_menu_title": "电源菜单",
   "power_menu_desc": "启用多功能电源菜单滑条，快速重启至 Recovery、Fastboot、Fastbootd 或 EDL。",
   "power_menu_multi_function": "多功能菜单",
-  "power_menu_multi_function_desc": "在系统电源菜单原滑条左右各新增一条功能滑条：左侧上滑进入 Recovery、下滑进入 Fastboot；右侧上滑进入 Fastbootd、下滑进入 EDL。"
+  "power_menu_multi_function_desc": "在系统电源菜单原滑条左右各新增一条功能滑条：左侧上滑进入 Recovery、下滑进入 Fastboot；右侧上滑进入 Fastbootd、下滑进入 EDL。",
+  "home_solidify_title": "固化并安装桌面",
+  "home_solidify_desc": "将全部桌面功能与当前配置直接打包固化进系统桌面 APK 并覆盖安装（需开启核心破解，卸载本软件后仍可生效）",
+  "home_solidify_running": "正在固化修补桌面 APK..."
 }

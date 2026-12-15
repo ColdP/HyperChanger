@@ -2,6 +2,9 @@
 // Independent folder feature entry; the paused Dock observer is unchanged.
 #include <android/log.h>
 #include <dlfcn.h>
+#include <jni.h>
+#include <link.h>
+#include <shadowhook.h>
 #include <unistd.h>
 #include <atomic>
 #include <cstdint>
@@ -24,6 +27,8 @@ void (*original_name)(const char *) = nullptr;
 int (*original_property)(const char *, char *) = nullptr;
 pid_t entry_pid = 0;
 Hook reveal_hook = nullptr;
+std::atomic<bool> standalone_initialized{false};
+
 bool launcher() {
     char name[128]{};
     FILE *file = std::fopen("/proc/self/cmdline", "r");
@@ -70,6 +75,18 @@ void loaded(const char *name, void *handle) {
         refresh_home_effects_on_load();
     }
 }
+
+int standalone_hook_func(void *target, void *replace, void **backup) {
+    if (target == nullptr || replace == nullptr) return -1;
+    void *stub = shadowhook_hook_func_addr(target, replace, backup);
+    return stub != nullptr ? 0 : -1;
+}
+
+void on_dl_init_post(struct dl_phdr_info *info, size_t, void *) {
+    if (info == nullptr || info->dlpi_name == nullptr || info->dlpi_name[0] == '\0') return;
+    void *handle = dlopen(info->dlpi_name, RTLD_NOLOAD);
+    loaded(info->dlpi_name, handle);
+}
 }
 
 extern "C" [[gnu::visibility("default")]] [[gnu::used]]
@@ -90,4 +107,29 @@ Loaded native_init(const NativeApiEntries *api) {
     }
     start_in_child();
     return loaded;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_btm_m_os4_hyperpatch_HomeSolidifierEntry_nativeInit(JNIEnv *, jclass) {
+    if (standalone_initialized.exchange(true) || reveal_hook != nullptr) return;
+    const int init_ret = shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
+    if (init_ret != 0 && init_ret != SHADOWHOOK_ERRNO_OK) {
+        __android_log_print(ANDROID_LOG_WARN, "HyperChangerFolder",
+            "ShadowHook init returned %d", init_ret);
+    }
+    entry_pid = getpid();
+    reveal_hook = standalone_hook_func;
+    initialize_widget_backend(standalone_hook_func);
+    shadowhook_register_dl_init_callback(nullptr, on_dl_init_post, nullptr);
+    __android_log_print(ANDROID_LOG_INFO, "HyperChangerFolder",
+        "Standalone ShadowHook entry pid=%d uid=%d launcher=%d", entry_pid, getuid(), launcher());
+    start_in_child();
+    if (launcher() && getuid() >= 10000 && hc_native_features_allowed()) {
+        void *app_handle = dlopen("libapp.so", RTLD_NOLOAD);
+        if (app_handle != nullptr) {
+            note_widget_library("libapp.so", app_handle);
+            start_folder_spacing();
+            refresh_home_effects_on_load();
+        }
+    }
 }

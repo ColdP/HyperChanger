@@ -3718,5 +3718,8 @@
   "power_menu_title": "電源メニュー",
   "power_menu_desc": "多機能電源メニュースライダーを有効にし、Recovery、Fastboot、Fastbootd、EDL へ素早く再起動します。",
   "power_menu_multi_function": "多機能メニュー",
-  "power_menu_multi_function_desc": "純正電源メニュースライダーの左右にスライダーを追加します。左は上で Recovery・下で Fastboot、右は上で Fastbootd・下で EDL に入ります。"
+  "power_menu_multi_function_desc": "純正電源メニュースライダーの左右にスライダーを追加します。左は上で Recovery・下で Fastboot、右は上で Fastbootd・下で EDL に入ります。",
+  "home_solidify_title": "ランチャーに固定してインストール",
+  "home_solidify_desc": "すべてのランチャー機能と現在の設定をシステムランチャー APK に直接組み込んで上書きインストールします（CorePatch 必須、HyperChanger 削除後も有効）",
+  "home_solidify_running": "ランチャー APK をパッチ・署名中..."
 }

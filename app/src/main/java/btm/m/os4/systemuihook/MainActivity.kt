@@ -4945,6 +4945,9 @@ private fun Desktop(
     back: () -> Unit,
 ) = AppPage(tr("桌面", "桌面"), back, restartScopes = setOf(ScopeApplication.DESKTOP)) { padding, scroll ->
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var solidifyBusy by remember { mutableStateOf(false) }
+    var solidifyStatus by remember { mutableStateOf<String?>(null) }
     var showDesktopVersionNotice by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (!isDesktopVersionNoticeDismissed(context)) {
@@ -4983,6 +4986,32 @@ private fun Desktop(
                 SharedViewArrowPreference(
                     title = tr("多任务", "多任务"),
                     onClick = { openPage(PageId.DESKTOP_RECENTS) },
+                )
+            }
+        }
+        item {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                SharedViewArrowPreference(
+                    title = tr("home_solidify_title", "固化并安装桌面"),
+                    summary = solidifyStatus ?: tr(
+                        "home_solidify_desc",
+                        "将全部桌面功能与当前配置直接打包固化进系统桌面 APK 并覆盖安装（需开启核心破解，卸载本软件后仍可生效）",
+                    ),
+                    onClick = {
+                        if (solidifyBusy) return@SharedViewArrowPreference
+                        solidifyBusy = true
+                        solidifyStatus = tr("home_solidify_running", "正在固化修补桌面 APK...")
+                        scope.launch(Dispatchers.IO) {
+                            val result = HomeApkSolidifier.solidifyAndInstall(context) { step ->
+                                scope.launch(Dispatchers.Main) { solidifyStatus = step }
+                            }
+                            withContext(Dispatchers.Main) {
+                                solidifyBusy = false
+                                solidifyStatus = result.message
+                                Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
                 )
             }
         }
