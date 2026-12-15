@@ -1038,17 +1038,20 @@ void *hooked_stop_sf_animation(void *tx, const void *sp_sc, int anim_id) {
 
 } // namespace
 
-void start_home_launch_tilt(HookFn hook_func) {
-    if (hook_func == nullptr) return;
-    if (g_started.load(std::memory_order_acquire)) return;
+namespace {
+std::atomic<bool> g_hook_retry_started{false};
+
+bool try_hook_libgui(HookFn hook_func) {
+    if (hook_func == nullptr) return false;
+    if (g_started.load(std::memory_order_acquire)) return true;
 
     std::lock_guard<std::mutex> lock(g_init_mutex);
-    if (g_started.load(std::memory_order_acquire)) return;
+    if (g_started.load(std::memory_order_acquire)) return true;
 
     const MappedElfView gui_elf = find_mapped_elf("/libgui.so");
     const MappedElfView utils_elf = find_mapped_elf("/libutils.so");
     if (!gui_elf.valid) {
-        return;
+        return false;
     }
 
     void *sym_start = resolve_symbol(gui_elf,
@@ -1076,13 +1079,13 @@ void start_home_launch_tilt(HookFn hook_func) {
 
     if (sym_start == nullptr) {
         write_status_file("missing-start");
-        return;
+        return true;
     }
 
     if (hook_func(sym_start, reinterpret_cast<void *>(hooked_start_sf_animation),
                   reinterpret_cast<void **>(&g_orig_start_sf)) != 0 || g_orig_start_sf == nullptr) {
         write_status_file("hook-failed");
-        return;
+        return true;
     }
     if (sym_adjust != nullptr) {
         hook_func(sym_adjust, reinterpret_cast<void *>(hooked_adjust_sf_animation),
@@ -1102,4 +1105,28 @@ void start_home_launch_tilt(HookFn hook_func) {
     __android_log_print(ANDROID_LOG_INFO, kTag,
         "Hooked libgui.so SFAnimation + 3D setSurfaceRotation via ELF phdr (start=%p rot3d=%p)",
         sym_start, reinterpret_cast<void *>(g_tx_set_surface_rotation));
+    return true;
+}
+
+void *hook_retry_worker(void *arg) {
+    auto hook_func = reinterpret_cast<HookFn>(arg);
+    for (int i = 0; i < 100; ++i) {
+        if (try_hook_libgui(hook_func)) break;
+        usleep(100000);
+    }
+    return nullptr;
+}
+} // namespace
+
+void start_home_launch_tilt(HookFn hook_func) {
+    if (hook_func == nullptr) return;
+    if (try_hook_libgui(hook_func)) return;
+    if (!g_hook_retry_started.exchange(true)) {
+        pthread_t thread{};
+        if (pthread_create(&thread, nullptr, hook_retry_worker, reinterpret_cast<void *>(hook_func)) == 0) {
+            pthread_detach(thread);
+        } else {
+            g_hook_retry_started.store(false);
+        }
+    }
 }
