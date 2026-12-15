@@ -13,12 +13,13 @@ import java.lang.reflect.Executable
 import java.util.Collections
 import java.util.WeakHashMap
 
-/** SecurityCenter 13.6.3 :ui surfaces. No App Vault, icon, or child-content hooks. */
+/** SecurityCenter :ui surfaces. No App Vault, icon, or child-content hooks. */
 internal class SidebarHooks(
     private val module: XposedModule,
     private val hookDeoptimized: (Executable) -> HookBuilder,
     private val logTag: String,
 ) {
+    private lateinit var targets: SidebarTargets
     private var installed = false
     private var dockType: Class<*>? = null
     private val cards = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
@@ -43,11 +44,17 @@ internal class SidebarHooks(
                 .getDeclaredMethod("getDockLayout").returnType
         }.onFailure { log("Could not resolve sidebar DockLayout", it) }
         installOpticalHooks()
+        targets = runCatching { SidebarTargets.resolve(loader) }.getOrElse {
+            log("Could not identify sidebar card targets", it)
+            return
+        }
 
         // These adapters own the exact material roots, including plain FrameLayouts.
-        // Other users of the common blur helper (toast/game panels) remain untouched.
-        installToolCard(loader, "gb.p", "t", "b") // VideoBoxViewAdapter
-        installToolCard(loader, "s8.i", "E", "d") // ConversationViewAdapter
+        // Avoid hooking the shared blur helper on unrelated surfaces such as toasts.
+        installToolCard(loader, targets.video, "t", "b") // VideoBoxViewAdapter
+        installToolCard(loader, targets.conversation, "E", "d") // ConversationViewAdapter
+        // GameTurboMainView.o() applies the background and outline to the receiver itself.
+        installToolCard(loader, "com.miui.gamebooster.windowmanager.newbox.z1", "o")
         runCatching {
             val method = loader.loadClass("com.miui.dock.allapps.f0").getDeclaredMethod(
                 "c", ViewGroup::class.java, Context::class.java,
@@ -95,16 +102,19 @@ internal class SidebarHooks(
         }.onFailure { log("Sidebar glass blur API unavailable", it) }
     }
 
-    private fun installToolCard(loader: ClassLoader, name: String, methodName: String, fieldName: String) {
+    private fun installToolCard(loader: ClassLoader, name: String, methodName: String, fieldName: String? = null) {
         runCatching {
             val type = loader.loadClass(name)
-            val field = type.getDeclaredField(fieldName).apply { isAccessible = true }
+            val field = fieldName?.let { type.getDeclaredField(it).apply { isAccessible = true } }
             val method = type.getDeclaredMethod(methodName)
+            if (field == null) {
+                check(ViewGroup::class.java.isAssignableFrom(type) && method.returnType == Void.TYPE)
+            }
             hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("sidebar:tool-card:$name").intercept { chain ->
                     val result = chain.proceed()
                     runCatching {
-                        val view = field.get(chain.thisObject) as? View
+                        val view = (if (field == null) chain.thisObject else field.get(chain.thisObject)) as? View
                         if (view != null) {
                             cards[view] = true
                             if (settings.unifyCards) applyNativeGlass(view, loader)
@@ -125,12 +135,12 @@ internal class SidebarHooks(
             val builder = builderType.getConstructor(Int::class.javaPrimitiveType).newInstance(40)
             builderType.getDeclaredMethod("i", token.javaClass).invoke(builder, token)
             val material = builderType.getDeclaredMethod("a").invoke(builder) ?: return
-            val adapterType = loader.loadClass("vq.j")
+            val adapterType = loader.loadClass("${targets.material}.j")
             val adapter = adapterType.getDeclaredMethod("a", Parcelable::class.java).invoke(null, material) ?: return
             val glass = adapterType.getDeclaredMethod("e").invoke(adapter) ?: return
             val recipe = glass.javaClass.getField("a").get(glass) as? FloatArray ?: return
             if (!hasSoftGlassRecipe(recipe)) return
-            val apply = loader.loadClass("vq.g").getDeclaredMethod("c", View::class.java, glass.javaClass)
+            val apply = loader.loadClass("${targets.material}.g").getDeclaredMethod("c", View::class.java, glass.javaClass)
             val clearBlend = View::class.java.getMethod("clearMiBackgroundBlendColor")
             // Do not change background blur/scale/opacity or any View alpha/geometry.
             apply.invoke(null, view, glass)

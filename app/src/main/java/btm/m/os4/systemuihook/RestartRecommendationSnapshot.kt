@@ -59,8 +59,9 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     readDockSettings(p)
     readHomeDockIconSettings(p)
     readHomeFolderSettings(p)
-    readHomeFolderBackground(p)
     readHomeFolderViewport(p)
+    readHomeAppearance(p)
+    readShortcutMenu(p)
     readGalleryPhotoHookSettings(p)
     readHomeMaterialSettings(p)
     readHomeGlassSurface(p, false)
@@ -88,6 +89,7 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     readSoundEffectPreferences(p)
     readSuperXiaoAiPreferences(p)
     readSuperXiaoAiInputGlassSettings(p)
+    readSogouImeXiaomiSettings(p)
     readSystemUpdatePreferences(p)
     readSystemUpdateUiSettings(p)
     readSystemUpdateTitleBarBlurSettings(p)
@@ -137,5 +139,7 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     p.getInt(KEY_IOS_NOTIFICATION_CLEAR_SOFT_BLUR, header.clearButtonSoftGlassBlurRadius)
     p.getFloat(KEY_IOS_NOTIFICATION_CLEAR_SOFT_LUMINANCE, header.clearButtonSoftGlassLuminance)
     p.getInt(KEY_IOS_NOTIFICATION_CLEAR_SOFT_REFRACTION, header.clearButtonSoftGlassRefraction)
+    readImmersiveNotificationMotionSettings(p)
+    readImmersiveNotificationExtensions(p)
     return values
 }

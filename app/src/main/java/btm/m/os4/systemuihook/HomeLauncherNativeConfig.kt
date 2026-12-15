@@ -15,18 +15,14 @@ internal fun buildHomeLauncherBlob(
     multiSplitEnabled: Boolean = false,
     fullGlass: HomeGlassNativeSettings? = null,
     widgets: WidgetSettings = WidgetSettings(),
-    folderBackgroundEnabled: Boolean = false,
-    folderBackgroundRadius: Int = 0,
-    folderBackgroundScale: Int = 0,
-    folderFullscreenBlur: Int = 0,
     folderViewport: HomeFolderViewportSettings = HomeFolderViewportSettings(),
+    appearance: HomeAppearanceSettings = HomeAppearanceSettings(),
+    menu: ShortcutMenuNative = ShortcutMenuNative(),
 ): ByteArray {
     require(clearMode in 0..2)
     require(folderColumns in 0..15)
     require(folderRowSpacing in -20..80)
-    require(folderBackgroundRadius in -64..96)
-    require(folderBackgroundScale in -100..200)
-    require(folderFullscreenBlur in homeFolderFullscreenBlurRange)
+    require(folderViewport.fullscreenBlur in homeFolderFullscreenBlurRange)
     val features = buildList {
         if (clearMode != 0) add(if (clearMode == 1) 18 else 9)
         if (folderColumns != 0) add(16)
@@ -90,23 +86,32 @@ internal fun buildHomeLauncherBlob(
             record.values.forEach(::u32)
         }
     }
-    if (folderFullscreenBlur != 0) {
-        u32(0x47424648) // HFBG
+    if (folderViewport.fullscreenBlur != 0) {
+        u32(0x47424648) // HFBG v4 retains three reserved words for older readers.
         u32(4)
-        u32(if (folderBackgroundEnabled) 1 else 0)
-        u32(folderBackgroundRadius)
-        u32(folderBackgroundScale)
-        u32(folderFullscreenBlur)
-    } else if (folderBackgroundEnabled) {
-        u32(0x47424648) // HFBG
-        u32(3)
-        u32(folderBackgroundRadius)
-        u32(folderBackgroundScale)
+        repeat(3) { u32(0) }
+        u32(folderViewport.fullscreenBlur)
     }
-    if (folderViewport.paging || folderViewport.edgeBlur) {
+    if (folderViewport.edgeBlur) {
         u32(0x50564648) // HFVP
         u32(1)
-        u32((if (folderViewport.paging) 1 else 0) or (if (folderViewport.edgeBlur) 2 else 0))
+        u32(2) // Only the vertical edge blur bit is supported.
+    }
+    if (appearance != HomeAppearanceSettings()) {
+        u32(0x52504148) // HAPR v1
+        u32(1)
+        u32(appearance.iconTenths)
+        u32(appearance.radius)
+        u32(appearance.blur)
+    }
+    if (menu.blur != 0 || menu.dim != 100 || menu.glass.enabled) {
+        require(menu.glass.isValid())
+        u32(0x554e454d) // MENU v1
+        u32(1)
+        u32(menu.blur)
+        u32(menu.dim)
+        u32(if (menu.glass.enabled) 1 else 0)
+        menu.glass.values.forEach(::u32)
     }
     u32(0x47444957) // WIDG: independent widget capabilities.
     u32(1)

@@ -134,6 +134,7 @@ internal fun restartScopesForPreference(group: String, key: String): Set<ScopeAp
         key.startsWith("screenrecorder_") -> setOf(ScopeApplication.SCREEN_RECORDER, ScopeApplication.XIAOMI_HEALTH)
         key.contains("music_controls_") -> setOf(ScopeApplication.SUBSCREEN_CENTER)
         key.startsWith("super_xiaoai_") -> setOf(ScopeApplication.SUPER_XIAOAI_IME)
+        key.startsWith(SOGOU_IME_XIAOMI_PREFIX) -> setOf(ScopeApplication.SOGOU_IME_XIAOMI)
         key == KEY_REAR_SCREEN_LEFT_SWIPE_ENABLED || key == KEY_REAR_SCREEN_LEFT_SWIPE_PACKAGE ->
             setOf(ScopeApplication.SUBSCREEN_CENTER)
         key == KEY_REAR_MINI_PLAYER_ENABLED -> setOf(ScopeApplication.NETEASE_MUSIC, ScopeApplication.SUBSCREEN_CENTER)

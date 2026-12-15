@@ -401,7 +401,17 @@ internal object LockIslands {
      *
      * Only with NumState's hooks in; without them, the old way.
      */
-    private val nativeStack get() = ordinaryAutoCollapse && NumState.available && !groupByApp && !normalsInStack
+    private fun shadeCapsuleActive(): Boolean =
+        btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isCapsuleActive()
+
+    private fun unlockedShadeCapsule(): Boolean =
+        shadeCapsuleActive() && !Main.keyguardLocked()
+
+    fun onShadeCapsuleChanged(active: Boolean) {
+        invalidate("shade capsule ${if (active) "open" else "closed"}")
+    }
+
+    private val nativeStack get() = !unlockedShadeCapsule() && ordinaryAutoCollapse && NumState.available && !groupByApp && !normalsInStack
 
     /** For the controller: the stack island opens as the stack's list (openStack), no flight. */
     fun foldsNatively(): Boolean = nativeStack
@@ -788,7 +798,7 @@ internal object LockIslands {
         watchScreen()
         if (hidden) return true
         val entry = args.firstOrNull() ?: return false
-        if (!lockedOrLocking(filterObject)) {
+        if (!lockedOrLocking(filterObject) && !unlockedShadeCapsule()) {
             // Unlocked: what a tap put back is an island again on the next lock screen - all but
             // the focus ones, which stay open as 高德's map stays up (clearReleased).
             clearReleased()

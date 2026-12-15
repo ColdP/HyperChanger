@@ -92,6 +92,13 @@ inline constexpr std::array<uint32_t, 44> kRelease9239DockShape{
     0xfc1f03a0, 0x94000007, 0xfc5f03a1, 0x1e602822, 0x4ea21c40, 0xaa1d03ef,
     0xa8c179fd, 0xd65f03c0,
 };
+inline constexpr auto kRelease338DockShape = [] {
+    auto shape = kRelease9239DockShape;
+    shape[5] = 0xf955f000;
+    shape[9] = 0xf9508c00;
+    shape[16] = 0xf9411e10;
+    return shape;
+}();
 inline bool matches_dock_shape(std::span<const uint32_t> code, std::span<const uint32_t> shape) {
     if (code.size() < shape.size()) return false;
     for (size_t i = 0; i < shape.size(); ++i) {

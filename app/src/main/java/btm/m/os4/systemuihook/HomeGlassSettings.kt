@@ -32,6 +32,12 @@ internal fun readHomeGlassSurface(p: SharedPreferences, dock: Boolean): HomeGlas
     )
 }
 
+internal fun SoftGlassSettings.homeNativeRecord(enabled: Boolean): HomeGlassNativeRecord {
+    val glass = normalized()
+    return HomeGlassNativeRecord(enabled, listOf(glass.refractionBlur) +
+        softGlassParameters.map { glass.adjustments[it.key] ?: if (it.key == "darker") -100 else 0 })
+}
+
 internal fun resolveHomeGlassNativeSettings(p: SharedPreferences): HomeGlassNativeSettings {
     val global = readSoftGlassSettings(p)
     fun record(dock: Boolean, enabled: Boolean): HomeGlassNativeRecord {
@@ -42,8 +48,7 @@ internal fun resolveHomeGlassNativeSettings(p: SharedPreferences): HomeGlassNati
         val glass = (if (useGlobal) global else selected.glass).normalized()
         // Keep the UI's absolute multiplier on the wire (100 = stock amount).
         // The native publisher converts it to a delta exactly once.
-        return HomeGlassNativeRecord(enabled, listOf(glass.refractionBlur) +
-            softGlassParameters.map { glass.adjustments[it.key] ?: if (it.key == "darker") -100 else 0 })
+        return glass.homeNativeRecord(enabled)
     }
     val desktop = record(false, p.getBoolean(KEY_HOME_MATERIAL_ENABLED, false))
     val dockEnabled = p.getBoolean(KEY_DOCK_ENABLED, false) && p.getInt(KEY_DOCK_MATERIAL, 1) == 2
@@ -57,7 +62,7 @@ internal fun homeGlassFollowsGlobal(p: SharedPreferences): Boolean =
 
 internal fun stageGlobalHomeGlass(context: Context) {
     val p = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
-    if (homeGlassFollowsGlobal(p)) stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(p))
+    if (homeGlassFollowsGlobal(p) || shortcutMenuFollowsGlobal(p)) stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(p))
 }
 
 internal class HomeGlassSettingsStore(private val local: SharedPreferences) {

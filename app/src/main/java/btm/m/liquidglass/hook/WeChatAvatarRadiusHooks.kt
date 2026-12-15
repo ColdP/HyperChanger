@@ -3,16 +3,27 @@ package btm.m.liquidglass.hook
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import btm.m.os4.systemuihook.REMOTE_PREFERENCE_GROUP
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Hooks WeChat's avatar bitmap loader without changing HookSettings serialization. */
 internal object WeChatAvatarRadiusHooks {
     private const val CLASS = "com.tencent.mm.pluginsdk.ui.u"
-    private val installed = AtomicBoolean(false)
+    private val hookedClasses = Collections.newSetFromMap(IdentityHashMap<Class<*>, Boolean>())
+    private val loadClassHookInstalled = AtomicBoolean(false)
 
     fun install(module: XposedModule, loader: ClassLoader) {
-        if (installClass(module, runCatching { Class.forName(CLASS, false, loader) }.getOrNull())) return
-        // Some WeChat builds load pluginsdk.ui.u after the package callback.
+        WeChatClassLoader.onActiveClassLoader(module, loader) { activeLoader ->
+            val resolved = runCatching { Class.forName(CLASS, false, activeLoader) }.getOrNull()
+            if (installClass(module, resolved)) return@onActiveClassLoader
+            installLoadClassFallback(module)
+        }
+    }
+
+    private fun installLoadClassFallback(module: XposedModule) {
+        if (!loadClassHookInstalled.compareAndSet(false, true)) return
+        // Some WeChat builds load pluginsdk.ui.u dynamically after Application.attachBaseContext.
         runCatching {
             val loadClass = ClassLoader::class.java.getDeclaredMethod(
                 "loadClass", String::class.java, Boolean::class.javaPrimitiveType
@@ -26,13 +37,19 @@ internal object WeChatAvatarRadiusHooks {
                     result
                 }
         }.onFailure {
+            loadClassHookInstalled.set(false)
             logFailure(module, it)
         }
     }
 
     private fun installClass(module: XposedModule, type: Class<*>?): Boolean {
-        if (type == null || !installed.compareAndSet(false, true)) return false
-        runCatching {
+        if (type == null) return false
+        val idSuffix: String
+        synchronized(hookedClasses) {
+            if (!hookedClasses.add(type)) return true
+            idSuffix = if (hookedClasses.size == 1) "" else ":${System.identityHashCode(type)}"
+        }
+        val ok = runCatching {
             val methods = type.declaredMethods.filter { method ->
                 method.returnType == Void.TYPE && method.parameterTypes.firstOrNull()?.name == "android.widget.ImageView" &&
                     method.parameterTypes.count { it == Float::class.javaPrimitiveType } == 1 &&
@@ -43,7 +60,7 @@ internal object WeChatAvatarRadiusHooks {
                 method.isAccessible = true
                 module.hook(method)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .setId("wechat-avatar-radius:${method.name}:${method.parameterTypes.size}")
+                    .setId("wechat-avatar-radius:${method.name}:${method.parameterTypes.size}$idSuffix")
                     .intercept { chain ->
                         val offset = WeChatAvatarRadiusSettings.getOffset(
                             module.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
@@ -57,8 +74,12 @@ internal object WeChatAvatarRadiusHooks {
                         chain.proceed(args)
                     }
             }
-        }.onFailure { installed.set(false); logFailure(module, it) }
-        return installed.get()
+            true
+        }.onFailure {
+            synchronized(hookedClasses) { hookedClasses.remove(type) }
+            logFailure(module, it)
+        }.getOrDefault(false)
+        return ok
     }
 
     private fun logFailure(module: XposedModule, error: Throwable) {

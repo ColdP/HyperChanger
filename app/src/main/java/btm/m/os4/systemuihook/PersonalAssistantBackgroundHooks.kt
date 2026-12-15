@@ -36,9 +36,10 @@ internal class PersonalAssistantBackgroundHooks(
     private val adapterClass = loader.loadClass("com.miui.personalassistant.device.DeviceAdapter")
     private val blurAdapterClass = loader.loadClass("com.miui.personalassistant.device.DeviceBlurBlendAdapter")
     private val overlayField = adapterClass.getDeclaredField("mOverlay").apply { isAccessible = true }
-    private val adapterField = overlayClass.getDeclaredField("D").apply {
-        check(adapterClass.isAssignableFrom(type)); isAccessible = true
-    }
+    // D on 25.41.83, E on 25.41.89 (where D is now a listener list).
+    private val adapterField = overlayClass.declaredFields.single {
+        it.type == adapterClass && !java.lang.reflect.Modifier.isStatic(it.modifiers)
+    }.apply { isAccessible = true }
     // The decompiler's f6614a is an alias; resolve the unique Window by its actual type.
     private val windowField = generateSequence<Class<*>>(overlayClass) { it.superclass }
         .flatMap { it.declaredFields.asSequence() }.single { it.type == Window::class.java }.apply { isAccessible = true }

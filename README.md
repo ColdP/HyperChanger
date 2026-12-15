@@ -26,6 +26,12 @@
   <img src="https://img.shields.io/badge/License-AGPL--3.0-yellow?style=flat-square" alt="许可证">
 </p>
 
+<p align="center">
+  <a href="https://trendshift.io/repositories/179010?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-179010" target="_blank" rel="noopener noreferrer">
+    <img src="https://trendshift.io/api/badge/trendshift/repositories/179010/daily?language=Kotlin" alt="ColdP%2FHyperChanger | Trendshift" width="250" height="55" />
+  </a>
+</p>
+
 ## 项目简介
 
 HyperChanger 是面向小米 HyperOS 4 的现代 Xposed 模块，通过配套应用配置系统界面、通知与控制中心、锁屏、桌面、系统设置、背屏及受支持应用的外观和行为。模块需要 Root 权限，通过 Hook 修改现有组件。
@@ -80,7 +86,7 @@ HyperChanger 是面向小米 HyperOS 4 的现代 Xposed 模块，通过配套应
 - 为兼容的 HyperOS 4 Rust 桌面添加 Dock，支持纯色、高级材质、柔光玻璃与入场动画。
 - 调整 Dock 高度、水平与底部边距、圆角、颜色、透明度和模糊。
 - 桌面与 Dock 的柔光玻璃可调整玻璃模糊及光学参数，并可跟随全局参数；Dock 还可选择系统默认参数。文件夹、最近任务有各自的材质设置，可自定义文件夹列数、图标行间距及 Dock 图标垂直偏移。
-- 文件夹增强（需 Rust 桌面 `8.01.02.9239`）：支持 iOS 风格文件夹背景，跟随桌面材质并可调节连续圆角、背景缩放与全屏模糊；竖屏三列文件夹支持每页显示 9 个应用并左右整页切换；纵向滚动时可开启上下边缘渐进模糊，图标与文字越靠近边缘越模糊。
+- 桌面 `8.01.02.9239` 和 `8.01.03.338` 支持调节文件夹全屏模糊。文件夹内容超出一屏时，可让图标和文字在上下边缘逐渐模糊并淡出。
 - 自定义桌面图标，支持图标包、逐应用换图标和本地图片导入，可调整裁剪形状、圆角、底色与描边。应用桌面图标需要 Root 权限。
 - 自定义桌面应用打开与关闭动画，可预览、保存和分享弹簧曲线预设，并调整阻尼、响应时长、过渡倾角和圆角补偿。
 - 解除 HyperOS 小部件白名单限制，允许安卓小部件参与堆叠并解锁安卓小部件柔光玻璃背景。

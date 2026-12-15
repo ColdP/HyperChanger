@@ -20,14 +20,28 @@ inline uint32_t word(std::span<const std::byte> bytes, size_t offset) {
     return value;
 }
 
+struct FullGlassRecord {
+    bool enabled = false;
+    std::array<int32_t, 15> values{100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -100};
+};
+struct ShortcutMenu {
+    int32_t blur = 0, dim = 100;
+    FullGlassRecord glass{};
+    bool enabled() const { return blur || dim != 100 || glass.enabled; }
+};
+
+struct Appearance {
+    int32_t icon_tenths = 0, radius = 0, blur = 0;
+    bool enabled() const { return icon_tenths || radius || blur; }
+};
+
 struct LauncherConfigTail {
     size_t core_size;
     uint32_t widgets = 0;
-    bool folder_background = false;
-    int32_t folder_background_radius = 0;
-    int32_t folder_background_scale = 0;
     int32_t folder_fullscreen_blur = 0;
     uint32_t folder_viewport = 0;
+    Appearance appearance{};
+    ShortcutMenu menu{};
 };
 
 inline LauncherConfigTail read_launcher_config_tail(std::span<const std::byte> bytes) {
@@ -41,51 +55,54 @@ inline LauncherConfigTail read_launcher_config_tail(std::span<const std::byte> b
         || word(bytes, widget + 8) > 7) return tail;
     tail.widgets = word(bytes, widget + 8);
     size_t background_end = widget;
-    const size_t viewport = widget - 12;
+    const size_t menu = widget - 80;
+    if (menu >= core && word(bytes, menu) == 0x554e454d && word(bytes, menu + 4) == 1) {
+        const auto field = [&](size_t i) { return static_cast<int32_t>(word(bytes, menu + i * 4)); };
+        ShortcutMenu value{field(2), field(3)};
+        value.glass.enabled = field(4) == 1;
+        bool valid = value.blur >= -100 && value.blur <= 100 && value.dim >= 0
+            && value.dim <= 100 && word(bytes, menu + 16) <= 1;
+        for (size_t i = 0; i < 15; ++i) {
+            const auto v = field(i + 5);
+            if (v < (i == 0 ? 0 : i == 11 ? -200 : -100) || v > (i == 11 ? 100 : 200)) valid = false;
+            value.glass.values[i] = v;
+        }
+        if (valid) tail.menu = value;
+        background_end = menu;
+    }
+    const size_t appearance = background_end - 20;
+    if (appearance >= core && word(bytes, appearance) == 0x52504148
+        && word(bytes, appearance + 4) == 1) {
+        const auto field = [&](size_t i) { return static_cast<int32_t>(word(bytes, appearance + i)); };
+        const Appearance value{field(8), field(12), field(16)};
+        if (value.icon_tenths >= -1000 && value.icon_tenths <= 1000
+            && value.radius >= -100 && value.radius <= 100 && value.blur >= -100 && value.blur <= 100)
+            tail.appearance = value;
+        background_end = appearance;
+    }
+    const size_t viewport = background_end - 12;
     if (viewport >= core && word(bytes, viewport) == 0x50564648
         && word(bytes, viewport + 4) == 1 && word(bytes, viewport + 8) <= 3) {
-        tail.folder_viewport = word(bytes, viewport + 8);
+        tail.folder_viewport = word(bytes, viewport + 8) & 2u;
         background_end = viewport;
     }
-    const size_t fullscreen = background_end - 24;
-    if ((fullscreen == core || fullscreen == core + 136)
-        && word(bytes, fullscreen) == 0x47424648 && word(bytes, fullscreen + 4) == 4) {
-        const uint32_t enabled = word(bytes, fullscreen + 8);
-        const int32_t radius = static_cast<int32_t>(word(bytes, fullscreen + 12));
-        const int32_t scale = static_cast<int32_t>(word(bytes, fullscreen + 16));
-        const int32_t blur = static_cast<int32_t>(word(bytes, fullscreen + 20));
-        tail.core_size = fullscreen;
-        if (enabled <= 1 && radius >= -64 && radius <= 96 && scale >= -100 && scale <= 200
-            && blur >= -96 && blur <= 64) {
-            tail.folder_background = enabled == 1;
-            tail.folder_background_radius = radius;
-            tail.folder_background_scale = scale;
-            tail.folder_fullscreen_blur = blur;
-        }
-        return tail;
+    // Strip legacy HFBG records without applying retired options.
+    tail.core_size = background_end;
+    for (const size_t length : {24u, 16u, 12u}) {
+        const size_t start = background_end - length;
+        if ((start != core && start != core + 136) || word(bytes, start) != 0x47424648) continue;
+        const uint32_t version = word(bytes, start + 4);
+        if (length == 24 && version == 4) {
+            const auto blur = static_cast<int32_t>(word(bytes, start + 20));
+            if (blur >= -96 && blur <= 64) tail.folder_fullscreen_blur = blur;
+        } else if (!(length == 16 && version == 3)
+                   && !(length == 12 && (version == 1 || version == 2))) continue;
+        tail.core_size = start;
+        break;
     }
-    const size_t scaled_background = background_end - 16;
-    const int32_t radius = static_cast<int32_t>(word(bytes, scaled_background + 8));
-    const int32_t scale = static_cast<int32_t>(word(bytes, scaled_background + 12));
-    if ((scaled_background == core || scaled_background == core + 136)
-        && word(bytes, scaled_background) == 0x47424648 && word(bytes, scaled_background + 4) == 3
-        && radius >= -64 && radius <= 96 && scale >= -100 && scale <= 200) {
-        tail.core_size = scaled_background;
-        tail.folder_background = true;
-        tail.folder_background_radius = radius;
-        tail.folder_background_scale = scale;
-        return tail;
-    }
-    const size_t background = background_end - 12;
-    const uint32_t version = word(bytes, background + 4);
-    const int32_t value = static_cast<int32_t>(word(bytes, background + 8));
-    if ((background == core || background == core + 136) && word(bytes, background) == 0x47424648
-        && ((version == 1 && value == 1) || (version == 2 && value >= -64 && value <= 96))) {
-        tail.core_size = background;
-        tail.folder_background = true;
-        tail.folder_background_radius = version == 2 ? value : 0;
-    } else {
-        tail.core_size = background_end;
+    if (tail.core_size != core && tail.core_size != core + 136) {
+        tail.appearance = {};
+        tail.menu = {};
     }
     return tail;
 }
@@ -115,10 +132,6 @@ inline Settings read_settings(std::span<const std::byte> bytes) {
     return {word(bytes, extension + 8) != 0, value};
 }
 
-struct FullGlassRecord {
-    bool enabled = false;
-    std::array<int32_t, 15> values{100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -100};
-};
 struct MaterialSettings {
     bool enabled = false;
     std::array<uint32_t, 6> percent{100, 100, 100, 100, 100, 100};
@@ -131,7 +144,7 @@ struct MaterialSettings {
     uint32_t native_dock_height = 150;
     uint32_t native_dock_bottom = 15;
     bool full_glass_present = false;
-    FullGlassRecord desktop_glass, dock_glass;
+    FullGlassRecord desktop_glass, dock_glass, menu_glass;
 };
 
 struct MultiSplitSettings {
@@ -220,7 +233,7 @@ inline MaterialSettings read_material_settings(std::span<const std::byte> bytes)
 
 // Guarded instruction layout from calItemSpacing, rather than a fixed address.
 // The receiver is spilled at FP-8, and both return paths must restore the Dart
-// stack/frame identically. All stores to the vertical gap use tagged offset 0x3b.
+// stack/frame identically. These older layouts use tagged offset 0x3b.
 // Unsupported launcher layouts are refused, leaving the stock code intact.
 inline bool matches_layout(std::span<const uint32_t> code, size_t function_words,
         size_t tail_start, const std::array<size_t, 2> &return_indices) {
@@ -258,5 +271,15 @@ inline bool matches(std::span<const uint32_t> code) {
 
 inline bool matches_9239(std::span<const uint32_t> code) {
     return matches_layout(code, kRelease9239FunctionWords, 68, kRelease9239ReturnIndices);
+}
+// 8.01.03.338 moved both doubles by four bytes. Check the entire 92-word
+// function (including its BL targets) before selecting the +0x3f return leaf.
+inline bool matches_338(std::span<const uint32_t> code) {
+    if (code.size() < kRelease9239FunctionWords || code[0] != 0xa9bf79fd
+        || code[24] != 0xf803f01f || code[87] != 0xfc03f020) return false;
+    uint64_t hash = 14695981039346656037ULL;
+    for (const auto byte : std::as_bytes(code.first(kRelease9239FunctionWords)))
+        hash = (hash ^ std::to_integer<uint8_t>(byte)) * 1099511628211ULL;
+    return hash == 0x15ac2d937efd0d8eULL;
 }
 } // namespace folder_spacing

@@ -315,6 +315,20 @@
       false
     ]
   ],
+  "DESKTOP_ICONS_AND_MATERIAL": [
+    ["自定义图标尺寸", "自定义图标尺寸", true]
+  ],
+  "DESKTOP_SHORTCUT_MENU": [
+    ["全屏背景模糊", "全屏背景模糊", true],
+    ["全屏背景压暗", "全屏背景压暗", true],
+    ["菜单背景材质", "菜单背景材质", true],
+    ["跟随全局柔光玻璃参数", "跟随全局柔光玻璃参数", true],
+    ["跟随桌面柔光玻璃参数", "跟随桌面柔光玻璃参数", true]
+  ],
+  "DESKTOP_RECENTS": [
+    ["多任务卡片圆角", "多任务卡片圆角", true],
+    ["多任务背景模糊", "多任务背景模糊", true]
+  ],
   "DESKTOP": [
     [
       "桌面",
@@ -750,7 +764,7 @@
     ],
     [
       "iosNotificationCenter",
-      "iOS 风格通知中心",
+      "沉浸通知中心",
       true
     ],
     [
@@ -1028,7 +1042,7 @@
   "IOS_NOTIFICATION_CENTER": [
     [
       "iosNotificationCenter",
-      "iOS 风格通知中心",
+      "沉浸通知中心",
       true
     ],
     [
@@ -1050,6 +1064,41 @@
       "iosNotificationShortcuts",
       "在通知中心添加锁屏快捷按钮",
       true
+    ],
+    [
+      "immersiveNotificationLowPowerMode",
+      "低功耗流畅模式",
+      true
+    ],
+    [
+      "immersiveNotificationLowPowerModeSummary",
+      "关闭下拉过渡时的多层离屏模糊与边缘折射着色器，显著降低 GPU 功耗并提升帧率稳定性。",
+      false
+    ],
+    [
+      "immersiveNotificationBlurIntensity",
+      "展开过渡模糊强度",
+      true
+    ],
+    [
+      "immersiveNotificationWallpaperDim",
+      "壁纸暗角遮罩强度",
+      true
+    ],
+    [
+      "immersiveNotificationSettleSpeed",
+      "回弹动画时长缩放",
+      true
+    ],
+    [
+      "immersiveNotificationCapsule",
+      "显示锁屏胶囊",
+      true
+    ],
+    [
+      "immersiveNotificationCapsuleSummary",
+      "在沉浸通知中心底部显示锁屏胶囊与歌词卡片，沿用锁屏胶囊的外观与材质设置。",
+      false
     ],
     [
       "iosNotificationShortcutsSummary",

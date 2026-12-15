@@ -962,7 +962,7 @@ public final class Main {
      * generation runs this against the container it inherited from the old one.
      */
     static void onContainerAttached(View container) {
-        if (btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClock(container)) return;
+        if (btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isHostedClock(container)) return;
         CoverMorphLayer.cancel();
         sContainer = container;
         captureScreenSize(sContainer);
@@ -1367,7 +1367,7 @@ public final class Main {
         // re-assertions arrive here on these styles and would otherwise undo the squeeze.
         try {
             Xp.hookAll("sysui.notif.state_change", sContainerCls, "notifStateChange", chain -> {
-                if (btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView((View) chain.getThisObject())) return chain.proceed();
+                if (btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isHostedClockView((View) chain.getThisObject())) return chain.proceed();
                 // The live keyguard clock only.
                 sContainer = (View) chain.getThisObject();
                 if (ClockViews.findClockView(sContainer, "time_group") != null) {
@@ -1404,7 +1404,7 @@ public final class Main {
         try {
             Class<?> timeView = Xp.findClass(CLS_TIME_VIEW, cl);
             XposedInterface.Hooker axisLog = chain -> {
-                if (btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView((View) chain.getThisObject())) return chain.proceed();
+                if (btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isHostedClockView((View) chain.getThisObject())) return chain.proceed();
                 String name = chain.getExecutable().getName();
                 Object[] args = chain.getArgs().toArray();
                 // The OEM's own number, before our rescale: it is called every frame on every
@@ -1432,7 +1432,7 @@ public final class Main {
             // Its bounds are computed inside its own draw; see ClockCollapse.onGlyphDrawn().
             Xp.hookAll("sysui.clock.glyph_draw", timeView, "onDraw", chain -> {
                 Object result = chain.proceed();
-                if (!btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView((View) chain.getThisObject()))
+                if (!btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isHostedClockView((View) chain.getThisObject()))
                     ClockCollapse.onGlyphDrawn((View) chain.getThisObject());
                 return result;
             });
@@ -1454,7 +1454,7 @@ public final class Main {
             // own dark/light flag and used to be hooked alongside these - deliberately is not.
             Xp.hookAll("sysui.clock.glass_color", timeView, "setGlassColor", chain -> {
                 View self = (View) chain.getThisObject();
-                if (btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView(self)
+                if (btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isHostedClockView(self)
                         || !ClockGlass.glassStyleFor(self)) return chain.proceed();
                 Object[] args = chain.getArgs().toArray();
                 args[0] = legible(self, (Integer) args[0]);
@@ -1462,7 +1462,7 @@ public final class Main {
             });
             Xp.hookAll("sysui.clock.text_color", timeView, "setTextColor", chain -> {
                 View self = (View) chain.getThisObject();
-                if (btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView(self)
+                if (btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isHostedClockView(self)
                         || !ClockGlass.glassStyleFor(self)) return chain.proceed();
                 Object[] args = chain.getArgs().toArray();
                 args[0] = legible(self, (Integer) args[0]);
@@ -1478,7 +1478,7 @@ public final class Main {
             // a wake, and sometimes just after an entry. So in cover mode the switch follows the
             // palette the OEM computed for the cover; out of it, whatever the OEM says.
             Xp.hookAll("sysui.clock.brightness", timeView, "setBrightness", chain -> {
-                if (btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView((View) chain.getThisObject())) return chain.proceed();
+                if (btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isHostedClockView((View) chain.getThisObject())) return chain.proceed();
                 Object[] args = chain.getArgs().toArray();
                 if (!sCoverMode) {
                     if (sScreenOn && args[0] instanceof Boolean) sBrightOutside = (Boolean) args[0];
@@ -1490,7 +1490,7 @@ public final class Main {
             try {
                 Xp.hookAll("sysui.clock.palette", Xp.findClass("com.miui.clock.MiuiGalleryBaseClock",
                         timeView.getClassLoader()), "setClockPalette", chain -> {
-                    if (chain.getThisObject() instanceof View && btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView((View) chain.getThisObject())) return chain.proceed();
+                    if (chain.getThisObject() instanceof View && btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isHostedClockView((View) chain.getThisObject())) return chain.proceed();
                     java.util.List<Object> a = chain.getArgs();
                     // Only a palette that came with its colours: the ones the OEM computes from a
                     // picture. The map-less calls re-send a textDark without looking at anything.
@@ -1514,7 +1514,7 @@ public final class Main {
         try {
             Class<?> interactor = Xp.findClass(CLS_INTERACTOR, cl);
             Xp.hookAll("sysui.clock.notif_y", interactor, "setNotifY", chain -> {
-                if (btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isDrivingHostedClock()) return chain.proceed();
+                if (btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isDrivingHostedClock()) return chain.proceed();
                 Object[] args = chain.getArgs().toArray();
                 float requested = (Float) args[0];
                 // Only the system's own emissions tell us where the clock really
@@ -2732,7 +2732,12 @@ public final class Main {
 
     /** The same gate as the cover morph: a lock screen that is up, awake and not covered. */
     public static boolean miniPlayerMorphAllowed() {
-        return Looper.myLooper() == Looper.getMainLooper() && coverMorphEligible();
+        if (Looper.myLooper() != Looper.getMainLooper()) return false;
+        if (!keyguardShowing()
+                && btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isCapsuleActive()) {
+            return sScreenOn && !controlCenterUp();
+        }
+        return coverMorphEligible();
     }
 
     /** Each part of miniPlayerMorphAllowed, for a morph it refused. */
@@ -2749,7 +2754,8 @@ public final class Main {
      * keyguard up. Awake or dozing, pad or no pad - those only stop the pill taking touches.
      */
     public static boolean miniPlayerPresentable() {
-        return MediaCard.sCardShowing && !coverSceneActive() && keyguardShowing();
+        boolean shade = btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isCapsuleActive();
+        return (MediaCard.sCardShowing || shade) && !coverSceneActive() && (keyguardShowing() || shade);
     }
 
     /**
@@ -2765,7 +2771,7 @@ public final class Main {
      */
     public static boolean miniPlayerIslandsPresentable() {
         // In the cover too: the cover is the music's card, and the other islands stay in the row.
-        return keyguardShowing();
+        return keyguardShowing() || btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isCapsuleActive();
     }
 
     /** A notification row's corner, for a morph onto it: its own outline, else the card's. */
@@ -2844,6 +2850,9 @@ public final class Main {
     }
 
     private static boolean islandsDisplayEligible(boolean inCover) {
+        if (btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isCapsuleActive()) {
+            return (!inCover && coverSceneActive()) ? false : screenOnCached();
+        }
         if (!inCover && coverSceneActive() || !screenOnCached() ||
                 !keyguardShowing() || !onKeyguardNow()) return false;
         long now = android.os.SystemClock.uptimeMillis();
@@ -2858,7 +2867,8 @@ public final class Main {
     public static void miniPlayerEnterCover() {
         if (!miniPlayerCanShow()) return;
         // No cover to open: the island opens into the plain card, as a pull up on it does.
-        if (!sCoverFeatureOn) {
+        if (!sCoverFeatureOn || (!keyguardShowing()
+                && btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isCapsuleActive())) {
             MiniPlayerRuntime.openCardInstead();
             return;
         }
@@ -3050,7 +3060,11 @@ public final class Main {
      * stopwatch's card left half way up (2026-09-26).
      */
     public static boolean islandMorphStillEligible(View v) {
-        if (v == null || !v.isAttachedToWindow() || !sScreenOn || !keyguardShowing()) return false;
+        if (v == null || !v.isAttachedToWindow() || !sScreenOn) return false;
+        if (!keyguardShowing()
+                && !btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isCapsuleActive()) {
+            return false;
+        }
         android.view.ViewParent p = v.getParent();
         return p instanceof View && ((View) p).isShown();
     }

@@ -1,11 +1,7 @@
 package btm.m.os4.systemuihook.hypermusiccover;
 
-import btm.m.os4.systemuihook.newnotificationcenter.IosShadeMaterial;
-import btm.m.os4.systemuihook.newnotificationcenter.IosShadeState;
-import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation;
-import btm.m.os4.systemuihook.newnotificationcenter.IosShadeGlassView;
-import btm.m.os4.systemuihook.newnotificationcenter.IosShadeWallpaperReveal;
-import btm.m.os4.systemuihook.newnotificationcenter.IosShadeBackdropBlur;
+import btm.m.os4.systemuihook.newnotificationcenter.ImmersiveShadeController;
+import btm.m.os4.systemuihook.newnotificationcenter.ShadeGlassView;
 
 import android.content.Context;
 import android.graphics.Rect;
@@ -77,366 +73,28 @@ public final class ShadeLayer {
     private static volatile int sMode = 0;
     /** Whether the shade is currently ours. Read by the setBlurRatio hook, every frame. */
     private static volatile boolean sEffectOn;
-    private static volatile boolean sIosEnabled;
-    private static volatile int sIosWallpaper;
-    private static boolean sIosStagedExpansion;
-    private static boolean sIosBottomRefraction = true;
-    private static IosShadeWallpaperReveal sWallpaperReveal;
-    private static final IosShadeState IOS = new IosShadeState();
-    private static boolean sIosRawDriver;
-    private static boolean sIosSwitchDriver;
-    private static android.animation.ValueAnimator sIosSettle;
-    private static float sIosSettleTarget;
 
-    public static void onRawControllerAvailable() {
-        sIosRawDriver = true;
-    }
-
-    public static boolean iosEnabled() {
-        return sIosEnabled;
-    }
-
-    public static boolean keyguardLocked() {
-        return Main.keyguardLocked();
-    }
-
-    public static boolean iosWallpaperEnabled() {
-        return sIosEnabled && sIosWallpaper != 2;
-    }
-
-    /** Includes the first native panel frame, before the hosted clock has been attached. */
-    public static boolean iosNotificationPanelEnabled() {
-        return sIosEnabled && !IOS.controlCenter && IOS.progress > 0f && effectActive();
-    }
-
-    /**
-     * True while the notification panel is owned by the iOS presentation, including the
-     * first native expand callback before the raw height driver has produced a non-zero
-     * progress value. The OEM starts its row animation from that callback; waiting for
-     * {@link #iosNotificationPanelEnabled()} here leaves one stock expand animation queued,
-     * which is why rows appear to jump only after the finger has already finished the pull.
-     */
-    public static boolean iosNotificationPanelIntercepting() {
-        return sIosEnabled && !IOS.controlCenter && !IOS.switching && effectActive();
-    }
-
-    public static boolean shouldDeferNotificationHide() {
-        return iosNotificationPanelEnabled() && !IOS.switching && IOS.progress > 0f;
-    }
-
-    public static void onRawExpansion(float height, float threshold, boolean tracking, boolean animate) {
-        if (!sIosEnabled) return;
-        float panelHeight = sRoot != null ? sRoot.getHeight() : 0f;
-        if (IOS.controlCenter || IOS.switching) {
-            IOS.gestureTarget(height, threshold, panelHeight, false);
-            return;
-        }
-        float target = IOS.gestureTarget(height, threshold, panelHeight, tracking);
-        IosNotificationCenterPresentation.setGestureActive(tracking);
-        if (tracking) {
-            cancelIosSettle();
-            IOS.move(target);
-            applyIosProgress();
-            return;
-        }
-        // Only the release is animated. A new drag cancels this before its first write.
-        if (!animate) {
-            cancelIosSettle();
-            IOS.move(target);
-            applyIosProgress();
-            return;
-        }
-        if (sIosSettle != null && sIosSettleTarget == target) return;
-        cancelIosSettle();
-        if (Math.abs(IOS.progress - target) < 0.001f) {
-            IOS.move(target);
-            applyIosProgress();
-            return;
-        }
-        android.animation.ValueAnimator settle = android.animation.ValueAnimator.ofFloat(IOS.progress, target);
-        settle.setDuration(Math.max(180L, (long) (380L * Math.abs(IOS.progress - target))));
-        // Start moving immediately when the finger releases, without an ease-in pause.
-        settle.setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f));
-        sIosSettle = settle;
-        sIosSettleTarget = target;
-        settle.addUpdateListener(animation -> {
-            if (sIosSettle != animation) return;
-            IOS.move((Float) animation.getAnimatedValue());
-            applyIosProgress();
+    static {
+        ImmersiveShadeController.bindHost(new ImmersiveShadeController.Host() {
+            @Override public ViewGroup root() { return sRoot; }
+            @Override public FrameLayout frame() { return sFrame; }
+            @Override public ImageView wallpaperView() { return sWp; }
+            @Override public boolean effectActive() { return ShadeLayer.effectActive(); }
+            @Override public boolean keyguardLocked() { return Main.keyguardLocked(); }
+            @Override public float cornerRadius() { return ShadeLayer.cornerRadius(); }
+            @Override public void ensurePlacement() { ShadeLayer.ensurePlacement(); }
+            @Override public void syncShown() { ShadeLayer.syncShown(); }
+            @Override public void applyCurtain(float progress) { ShadeLayer.applyCurtain(progress); }
+            @Override public void setEffectOn(boolean on) { sEffectOn = on; }
+            @Override public void resetHostLayer() {
+                reset();
+                if (sEffectOn) Main.setCardBlurActive(false);
+                sEffectOn = false;
+            }
+            @Override public void invalidateWallpaper() { Main.invalidateShadeWallpaper(); }
+            @Override public void requestWallpaper() { Main.requestShadeWallpaper(); }
+            @Override public void replayCurrentExpansion() { applyProgress(sExpansion); }
         });
-        settle.start();
-    }
-
-    private static void cancelIosSettle() {
-        android.animation.ValueAnimator old = sIosSettle;
-        sIosSettle = null;
-        if (old != null) old.cancel();
-    }
-
-    public static void onControlCenterAppearance(boolean visible) {
-        if (sIosSwitchDriver && visible) return;
-        boolean wasControlCenter = IOS.controlCenter;
-        IOS.controlCenter(visible);
-        if (visible) {
-            cancelIosSettle();
-            hideIosLayer();
-            IosNotificationCenterPresentation.finishPresentation();
-        } else if (wasControlCenter) {
-            // The control-center trigger can disappear without another expansion frame. Make
-            // sure its wallpaper/material layer is returned immediately, otherwise the last
-            // translucent sheet can cover the desktop and heads-up notifications.
-            cancelIosSettle();
-            IOS.move(0f);
-            hideIosLayer();
-            IosNotificationCenterPresentation.finishPresentation();
-        }
-    }
-
-    public static void onNotificationAppearance(boolean visible) {
-        if (sIosSwitchDriver && visible) return;
-        if (!visible) {
-            if (IOS.switching) return;
-            cancelIosSettle();
-            IOS.move(0f);
-            hideIosLayer();
-            IosNotificationCenterPresentation.finishPresentation();
-            return;
-        }
-        boolean returning = IOS.controlCenter;
-        IOS.notification();
-        if (sIosEnabled && returning) {
-            cancelIosSettle();
-            IOS.move(1f);
-            applyIosProgress();
-        }
-    }
-
-    public static void onNotificationHidden() {
-        if (IOS.switching) return;
-        cancelIosSettle();
-        IOS.gestureTarget(0f, 0f, 0f, false);
-        IOS.move(0f);
-        if (sIosEnabled) hideIosLayer();
-        IosNotificationCenterPresentation.finishPresentation();
-    }
-
-    public static void onSwitchDriverAvailable() {
-        sIosSwitchDriver = true;
-    }
-
-    /** Native progress is 0 for control centre, 1 for notifications. Appearance callbacks
-     * also fire when the opposite panel collapses, so they cannot determine ownership. */
-    public static void onSwitchProgress(float progress, boolean switching) {
-        if (!IOS.switchProgress(progress, switching)) return;
-        if (!sIosEnabled) return;
-        IosNotificationCenterPresentation.setSwitching(IOS.switching);
-        cancelIosSettle();
-        applyIosProgress();
-    }
-
-    private static void hideIosLayer() {
-        IosShadeBackdropBlur.release();
-        sEffectOn = false;
-        IosNotificationCenterPresentation.update(0f, 0f, false, null);
-        IosShadeMaterial.setActive(false, sRoot);
-        if (sFrame != null) {
-            sFrame.setAlpha(0f);
-            // Keep the measured sheet in the tree so the next drag requires no layout pass.
-            sFrame.setVisibility(View.INVISIBLE);
-            sFrame.setTranslationY(0f);
-            sFrame.setClipBounds(null);
-            sFrame.invalidateOutline();
-        }
-        if (sWallpaperReveal != null) sWallpaperReveal.reset();
-        if (sWp != null) {
-            sWp.setTranslationY(0f);
-            sWp.setScaleX(1f);
-            sWp.setScaleY(1f);
-            sWp.setRenderEffect(null);
-        }
-        // The render effect was cleared above, so a same-radius reopen must write it again.
-        sLastWpBlur = -1;
-        sLastAlpha = Float.NaN;
-        btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterHooks.finishDeferredHide();
-    }
-
-    private static void applyIosProgress() {
-        if (sFrame == null) return;
-        if (IOS.controlCenter || IOS.progress <= 0f || IOS.switchFraction <= 0f || !effectActive()) {
-            hideIosLayer();
-            return;
-        }
-        ensurePlacement();
-        syncShown();
-        boolean showWallpaper = iosWallpaperEnabled();
-        boolean staged = sIosStagedExpansion;
-        IosShadeBackdropBlur.update(sRoot, staged && !IOS.switching, IOS.progress * IOS.switchFraction);
-        IosNotificationCenterPresentation.setWallpaperEnabled(showWallpaper);
-        float visual = IOS.progress * IOS.switchFraction;
-        // Both effects are driven by the finger/native switch animator, without another spring.
-        // Position reveals the staged glass. Fading that same sheet by drag distance
-        // made its entire optical band almost transparent during most of the pull.
-        float opacityProgress = staged ? IOS.switchFraction : visual;
-        float opacity = opacityProgress * opacityProgress * (3f - 2f * opacityProgress);
-        if (sFrame.getAlpha() != opacity) sFrame.setAlpha(opacity);
-        if (sFrame.getVisibility() != View.VISIBLE) sFrame.setVisibility(View.VISIBLE);
-        sEffectOn = showWallpaper;
-        boolean landscape = isLandscapeFrame();
-        // Landscape uses a deliberately quiet background: zoom the wallpaper slightly so the
-        // whole source image is not presented edge-to-edge, then keep a soft Gaussian blur even
-        // after the panel is fully open. Portrait retains the original sharp-at-rest behavior.
-        float wallpaperScale = landscape ? 1.12f : 1f;
-        if (sWp != null) {
-            if (sWp.getScaleX() != wallpaperScale) sWp.setScaleX(wallpaperScale);
-            if (sWp.getScaleY() != wallpaperScale) sWp.setScaleY(wallpaperScale);
-        }
-        applyCurtain(IOS.progress);
-        IosShadeMaterial.setActive(showWallpaper || staged, sRoot);
-        if (sWallpaperReveal != null) {
-            sWallpaperReveal.setRefractionEnabled(sIosBottomRefraction);
-            sWallpaperReveal.update(staged, showWallpaper, IOS.progress, IOS.switching, IOS.switchFraction,
-                    landscape, sRoot, sFrame.getTranslationY(), cornerRadius());
-        }
-        float density = sFrame.getResources().getDisplayMetrics().density;
-        // Horizontal switching changes page ownership, not vertical expansion.
-        // Keep the wallpaper at its expanded focus while the pages slide across.
-        int blur = btm.m.os4.systemuihook.newnotificationcenter.IosShadeBlurEffects.quantize(landscape
-                ? (22f + 14f * (1f - IOS.progress)) * density
-                : 28f * density * (1f - IOS.progress));
-        if (!staged && sWp != null && sLastWpBlur != blur) {
-            sWp.setRenderEffect(btm.m.os4.systemuihook.newnotificationcenter.IosShadeBlurEffects.blur(blur));
-            sLastWpBlur = blur;
-        }
-        if (staged) sLastWpBlur = -1;
-        IosNotificationCenterPresentation.update(visual, IOS.progress, true, sFrame);
-    }
-
-    private static boolean isLandscapeFrame() {
-        return sFrame != null && sFrame.getWidth() > 0 && sFrame.getHeight() > 0
-                && sFrame.getWidth() > sFrame.getHeight();
-    }
-    private static android.content.SharedPreferences sPreferences;
-    private static final android.content.SharedPreferences.OnSharedPreferenceChangeListener PREFS_CHANGED =
-            (prefs, key) -> {
-                if (btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterSettingsKt.KEY_IOS_NOTIFICATION_CENTER.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationExpansionSettingsKt.KEY_IOS_NOTIFICATION_STAGED_EXPANSION.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationRefractionSettingsKt.KEY_IOS_NOTIFICATION_BOTTOM_REFRACTION.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterSettingsKt.KEY_IOS_NOTIFICATION_WALLPAPER.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterSettingsKt.KEY_IOS_NOTIFICATION_HIDE_CLEAR.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_HEADER.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_STYLE.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_MATERIAL.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_RADIUS.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_PURE_COLOR.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_ADVANCED_COLOR.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_ADVANCED_OPACITY.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_ADVANCED_BLUR.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_ADVANCED_HIGHLIGHT.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_SOFT_COLOR.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_SOFT_OPACITY.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_SOFT_BACKDROP_BLUR.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_SOFT_BLUR.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_SOFT_LUMINANCE.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_SOFT_REFRACTION.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_HEADER_CONTENT_MODE.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_HEADER_CONTENT_TEXT.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_HEADER_CONTENT_ICON.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_HEADER_BUILTIN_ICON.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_HEADER_ICON_SCALE.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_HEADER_TEXT_SCALE.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_HEADER_ICON_TEXT_SPACING.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationShortcutsSettingsKt.KEY_IOS_NOTIFICATION_SHORTCUTS.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationShortcutsSettingsKt.KEY_IOS_NOTIFICATION_SHORTCUTS_BOTTOM_OFFSET.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationBottomOffsetSettingsKt.KEY_IOS_NOTIFICATION_BOTTOM_OFFSET.equals(key)
-                        || btm.m.os4.systemuihook.newnotificationcenter.IosNotificationClockSettingsKt.KEY_IOS_NOTIFICATION_HEADER_GAP.equals(key)) {
-                    UI.post(() -> readPreferences(prefs));
-                }
-            };
-
-    static void bindPreferences(android.content.SharedPreferences prefs) {
-        sPreferences = prefs;
-        readPreferences(prefs);
-        prefs.registerOnSharedPreferenceChangeListener(PREFS_CHANGED);
-    }
-
-    private static void readPreferences(android.content.SharedPreferences prefs) {
-        boolean enabled = prefs.getBoolean(
-                btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterSettingsKt.KEY_IOS_NOTIFICATION_CENTER, false);
-        int source = btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterSettingsKt
-                .normalizeIosNotificationWallpaper(prefs.getInt(
-                btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterSettingsKt.KEY_IOS_NOTIFICATION_WALLPAPER, 0));
-        boolean hideClear = prefs.getBoolean(
-                btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterSettingsKt.KEY_IOS_NOTIFICATION_HIDE_CLEAR, false);
-        IosNotificationCenterPresentation.setHideClearButton(hideClear);
-        IosNotificationCenterPresentation.setNotificationHeaderSettings(
-                prefs.getBoolean(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_HEADER, false),
-                prefs.getInt(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_STYLE, 0),
-                prefs.getInt(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_MATERIAL, 0),
-                prefs.getFloat(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_RADIUS, 22f),
-                prefs.getInt(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_PURE_COLOR, 0x66FFFFFF),
-                prefs.getInt(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_ADVANCED_COLOR, 0xFFFFFFFF),
-                prefs.getInt(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_ADVANCED_OPACITY, 14),
-                prefs.getInt(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_ADVANCED_BLUR, 36),
-                prefs.getBoolean(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_ADVANCED_HIGHLIGHT, false),
-                prefs.getInt(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_SOFT_COLOR, 0xFFFFFFFF),
-                prefs.getInt(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_SOFT_OPACITY, 10),
-                prefs.getInt(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_SOFT_BACKDROP_BLUR, 80),
-                prefs.getInt(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_SOFT_BLUR, 36),
-                prefs.getFloat(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_SOFT_LUMINANCE, .14f),
-                prefs.getInt(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_CLEAR_SOFT_REFRACTION, 0),
-                prefs.getInt(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_HEADER_CONTENT_MODE, 0),
-                prefs.getString(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_HEADER_CONTENT_TEXT, ""),
-                prefs.getString(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_HEADER_CONTENT_ICON, ""),
-                prefs.getString(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_HEADER_BUILTIN_ICON, ""),
-                prefs.getInt(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_HEADER_ICON_SCALE, 100),
-                prefs.getInt(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_HEADER_TEXT_SCALE, 100),
-                prefs.getInt(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsKt.KEY_IOS_NOTIFICATION_HEADER_ICON_TEXT_SPACING, 8));
-        IosNotificationCenterPresentation.setNotificationShortcuts(
-                prefs.getBoolean(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationShortcutsSettingsKt.KEY_IOS_NOTIFICATION_SHORTCUTS, false),
-                btm.m.os4.systemuihook.newnotificationcenter.IosNotificationShortcutsSettingsKt.readIosNotificationShortcutsBottomOffset(prefs));
-        IosNotificationCenterPresentation.setNotificationBottomOffset(
-                btm.m.os4.systemuihook.newnotificationcenter.IosNotificationBottomOffsetSettingsKt
-                        .readIosNotificationBottomOffset(prefs));
-        IosNotificationCenterPresentation.setNotificationHeaderGap(
-                prefs.getInt(btm.m.os4.systemuihook.newnotificationcenter.IosNotificationClockSettingsKt
-                        .KEY_IOS_NOTIFICATION_HEADER_GAP, 0));
-        boolean staged = btm.m.os4.systemuihook.newnotificationcenter.IosNotificationExpansionSettingsKt
-                .readIosNotificationStagedExpansion(prefs);
-        boolean expansionChanged = sIosStagedExpansion != staged;
-        sIosStagedExpansion = staged;
-        boolean refraction = btm.m.os4.systemuihook.newnotificationcenter.IosNotificationRefractionSettingsKt
-                .readIosNotificationBottomRefraction(prefs);
-        boolean refractionChanged = sIosBottomRefraction != refraction;
-        sIosBottomRefraction = refraction;
-        if (enabled == sIosEnabled && source == sIosWallpaper) {
-            if (expansionChanged) {
-                if (sWallpaperReveal != null) sWallpaperReveal.reset();
-                if (sRoot != null && sIosEnabled) applyIosProgress();
-            } else if (refractionChanged && sRoot != null && sIosEnabled) {
-                applyIosProgress();
-            }
-            return;
-        }
-        reset();
-        if (sEffectOn) Main.setCardBlurActive(false);
-        sEffectOn = false;
-        sIosEnabled = enabled;
-        if (!enabled) IosNotificationCenterPresentation.onFeatureDisabled();
-        sIosWallpaper = source;
-        IosNotificationCenterPresentation.setWallpaperEnabled(source != 2);
-        Main.invalidateShadeWallpaper();
-        if (enabled) {
-            if (source != 2) Main.requestShadeWallpaper();
-            if (sFrame != null) {
-                ensurePlacement();
-                sFrame.setVisibility(View.INVISIBLE);
-            }
-        }
-        if (sRoot != null) applyProgress(sExpansion);
-    }
-
-    static boolean lockWallpaperSelected() {
-        return sIosEnabled && sIosWallpaper == 0;
     }
 
     /**
@@ -519,7 +177,7 @@ public final class ShadeLayer {
             sFrame = null;
             sBackdrop = null;
             sWp = null;
-            sWallpaperReveal = null;
+            ImmersiveShadeController.onHostViewsDestroyed();
             sShown = null;
             sPanel = null;
         }
@@ -553,7 +211,7 @@ public final class ShadeLayer {
             // never touched still costs a traversal if it is merely invisible.
             frame.setVisibility(View.GONE);
 
-            final IosShadeGlassView glass = new IosShadeGlassView(ctx);
+            final ShadeGlassView glass = new ShadeGlassView(ctx);
             sBackdrop = glass.backdropView();
             frame.addView(glass, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -567,16 +225,15 @@ public final class ShadeLayer {
 
             sFrame = frame;
             sWp = wp;
-            sWallpaperReveal = new IosShadeWallpaperReveal(wp, glass);
+            ImmersiveShadeController.onHostViewsCreated(root, wp, glass);
             frame.addOnLayoutChangeListener((view, left, top, right, bottom,
                     oldLeft, oldTop, oldRight, oldBottom) -> {
-                if (sFrame == view && sIosEnabled && IOS.progress > 0f
+                if (sFrame == view
                         && (right - left != oldRight - oldLeft
                         || bottom - top != oldBottom - oldTop)) {
-                    applyIosProgress();
+                    ImmersiveShadeController.onHostLayoutChanged();
                 }
             });
-            IosNotificationCenterPresentation.attach(root);
             // The blur providers are built during startup and the shade window may come after
             // them, so the identity rule gets a second chance now that there is something to
             // compare against.
@@ -584,10 +241,10 @@ public final class ShadeLayer {
             // The shade window outlives a track change but is rebuilt on a SystemUI restart, so
             // by the time this runs there may already be a picture waiting.
             syncShown();
-            if (sIosEnabled) {
+            if (ImmersiveShadeController.isEnabled()) {
                 ensurePlacement();
                 frame.setVisibility(View.INVISIBLE);
-                applyIosProgress();
+                ImmersiveShadeController.applyProgress();
             }
             Xp.log(TAG + "cover layer built for " + root.getClass().getName()
                     + " (" + root.getChildCount() + " children)");
@@ -700,20 +357,13 @@ public final class ShadeLayer {
      * so the filter is on the caller - see Main's install.
      */
     static void onExpansion(float f) {
-        // The imported flowing-light shade experiment is retired. Only the iOS notification
-        // center owns this legacy state now; ordinary notification-center pulls must stay OEM.
-        if (!sIosEnabled) return;
+        if (!ImmersiveShadeController.isEnabled()) return;
         if (f < 0f) f = 0f;
         if (f > 1f) f = 1f;
         sFrames++;
-        // Kept for the touch handler, which has to read it at the instant a finger lifts - by
-        // which time the next frame may never arrive.
         sExpansion = f;
-        if (sIosEnabled) {
-            if (!sIosRawDriver) {
-                IOS.move(f);
-                applyIosProgress();
-            }
+        if (ImmersiveShadeController.isEnabled()) {
+            ImmersiveShadeController.onFallbackExpansion(f);
             return;
         }
 
@@ -769,8 +419,8 @@ public final class ShadeLayer {
     private static boolean effectActive() {
         if (!Main.screenOnCached()) return false;
         if (Main.keyguardLocked()) return false;
-        if (sIosEnabled) {
-            if (sIosWallpaper == 2) return true;
+        if (ImmersiveShadeController.isEnabled()) {
+            if (!ImmersiveShadeController.isWallpaperEnabled()) return true;
             // Until an eligible wallpaper is ready, keep the platform background intact.
             if (sWallpaper == null) Main.requestShadeWallpaper();
             return sWallpaper != null && !sWallpaper.isRecycled();
@@ -786,8 +436,8 @@ public final class ShadeLayer {
      * together would also mean a null bitmap silently turned the whole feature off.
      */
     private static android.graphics.Bitmap background() {
-        if (sIosEnabled) {
-            if (sIosWallpaper == 2) return null;
+        if (ImmersiveShadeController.isEnabled()) {
+            if (!ImmersiveShadeController.isWallpaperEnabled()) return null;
             if (sWallpaper == null) Main.requestShadeWallpaper();
             return sWallpaper;
         }
@@ -817,7 +467,7 @@ public final class ShadeLayer {
         @Override
         public void run() {
             syncShown();
-            if (sIosEnabled) applyIosProgress();
+            if (ImmersiveShadeController.isEnabled()) ImmersiveShadeController.applyProgress();
         }
     };
 
@@ -963,7 +613,7 @@ public final class ShadeLayer {
      */
     static void configure(String key, int v) {
         if (key == null) return;
-        if (!sIosEnabled) return;
+        if (!ImmersiveShadeController.isEnabled()) return;
         if ("mode".equals(key)) setMode(0);
         else if ("gate".equals(key)) sGateOn = v != 0;
         else if ("cardblur".equals(key)) sCardBlurOn = v != 0;
@@ -1151,8 +801,8 @@ public final class ShadeLayer {
     }
 
     private static void applyProgress(float expansion) {
-        if (sIosEnabled) {
-            applyIosProgress();
+        if (ImmersiveShadeController.isEnabled()) {
+            ImmersiveShadeController.applyProgress();
             return;
         }
         final FrameLayout frame = sFrame;
@@ -1202,15 +852,15 @@ public final class ShadeLayer {
         // The cards' material follows the same edge the curtain does, and for the same reason:
         // this is the only moment anything in the module knows the notification centre is up.
         if (on != sEffectOn) {
-            Main.setCardBlurActive(on && !sIosEnabled);
+            Main.setCardBlurActive(on && !ImmersiveShadeController.isEnabled());
             // Only with a picture: the shift exists to uncover the cover, and shifting the whole
             // shade's content for a pull-down that has nothing to reveal is a change with no
             // reason behind it. background() is read here rather than per frame, so a mode-1
             // wallpaper that has not loaded yet costs one request on this edge and nothing more.
-            Main.setShadeContentShift(on && !sIosEnabled && background() != null);
+            Main.setShadeContentShift(on && !ImmersiveShadeController.isEnabled() && background() != null);
             // Not gated on a picture, unlike the content push: the header offsets are about where
             // the control centre's own text sits, not about uncovering anything.
-            ShadeHeader.arm(on && !sIosEnabled);
+            ShadeHeader.arm(on && !ImmersiveShadeController.isEnabled());
             // The gesture is over the moment the curtain is asked for nothing: the frames after
             // this are the blur spring settling, not the pull.
             if (!on) logFrameCost();
@@ -1237,7 +887,7 @@ public final class ShadeLayer {
             return;
         }
 
-        if (!sIosEnabled && sGateOn) ShadeGate.apply(panelView(), f);
+        if (!ImmersiveShadeController.isEnabled() && sGateOn) ShadeGate.apply(panelView(), f);
 
         final android.graphics.Bitmap bg = background();
         if (bg != null) {
@@ -1255,7 +905,7 @@ public final class ShadeLayer {
                 // is already at maximum and then relaxing.
                 sBlurSpring.snapTo(blurTarget(f));
             }
-            final float alpha = sIosEnabled ? 1f :
+            final float alpha = ImmersiveShadeController.isEnabled() ? 1f :
                     (f >= sAlphaEnd ? 1f : (f - sDeadZone) / (sAlphaEnd - sDeadZone));
             if (alpha != sLastAlpha) {
                 sLastAlpha = alpha;
@@ -1314,7 +964,7 @@ public final class ShadeLayer {
      */
     private static void applyPictureBlur(float f) {
         int r;
-        if (sIosEnabled) {
+        if (ImmersiveShadeController.isEnabled()) {
             r = (int) (24f * (1f - f));
         } else if (f <= 0f) {
             r = 0;
@@ -1353,7 +1003,7 @@ public final class ShadeLayer {
         if (maxH <= 0) return;
 
         sCurtainFraction = cf;
-        if (sIosEnabled) {
+        if (ImmersiveShadeController.isEnabled()) {
             // Translate one complete sheet with the platform expansion. Its bottom edge
             // stays at the finger while the wallpaper retains its full-screen geometry.
             float offset = -maxH * (1f - cf);
@@ -1554,14 +1204,8 @@ public final class ShadeLayer {
      * no log explains.
      */
     static void reset() {
-        IosShadeBackdropBlur.release();
         sResets++;
-        cancelIosSettle();
-        if (sWallpaperReveal != null) sWallpaperReveal.reset();
-        IOS.clear();
-        IosNotificationCenterPresentation.update(0f, 0f, false, null);
-        btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterHooks.finishDeferredHide();
-        IosShadeMaterial.setActive(false, sRoot);
+        ImmersiveShadeController.resetAll();
         if (sEffectOn) Main.setCardBlurActive(false);
         sEffectOn = false;
         final FrameLayout frame = sFrame;
@@ -1614,7 +1258,7 @@ public final class ShadeLayer {
      * is written, so the two never race.
      */
     static boolean driving() {
-        return sEffectOn && !sIosEnabled;
+        return sEffectOn && !ImmersiveShadeController.isEnabled();
     }
 
     /** The blur spring's current value. */
@@ -1826,7 +1470,7 @@ public final class ShadeLayer {
     private static float visualFraction(float expansion) {
         final ShadeSpring curtain = sCurtainSpring;
         if (curtain == null) return expansion;
-        if (sIosEnabled || !sFollowTouch) {
+        if (ImmersiveShadeController.isEnabled() || !sFollowTouch) {
             // Snapped, not sprung: a spring here would be a lag behind the panel, and the whole
             // point of this path is that the two agree.
             sSrc = "panel";
