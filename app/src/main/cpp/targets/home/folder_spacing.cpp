@@ -1452,8 +1452,12 @@ void *worker(void *) {
             update_effects(mappings, material, snapshot.multi_split, tick);
         }
         ++tick;
-        usleep((settings.enabled && slots.empty()) || (snapshot.multi_split.enabled && native_gates.empty())
-            || tick < 40 ? 50000 : 500000);
+        const bool waiting_for_app = effect_slots.empty() && native_gates.empty()
+            && folder_fullscreen_blur_gates.empty() && folder_edge_blur_gates.empty();
+        const useconds_t delay = (waiting_for_app && tick < 200) ? 2000
+            : ((settings.enabled && slots.empty()) || (snapshot.multi_split.enabled && native_gates.empty())
+                || tick < 40 ? 50000 : 500000);
+        usleep(delay);
     }
     return nullptr;
 }
