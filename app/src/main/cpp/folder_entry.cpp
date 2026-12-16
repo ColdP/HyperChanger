@@ -1,28 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Independent folder feature entry; the paused Dock observer is unchanged.
+// Independent folder feature entry; also coordinates solidified launcher libs & assets.
 #include <android/log.h>
 #include <dlfcn.h>
+#include <elf.h>
 #include <jni.h>
 #include <link.h>
 #include <shadowhook.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <mutex>
+#include <string>
 #include <string_view>
+#include <vector>
 #include "module_safety.h"
+#include "nativehook/got_hook_backend.h"
+#include "nativehook/native_image.h"
 #include "targets/home/widgets/widget_capabilities.h"
 
 using Hook = int (*)(void *, void *, void **);
 using Unhook = int (*)(void *);
 using Loaded = void (*)(const char *, void *);
 struct NativeApiEntries { uint32_t version; Hook hook_func; Unhook unhook_func; };
+using NativeInitFn = Loaded (*)(const NativeApiEntries *);
+using DlopenFn = void *(*)(const char *, int);
+using AndroidDlopenExtFn = void *(*)(const char *, int, const void *);
+
 void start_folder_spacing();
 void refresh_home_effects_on_load();
 void start_dock_native_reveal(Hook);
 void start_home_launch_tilt(Hook);
+void ensure_companion_libs_initialized();
 
 namespace {
 void (*original_name)(const char *) = nullptr;
@@ -32,6 +46,24 @@ Hook reveal_hook = nullptr;
 std::atomic<bool> standalone_initialized{false};
 std::atomic<bool> solidified_mode{false};
 std::atomic<bool> shadowhook_ready{false};
+std::atomic<bool> assets_seeded{false};
+std::mutex companion_mutex;
+std::mutex got_hook_mutex;
+
+DlopenFn orig_dlopen = nullptr;
+AndroidDlopenExtFn orig_android_dlopen_ext = nullptr;
+
+struct CompanionLib {
+    const char *name;
+    void *handle;
+    Loaded on_loaded;
+    bool initialized;
+};
+
+std::array<CompanionLib, 2> companion_libs{{
+    {"libhyperpatch.so", nullptr, nullptr, false},
+    {"libhyperchanger_dock.so", nullptr, nullptr, false},
+}};
 
 bool launcher() {
     char name[128]{};
@@ -41,11 +73,89 @@ bool launcher() {
     std::fclose(file);
     return size > 0 && std::string_view(name) == "com.miui.home";
 }
+
 bool spawner() {
     char path[128]{};
     const auto size = readlink("/proc/self/exe", path, sizeof(path) - 1);
     return size > 0 && std::string_view(path, size) == "/system_ext/bin/hyos_spawner";
 }
+
+std::string self_lib_dir() {
+    Dl_info dli{};
+    if (dladdr(reinterpret_cast<const void *>(&self_lib_dir), &dli) == 0 || dli.dli_fname == nullptr) {
+        return {};
+    }
+    const std::string_view full(dli.dli_fname);
+    const size_t slash = full.rfind('/');
+    return slash == std::string_view::npos ? std::string{} : std::string(full.substr(0, slash + 1));
+}
+
+void seed_solidified_assets_if_missing() {
+    if (!solidified_mode.load(std::memory_order_acquire) || getuid() < 10000) return;
+    if (assets_seeded.exchange(true, std::memory_order_acq_rel)) return;
+
+    const std::string files_dir = "/data/user/" + std::to_string(getuid() / 100000) + "/com.miui.home/files";
+    const std::string probe_path = files_dir + "/hyperpatch.bin";
+    if (access(probe_path.c_str(), F_OK) == 0) return;
+
+    std::ifstream maps("/proc/self/maps");
+    const auto entries = nhk::parse_file_mappings(maps);
+    std::string apk_path;
+    for (const auto &entry : entries) {
+        const std::string_view stripped = nhk::strip_deleted(entry.path);
+        if (!stripped.ends_with(".apk")) continue;
+        if (stripped.find("/com.miui.home") == std::string_view::npos) continue;
+        const std::string candidate(stripped);
+        if (nhk::zip_stored_entry(candidate, "assets/hc_home/hyperpatch.bin").has_value()) {
+            apk_path = candidate;
+            break;
+        }
+    }
+    if (apk_path.empty()) {
+        assets_seeded.store(false, std::memory_order_release);
+        return;
+    }
+
+    mkdir(files_dir.c_str(), 0700);
+    std::ifstream apk_file(apk_path, std::ios::binary);
+    if (!apk_file) return;
+
+    static constexpr const char *kConfigNames[] = {
+        "hyperpatch.bin",
+        "hyperchanger-safety",
+        "hyperdock-reveal-duration",
+        "hyperchanger-launch-tilt",
+    };
+    for (const char *name : kConfigNames) {
+        const std::string dst = files_dir + "/" + name;
+        if (access(dst.c_str(), F_OK) == 0) continue;
+        const std::string zip_entry = std::string("assets/hc_home/") + name;
+        const auto span_opt = nhk::zip_stored_entry(apk_path, zip_entry);
+        if (!span_opt || span_opt->second == 0 || span_opt->second > 1024U * 1024U) continue;
+
+        std::vector<char> buf(static_cast<size_t>(span_opt->second));
+        apk_file.clear();
+        apk_file.seekg(static_cast<std::streamoff>(span_opt->first));
+        apk_file.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+        if (apk_file.gcount() != static_cast<std::streamsize>(buf.size())) continue;
+
+        const std::string tmp = dst + ".tmp";
+        FILE *out = std::fopen(tmp.c_str(), "wb");
+        if (out == nullptr) continue;
+        const size_t written = std::fwrite(buf.data(), 1, buf.size(), out);
+        std::fflush(out);
+        std::fclose(out);
+        if (written == buf.size()) {
+            chmod(tmp.c_str(), 0600);
+            if (std::rename(tmp.c_str(), dst.c_str()) != 0) std::remove(tmp.c_str());
+        } else {
+            std::remove(tmp.c_str());
+        }
+    }
+    __android_log_print(ANDROID_LOG_INFO, "HyperChangerFolder",
+        "Seeded solidified fallback configs from %s", apk_path.c_str());
+}
+
 void start_in_child() {
     // No thread or allocator activity in the process that will fork launchers.
     // A forked launcher still executes hyos_spawner. Its PID, unlike its exe,
@@ -55,35 +165,51 @@ void start_in_child() {
         ? (getuid() >= 10000)
         : (launcher() && (!spawner() || getpid() != entry_pid || getuid() >= 10000));
     if (is_launcher_proc) {
+        seed_solidified_assets_if_missing();
         if (!hc_native_features_allowed()) return;
         start_folder_spacing();
         start_dock_native_reveal(reveal_hook);
         start_home_launch_tilt(reveal_hook);
+        ensure_companion_libs_initialized();
     }
 }
+
 void process_name(const char *name) {
     if (original_name != nullptr) original_name(name);
     if (name != nullptr && std::string_view(name) == "com.miui.home") start_in_child();
 }
+
 int property_get(const char *name, char *value) {
     start_in_child();
     return original_property != nullptr ? original_property(name, value) : 0;
 }
-void loaded(const char *name, void *handle) {
+
+void notify_companion_libs_loaded(const char *name, void *handle) {
+    ensure_companion_libs_initialized();
+    std::lock_guard<std::mutex> lock(companion_mutex);
+    for (auto &lib : companion_libs) {
+        if (lib.initialized && lib.on_loaded != nullptr) {
+            lib.on_loaded(name, handle);
+        }
+    }
+}
+
+void on_libapp_ready(const char *name, void *handle) {
     const bool active_launcher = solidified_mode.load(std::memory_order_acquire)
         ? (getuid() >= 10000)
         : (launcher() && getuid() >= 10000);
-    if (active_launcher) note_widget_library(name, handle);
+    if (!active_launcher) return;
+    note_widget_library(name, handle);
     start_in_child();
-    // Rust launchers can report the linker callback before setprogname has been
-    // called. Starting here makes the configuration observer independent of the
-    // process-name hook ordering and lets native Dock hooks see the first AOT
-    // image as soon as it is mapped.
-    if (name != nullptr && std::string_view(name).ends_with("libapp.so") && active_launcher
-        && hc_native_features_allowed()) {
+    if (name != nullptr && std::string_view(name).ends_with("libapp.so") && hc_native_features_allowed()) {
         start_folder_spacing();
         refresh_home_effects_on_load();
     }
+    notify_companion_libs_loaded(name, handle);
+}
+
+void loaded(const char *name, void *handle) {
+    on_libapp_ready(name, handle);
 }
 
 // Single-instruction ARM64 B-island fallback when ShadowHook cannot initialize or hook.
@@ -206,9 +332,140 @@ int standalone_hook_func(void *target, void *replace, void **backup) {
     return fallback_arm64_hook(target, replace, backup);
 }
 
+int standalone_unhook_func(void *target) {
+    return target != nullptr ? 0 : -1;
+}
+
+// --- PAC-safe ELF GOT/PLT observer for dlopen / android_dlopen_ext ---
+// Modifies only data pointers in .got/.got.plt of app/launcher ELF images, never
+// executable instructions in libdl.so (avoiding hardware PAC faults).
+void install_got_dlopen_hooks();
+
+void on_after_dlopen(const char *filename, void *handle) {
+    if (handle == nullptr) return;
+    install_got_dlopen_hooks();
+    ensure_companion_libs_initialized();
+    const bool maybe_libapp = filename != nullptr && std::string_view(filename).ends_with("libapp.so");
+    void *app_handle = maybe_libapp
+        ? handle
+        : (orig_dlopen != nullptr ? orig_dlopen("libapp.so", RTLD_NOLOAD) : dlopen("libapp.so", RTLD_NOLOAD));
+    if (app_handle != nullptr) {
+        on_libapp_ready("libapp.so", app_handle);
+    }
+}
+
+void *got_dlopen(const char *filename, int flags) {
+    void *handle = orig_dlopen != nullptr ? orig_dlopen(filename, flags) : nullptr;
+    on_after_dlopen(filename, handle);
+    return handle;
+}
+
+void *got_android_dlopen_ext(const char *filename, int flags, const void *extinfo) {
+    void *handle = orig_android_dlopen_ext != nullptr
+        ? orig_android_dlopen_ext(filename, flags, extinfo)
+        : nullptr;
+    on_after_dlopen(filename, handle);
+    return handle;
+}
+
+void patch_got_rela_table(uintptr_t bias, const Elf64_Rela *relas, size_t byte_size,
+                          const Elf64_Sym *symtab, const char *strtab) {
+    if (relas == nullptr || byte_size == 0 || symtab == nullptr || strtab == nullptr) return;
+    const size_t count = byte_size / sizeof(Elf64_Rela);
+    for (size_t i = 0; i < count; ++i) {
+        const Elf64_Rela &r = relas[i];
+        const uint32_t type = ELF64_R_TYPE(r.r_info);
+        if (type != R_AARCH64_JUMP_SLOT && type != R_AARCH64_GLOB_DAT) continue;
+        const uint32_t sym_idx = ELF64_R_SYM(r.r_info);
+        const char *sym_name = strtab + symtab[sym_idx].st_name;
+        void *expected = nullptr;
+        void *replacement = nullptr;
+        if (std::strcmp(sym_name, "dlopen") == 0 && orig_dlopen != nullptr) {
+            expected = reinterpret_cast<void *>(orig_dlopen);
+            replacement = reinterpret_cast<void *>(got_dlopen);
+        } else if (std::strcmp(sym_name, "android_dlopen_ext") == 0 && orig_android_dlopen_ext != nullptr) {
+            expected = reinterpret_cast<void *>(orig_android_dlopen_ext);
+            replacement = reinterpret_cast<void *>(got_android_dlopen_ext);
+        } else {
+            continue;
+        }
+        const uintptr_t slot_addr = bias + static_cast<uintptr_t>(r.r_offset);
+        void *current = nullptr;
+        if (!nhk::safe_read(slot_addr, std::as_writable_bytes(std::span(&current, 1)))) continue;
+        if (current != expected) continue;
+        const int prot = nhk::read_protection(static_cast<uintptr_t>(nhk::page_down(slot_addr)));
+        if (prot == 0) continue;
+        (void)nhk::perform_pointer_write(slot_addr, replacement, prot);
+    }
+}
+
+int got_hook_phdr_cb(struct dl_phdr_info *info, size_t, void *) {
+    if (info == nullptr || info->dlpi_name == nullptr || info->dlpi_name[0] == '\0') return 0;
+    const std::string_view name(info->dlpi_name);
+    if (name.starts_with("/system/") || name.starts_with("/apex/") || name.starts_with("/vendor/")
+        || name.starts_with("/odm/") || name.starts_with("/product/")
+        || name.find("libhyperchanger_") != std::string_view::npos
+        || name.find("libshadowhook") != std::string_view::npos
+        || name.find("libhyperpatch") != std::string_view::npos) {
+        return 0;
+    }
+    const Elf64_Dyn *dyn = nullptr;
+    for (Elf64_Half i = 0; i < info->dlpi_phnum; ++i) {
+        if (info->dlpi_phdr[i].p_type == PT_DYNAMIC) {
+            dyn = reinterpret_cast<const Elf64_Dyn *>(info->dlpi_addr + info->dlpi_phdr[i].p_vaddr);
+            break;
+        }
+    }
+    if (dyn == nullptr) return 0;
+
+    const char *strtab = nullptr;
+    const Elf64_Sym *symtab = nullptr;
+    const Elf64_Rela *jmprel = nullptr;
+    size_t pltrelsz = 0;
+    Elf64_Sxword pltrel_type = 0;
+    const Elf64_Rela *rela = nullptr;
+    size_t relasz = 0;
+
+    const auto resolve_ptr = [bias = info->dlpi_addr](Elf64_Xword v) -> uintptr_t {
+        if (v == 0) return 0;
+        return v >= bias ? static_cast<uintptr_t>(v) : static_cast<uintptr_t>(bias + v);
+    };
+
+    for (const Elf64_Dyn *d = dyn; d->d_tag != DT_NULL; ++d) {
+        switch (d->d_tag) {
+            case DT_STRTAB: strtab = reinterpret_cast<const char *>(resolve_ptr(d->d_un.d_ptr)); break;
+            case DT_SYMTAB: symtab = reinterpret_cast<const Elf64_Sym *>(resolve_ptr(d->d_un.d_ptr)); break;
+            case DT_JMPREL: jmprel = reinterpret_cast<const Elf64_Rela *>(resolve_ptr(d->d_un.d_ptr)); break;
+            case DT_PLTRELSZ: pltrelsz = static_cast<size_t>(d->d_un.d_val); break;
+            case DT_PLTREL: pltrel_type = d->d_un.d_val; break;
+            case DT_RELA: rela = reinterpret_cast<const Elf64_Rela *>(resolve_ptr(d->d_un.d_ptr)); break;
+            case DT_RELASZ: relasz = static_cast<size_t>(d->d_un.d_val); break;
+            default: break;
+        }
+    }
+    if (pltrel_type == DT_RELA) {
+        patch_got_rela_table(info->dlpi_addr, jmprel, pltrelsz, symtab, strtab);
+    }
+    patch_got_rela_table(info->dlpi_addr, rela, relasz, symtab, strtab);
+    return 0;
+}
+
+void install_got_dlopen_hooks() {
+    std::lock_guard<std::mutex> lock(got_hook_mutex);
+    if (orig_dlopen == nullptr) {
+        orig_dlopen = reinterpret_cast<DlopenFn>(dlsym(RTLD_DEFAULT, "dlopen"));
+    }
+    if (orig_android_dlopen_ext == nullptr) {
+        orig_android_dlopen_ext = reinterpret_cast<AndroidDlopenExtFn>(dlsym(RTLD_DEFAULT, "android_dlopen_ext"));
+    }
+    dl_iterate_phdr(got_hook_phdr_cb, nullptr);
+}
+
 void on_dl_init_post(struct dl_phdr_info *info, size_t, void *) {
     if (info == nullptr || info->dlpi_name == nullptr || info->dlpi_name[0] == '\0') return;
-    void *handle = dlopen(info->dlpi_name, RTLD_NOLOAD);
+    void *handle = orig_dlopen != nullptr
+        ? orig_dlopen(info->dlpi_name, RTLD_NOLOAD)
+        : dlopen(info->dlpi_name, RTLD_NOLOAD);
     loaded(info->dlpi_name, handle);
 }
 
@@ -225,15 +482,16 @@ void init_standalone_shadowhook() {
     entry_pid = getpid();
     reveal_hook = standalone_hook_func;
     initialize_widget_backend(standalone_hook_func);
+    install_got_dlopen_hooks();
     __android_log_print(ANDROID_LOG_INFO, "HyperChangerFolder",
         "Standalone entry pid=%d uid=%d sh_ready=%d", entry_pid, getuid(), shadowhook_ready.load());
     start_in_child();
     if (getuid() >= 10000 && hc_native_features_allowed()) {
-        void *app_handle = dlopen("libapp.so", RTLD_NOLOAD);
+        void *app_handle = orig_dlopen != nullptr
+            ? orig_dlopen("libapp.so", RTLD_NOLOAD)
+            : dlopen("libapp.so", RTLD_NOLOAD);
         if (app_handle != nullptr) {
-            note_widget_library("libapp.so", app_handle);
-            start_folder_spacing();
-            refresh_home_effects_on_load();
+            on_libapp_ready("libapp.so", app_handle);
         }
     }
 }
@@ -255,6 +513,41 @@ void init_standalone_shadowhook() {
     solidified_mode.store(true, std::memory_order_release);
     init_standalone_shadowhook();
 }
+} // namespace
+
+void ensure_companion_libs_initialized() {
+    if (!solidified_mode.load(std::memory_order_acquire)) return;
+    if (getuid() < 10000 || !launcher() || !hc_native_features_allowed()) return;
+
+    std::lock_guard<std::mutex> lock(companion_mutex);
+    const std::string lib_dir = self_lib_dir();
+    const NativeApiEntries entries{1, standalone_hook_func, standalone_unhook_func};
+
+    for (auto &lib : companion_libs) {
+        if (lib.initialized) continue;
+        DlopenFn do_dlopen = orig_dlopen != nullptr ? orig_dlopen : dlopen;
+        if (lib.handle == nullptr) {
+            lib.handle = do_dlopen(lib.name, RTLD_NOW | RTLD_LOCAL);
+            if (lib.handle == nullptr && !lib_dir.empty()) {
+                const std::string full_path = lib_dir + lib.name;
+                lib.handle = do_dlopen(full_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+            }
+        }
+        if (lib.handle == nullptr) continue;
+
+        auto init_fn = reinterpret_cast<NativeInitFn>(dlsym(lib.handle, "native_init"));
+        if (init_fn != nullptr) {
+            lib.on_loaded = init_fn(&entries);
+            __android_log_print(ANDROID_LOG_INFO, "HyperChangerFolder",
+                "Initialized companion native lib %s (on_loaded=%p)",
+                lib.name, reinterpret_cast<void *>(lib.on_loaded));
+            if (lib.on_loaded != nullptr) {
+                void *app_handle = do_dlopen("libapp.so", RTLD_NOLOAD);
+                if (app_handle != nullptr) lib.on_loaded("libapp.so", app_handle);
+            }
+        }
+        lib.initialized = true;
+    }
 }
 
 extern "C" [[gnu::visibility("default")]] [[gnu::used]]
@@ -279,5 +572,6 @@ Loaded native_init(const NativeApiEntries *api) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_btm_m_os4_hyperpatch_HomeSolidifierEntry_nativeInit(JNIEnv *, jclass) {
+    solidified_mode.store(true, std::memory_order_release);
     init_standalone_shadowhook();
 }
