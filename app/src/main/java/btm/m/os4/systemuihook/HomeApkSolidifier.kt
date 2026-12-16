@@ -168,8 +168,16 @@ internal object HomeApkSolidifier {
         }
 
         onProgress("正在签名 APK...")
-        val (privateKey, cert) = loadOrCreateSigningIdentity(context)
-        signApk(unsignedBase, signedBase, privateKey, cert)
+        var (privateKey, cert) = loadOrCreateSigningIdentity(context)
+        try {
+            signApk(unsignedBase, signedBase, privateKey, cert)
+        } catch (_: Throwable) {
+            File(context.filesDir, KEYSTORE_NAME).delete()
+            val fresh = loadOrCreateSigningIdentity(context)
+            privateKey = fresh.first
+            cert = fresh.second
+            signApk(unsignedBase, signedBase, privateKey, cert)
+        }
         val finalSignedSplits = signedSplits.mapIndexed { idx, unsignedSplit ->
             val signedSplit = File(workDir, "signed_split_$idx.apk")
             signApk(unsignedSplit, signedSplit, privateKey, cert)
@@ -1034,15 +1042,30 @@ internal object HomeApkSolidifier {
         cert: X509Certificate,
     ) {
         val signerConfig = ApkSigner.SignerConfig.Builder(KEY_ALIAS, privateKey, listOf(cert)).build()
-        ApkSigner.Builder(listOf(signerConfig))
-            .setInputApk(unsignedApk)
-            .setOutputApk(signedApk)
-            .setV1SigningEnabled(true)
-            .setV2SigningEnabled(true)
-            .setV3SigningEnabled(true)
-            .setMinSdkVersion(35)
-            .build()
-            .sign()
+        runCatching {
+            ApkSigner.Builder(listOf(signerConfig))
+                .setInputApk(unsignedApk)
+                .setOutputApk(signedApk)
+                .setV1SigningEnabled(true)
+                .setV2SigningEnabled(true)
+                .setV3SigningEnabled(true)
+                .setMinSdkVersion(35)
+                .build()
+                .sign()
+        }.recoverCatching {
+            ApkSigner.Builder(listOf(signerConfig))
+                .setInputApk(unsignedApk)
+                .setOutputApk(signedApk)
+                .setV1SigningEnabled(false)
+                .setV2SigningEnabled(true)
+                .setV3SigningEnabled(true)
+                .setMinSdkVersion(35)
+                .build()
+                .sign()
+        }.getOrElse { err ->
+            val root = generateSequence(err) { it.cause }.last()
+            throw IllegalStateException("${err.message} (${root.javaClass.simpleName}: ${root.message})", err)
+        }
     }
 
     private fun installPatchedApk(signedApk: File, signedSplits: List<File>) {
