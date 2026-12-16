@@ -26,6 +26,8 @@
 #include <unistd.h>
 #include <vector>
 
+void ensure_companion_libs_initialized();
+
 extern "C" {
 alignas(4) std::atomic<int32_t> folder_spacing_value{folder_spacing::kDisabledValue};
 [[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> home_icon_value{0};
@@ -1407,6 +1409,7 @@ void *worker(void *) {
     bool previous_native_dock = false;
     unsigned tick = 0;
     while (true) {
+        ensure_companion_libs_initialized();
         const auto snapshot = read_config();
         const auto &settings = snapshot.spacing;
         const auto &material = snapshot.material;
