@@ -26,8 +26,7 @@ target_include_directories(hyperchanger_folder PRIVATE ${CMAKE_CURRENT_SOURCE_DI
 target_compile_features(hyperchanger_folder PRIVATE cxx_std_20)
 target_compile_options(hyperchanger_folder PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
 target_link_options(hyperchanger_folder PRIVATE -Wl,-z,max-page-size=16384)
-find_package(shadowhook REQUIRED CONFIG)
-target_link_libraries(hyperchanger_folder PRIVATE android log dl shadowhook::shadowhook)
+target_link_libraries(hyperchanger_folder PRIVATE android log dl)
 
 add_library(hyperchanger_gallery SHARED
     gallery_entry.cpp

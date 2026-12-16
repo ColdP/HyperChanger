@@ -5,7 +5,6 @@
 #include <elf.h>
 #include <jni.h>
 #include <link.h>
-#include <shadowhook.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -33,6 +32,10 @@ struct NativeApiEntries { uint32_t version; Hook hook_func; Unhook unhook_func; 
 using NativeInitFn = Loaded (*)(const NativeApiEntries *);
 using DlopenFn = void *(*)(const char *, int);
 using AndroidDlopenExtFn = void *(*)(const char *, int, const void *);
+using ShadowhookDlInfoFn = void (*)(struct dl_phdr_info *, size_t, void *);
+using ShadowhookInitFn = int (*)(int, bool);
+using ShadowhookHookFuncAddrFn = void *(*)(void *, void *, void **);
+using ShadowhookRegisterDlInitCallbackFn = int (*)(ShadowhookDlInfoFn, ShadowhookDlInfoFn, void *);
 
 void start_folder_spacing();
 void refresh_home_effects_on_load();
@@ -55,6 +58,7 @@ std::mutex got_hook_mutex;
 
 DlopenFn orig_dlopen = nullptr;
 AndroidDlopenExtFn orig_android_dlopen_ext = nullptr;
+ShadowhookHookFuncAddrFn sh_hook_func_addr = nullptr;
 
 struct CompanionLib {
     const char *name;
@@ -328,8 +332,8 @@ int fallback_arm64_hook(void *target, void *replace, void **backup) {
 
 int standalone_hook_func(void *target, void *replace, void **backup) {
     if (target == nullptr || replace == nullptr || backup == nullptr) return -1;
-    if (shadowhook_ready.load(std::memory_order_acquire)) {
-        void *stub = shadowhook_hook_func_addr(target, replace, backup);
+    if (shadowhook_ready.load(std::memory_order_acquire) && sh_hook_func_addr != nullptr) {
+        void *stub = sh_hook_func_addr(target, replace, backup);
         if (stub != nullptr && *backup != nullptr) return 0;
     }
     return fallback_arm64_hook(target, replace, backup);
@@ -497,13 +501,33 @@ void on_dl_init_post(struct dl_phdr_info *info, size_t, void *) {
 
 void init_standalone_shadowhook() {
     if (standalone_initialized.exchange(true) || reveal_hook != nullptr) return;
-    const int init_ret = shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
-    if (init_ret == 0) {
-        shadowhook_ready.store(true, std::memory_order_release);
-        shadowhook_register_dl_init_callback(nullptr, on_dl_init_post, nullptr);
+    void *sh_handle = dlopen("libshadowhook.so", RTLD_NOW | RTLD_LOCAL);
+    if (sh_handle == nullptr) {
+        const std::string lib_dir = self_lib_dir();
+        if (!lib_dir.empty()) {
+            sh_handle = dlopen((lib_dir + "libshadowhook.so").c_str(), RTLD_NOW | RTLD_LOCAL);
+        }
+    }
+    if (sh_handle != nullptr) {
+        auto sh_init = reinterpret_cast<ShadowhookInitFn>(dlsym(sh_handle, "shadowhook_init"));
+        sh_hook_func_addr = reinterpret_cast<ShadowhookHookFuncAddrFn>(dlsym(sh_handle, "shadowhook_hook_func_addr"));
+        auto sh_reg_dl_init = reinterpret_cast<ShadowhookRegisterDlInitCallbackFn>(
+            dlsym(sh_handle, "shadowhook_register_dl_init_callback"));
+        if (sh_init != nullptr && sh_hook_func_addr != nullptr) {
+            const int init_ret = sh_init(1 /* SHADOWHOOK_MODE_UNIQUE */, false);
+            if (init_ret == 0) {
+                shadowhook_ready.store(true, std::memory_order_release);
+                if (sh_reg_dl_init != nullptr) {
+                    sh_reg_dl_init(nullptr, on_dl_init_post, nullptr);
+                }
+            } else {
+                __android_log_print(ANDROID_LOG_WARN, "HyperChangerFolder",
+                    "ShadowHook init returned %d, using ARM64 inline fallback", init_ret);
+            }
+        }
     } else {
         __android_log_print(ANDROID_LOG_WARN, "HyperChangerFolder",
-            "ShadowHook init returned %d, using ARM64 inline fallback", init_ret);
+            "libshadowhook.so unavailable (%s), using ARM64 inline fallback", dlerror());
     }
     entry_pid = getpid();
     reveal_hook = standalone_hook_func;
