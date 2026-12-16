@@ -58,6 +58,8 @@ internal object HomeApkSolidifier {
     private const val ENTRY_INIT_METHOD = "init"
     private const val FOLDER_LIB_NAME = "libhyperchanger_folder.so"
     private const val SHADOWHOOK_LIB_NAME = "libshadowhook.so"
+    private const val HYPERPATCH_LIB_NAME = "libhyperpatch.so"
+    private const val DOCK_LIB_NAME = "libhyperchanger_dock.so"
     private const val KEYSTORE_NAME = "home_solidifier.p12"
     private const val KEY_ALIAS = "hc_solidifier"
     private val KEYSTORE_PASS = "hyperchanger".toCharArray()
@@ -269,7 +271,9 @@ internal object HomeApkSolidifier {
                 name.startsWith("lib/arm64-v8a/") &&
                     name.endsWith(".so") &&
                     name != "lib/arm64-v8a/$FOLDER_LIB_NAME" &&
-                    name != "lib/arm64-v8a/$SHADOWHOOK_LIB_NAME"
+                    name != "lib/arm64-v8a/$SHADOWHOOK_LIB_NAME" &&
+                    name != "lib/arm64-v8a/$HYPERPATCH_LIB_NAME" &&
+                    name != "lib/arm64-v8a/$DOCK_LIB_NAME"
             }
     }
 
@@ -317,7 +321,7 @@ internal object HomeApkSolidifier {
         val revealEnabled = desktopAllowed && nativeDock.enabled && nativeDock.glass &&
             local.getBoolean(KEY_DOCK_ENTRY_ANIMATION, true)
         if (revealEnabled) {
-            assets["assets/hc_home/hyperdock-reveal-duration"] = "1".toByteArray()
+            assets["assets/hc_home/hyperdock-reveal-duration"] = "follow".toByteArray()
         }
 
         if (desktopAllowed && launchAnim.enabled) {
@@ -335,23 +339,25 @@ internal object HomeApkSolidifier {
     }
 
     private fun loadRequiredNativeLibs(context: Context): Map<String, ByteArray> {
-        val needed = listOf(FOLDER_LIB_NAME, SHADOWHOOK_LIB_NAME)
+        val required = listOf(FOLDER_LIB_NAME, SHADOWHOOK_LIB_NAME)
+        val optional = listOf(HYPERPATCH_LIB_NAME, DOCK_LIB_NAME)
+        val allLibs = required + optional
         val found = linkedMapOf<String, ByteArray>()
         val nativeDir = File(context.applicationInfo.nativeLibraryDir)
-        for (libName in needed) {
+        for (libName in allLibs) {
             val direct = File(nativeDir, libName)
             if (direct.isFile) {
                 found["lib/arm64-v8a/$libName"] = direct.readBytes()
             }
         }
-        if (found.size < needed.size) {
+        if (found.size < allLibs.size) {
             val candidateApks = buildList {
                 add(context.applicationInfo.sourceDir)
                 context.applicationInfo.splitSourceDirs?.let(::addAll)
             }.distinct()
             for (apkPath in candidateApks) {
                 ZipFile(apkPath).use { zip ->
-                    for (libName in needed) {
+                    for (libName in allLibs) {
                         val entryPath = "lib/arm64-v8a/$libName"
                         if (found.containsKey(entryPath)) continue
                         val entry = zip.getEntry(entryPath) ?: continue
@@ -360,7 +366,7 @@ internal object HomeApkSolidifier {
                 }
             }
         }
-        for (libName in needed) {
+        for (libName in required) {
             check(found.containsKey("lib/arm64-v8a/$libName")) {
                 "Missing required native library $libName in HyperChanger APK"
             }
@@ -440,7 +446,7 @@ internal object HomeApkSolidifier {
                             countingOut = countingOut,
                             name = name,
                             data = bytes,
-                            stored = false,
+                            stored = true,
                             alignment = 4,
                         )
                     }
