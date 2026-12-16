@@ -49,7 +49,8 @@ std::atomic<bool> standalone_initialized{false};
 std::atomic<bool> solidified_mode{false};
 std::atomic<bool> shadowhook_ready{false};
 std::atomic<bool> assets_seeded{false};
-std::mutex companion_mutex;
+std::recursive_mutex companion_mutex;
+std::atomic<bool> companion_init_active{false};
 std::mutex got_hook_mutex;
 
 DlopenFn orig_dlopen = nullptr;
@@ -172,7 +173,6 @@ void start_in_child() {
         start_folder_spacing();
         start_dock_native_reveal(reveal_hook);
         start_home_launch_tilt(reveal_hook);
-        ensure_companion_libs_initialized();
     }
 }
 
@@ -187,8 +187,9 @@ int property_get(const char *name, char *value) {
 }
 
 void notify_companion_libs_loaded(const char *name, void *handle) {
+    if (companion_init_active.load(std::memory_order_acquire)) return;
     ensure_companion_libs_initialized();
-    std::lock_guard<std::mutex> lock(companion_mutex);
+    std::lock_guard<std::recursive_mutex> lock(companion_mutex);
     for (auto &lib : companion_libs) {
         if (lib.initialized && lib.on_loaded != nullptr) {
             lib.on_loaded(name, handle);
@@ -379,7 +380,18 @@ void patch_got_rela_table(uintptr_t bias, const Elf64_Rela *relas, size_t byte_s
         const uint32_t type = ELF64_R_TYPE(r.r_info);
         if (type != R_AARCH64_JUMP_SLOT && type != R_AARCH64_GLOB_DAT) continue;
         const uint32_t sym_idx = ELF64_R_SYM(r.r_info);
-        const char *sym_name = strtab + symtab[sym_idx].st_name;
+        if (sym_idx == 0) continue;
+        Elf64_Sym sym{};
+        if (!nhk::safe_read(reinterpret_cast<uintptr_t>(&symtab[sym_idx]),
+                            std::as_writable_bytes(std::span(&sym, 1)))) {
+            continue;
+        }
+        char sym_name[32]{};
+        if (!nhk::safe_read(reinterpret_cast<uintptr_t>(strtab) + sym.st_name,
+                            std::as_writable_bytes(std::span(sym_name, sizeof(sym_name) - 1)))) {
+            continue;
+        }
+        sym_name[sizeof(sym_name) - 1] = '\0';
         void *expected = nullptr;
         void *replacement = nullptr;
         if (std::strcmp(sym_name, "dlopen") == 0 && orig_dlopen != nullptr) {
@@ -404,13 +416,19 @@ void patch_got_rela_table(uintptr_t bias, const Elf64_Rela *relas, size_t byte_s
 int got_hook_phdr_cb(struct dl_phdr_info *info, size_t, void *) {
     if (info == nullptr || info->dlpi_name == nullptr || info->dlpi_name[0] == '\0') return 0;
     const std::string_view name(info->dlpi_name);
-    if (name.starts_with("/system/") || name.starts_with("/apex/") || name.starts_with("/vendor/")
+    if (name.starts_with("/system/") || name.starts_with("/system_ext/")
+        || name.starts_with("/apex/") || name.starts_with("/vendor/")
         || name.starts_with("/odm/") || name.starts_with("/product/")
+        || name.starts_with("[")
         || name.find("libhyperchanger_") != std::string_view::npos
         || name.find("libshadowhook") != std::string_view::npos
         || name.find("libhyperpatch") != std::string_view::npos) {
         return 0;
     }
+    const bool is_target = name.find("com.miui.home") != std::string_view::npos
+        || name.ends_with("libapp_launcher.so")
+        || name.ends_with("libflutter.so");
+    if (!is_target) return 0;
     const Elf64_Dyn *dyn = nullptr;
     for (Elf64_Half i = 0; i < info->dlpi_phnum; ++i) {
         if (info->dlpi_phdr[i].p_type == PT_DYNAMIC) {
@@ -465,6 +483,12 @@ void install_got_dlopen_hooks() {
 
 void on_dl_init_post(struct dl_phdr_info *info, size_t, void *) {
     if (info == nullptr || info->dlpi_name == nullptr || info->dlpi_name[0] == '\0') return;
+    const std::string_view name(info->dlpi_name);
+    if (name.find("libhyperchanger_") != std::string_view::npos
+        || name.find("libhyperpatch") != std::string_view::npos
+        || name.find("libshadowhook") != std::string_view::npos) {
+        return;
+    }
     void *handle = orig_dlopen != nullptr
         ? orig_dlopen(info->dlpi_name, RTLD_NOLOAD)
         : dlopen(info->dlpi_name, RTLD_NOLOAD);
@@ -520,8 +544,13 @@ void init_standalone_shadowhook() {
 void ensure_companion_libs_initialized() {
     if (!solidified_mode.load(std::memory_order_acquire)) return;
     if (getuid() < 10000 || !launcher() || !hc_native_features_allowed()) return;
+    if (companion_init_active.exchange(true, std::memory_order_acq_rel)) return;
+    struct Guard {
+        std::atomic<bool> &flag;
+        ~Guard() { flag.store(false, std::memory_order_release); }
+    } guard{companion_init_active};
 
-    std::lock_guard<std::mutex> lock(companion_mutex);
+    std::lock_guard<std::recursive_mutex> lock(companion_mutex);
     const std::string lib_dir = self_lib_dir();
     const NativeApiEntries entries{1, standalone_hook_func, standalone_unhook_func};
 

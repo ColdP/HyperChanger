@@ -582,7 +582,7 @@ internal object HomeApkSolidifier {
                             countingOut = countingOut,
                             name = name,
                             data = bytes,
-                            stored = false,
+                            stored = true,
                             alignment = 4,
                         )
                     }
