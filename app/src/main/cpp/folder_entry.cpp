@@ -27,8 +27,6 @@ void start_home_launch_tilt(Hook);
 namespace {
 void (*original_name)(const char *) = nullptr;
 int (*original_property)(const char *, char *) = nullptr;
-void *(*original_dlopen)(const char *, int) = nullptr;
-void *(*original_android_dlopen_ext)(const char *, int, const void *) = nullptr;
 pid_t entry_pid = 0;
 Hook reveal_hook = nullptr;
 std::atomic<bool> standalone_initialized{false};
@@ -88,36 +86,17 @@ void loaded(const char *name, void *handle) {
     }
 }
 
-void *hooked_dlopen(const char *filename, int flags) {
-    void *handle = original_dlopen != nullptr ? original_dlopen(filename, flags) : nullptr;
-    if (handle != nullptr && filename != nullptr) {
-        loaded(filename, handle);
-    }
-    return handle;
-}
-
-void *hooked_android_dlopen_ext(const char *filename, int flags, const void *extinfo) {
-    void *handle = original_android_dlopen_ext != nullptr
-        ? original_android_dlopen_ext(filename, flags, extinfo)
-        : nullptr;
-    if (handle != nullptr && filename != nullptr) {
-        loaded(filename, handle);
-    }
-    return handle;
-}
-
-// Single-instruction ARM64 B-island fallback when ShadowHook cannot initialize or hook
-// on newer Android linker/runtime builds. Preserves BTI C / PACIASP landing pads.
+// Single-instruction ARM64 B-island fallback when ShadowHook cannot initialize or hook.
+// Only skips BTI C (which does not sign LR); never skips PACIASP so LR signing stays intact.
 int fallback_arm64_hook(void *target, void *replace, void **backup) {
     if (target == nullptr || replace == nullptr || backup == nullptr) return -1;
     uintptr_t patch_addr = reinterpret_cast<uintptr_t>(target);
     uint32_t insn = *reinterpret_cast<const uint32_t *>(patch_addr);
-    if (insn == 0xd503245fU || insn == 0xd503233fU) { // bti c / paciasp
+    if (insn == 0xd503245fU) { // bti c
         patch_addr += 4;
         insn = *reinterpret_cast<const uint32_t *>(patch_addr);
     }
 
-    // Refuse PC-relative instructions we do not relocate here (except ADRP and B/BL).
     const bool is_adrp = (insn & 0x9f000000U) == 0x90000000U;
     const bool is_adr = (insn & 0x9f000000U) == 0x10000000U;
     const bool is_b_bl = (insn & 0x7c000000U) == 0x14000000U;
@@ -155,15 +134,13 @@ int fallback_arm64_hook(void *target, void *replace, void **backup) {
     if (island_page == MAP_FAILED) return -1;
 
     auto *code = static_cast<uint32_t *>(island_page);
-    // [0..3]: detour -> LDR X16, #8; BR X16; .quad replace
     const uintptr_t detour_addr = reinterpret_cast<uintptr_t>(&code[0]);
     const uintptr_t replace_addr = reinterpret_cast<uintptr_t>(replace);
-    code[0] = 0x58000050U;
-    code[1] = 0xd61f0200U;
+    code[0] = 0x58000050U; // LDR X16, [PC+8]
+    code[1] = 0xd61f0200U; // BR X16
     code[2] = static_cast<uint32_t>(replace_addr);
     code[3] = static_cast<uint32_t>(replace_addr >> 32);
 
-    // [4..]: trampoline
     size_t t_idx = 4;
     void *trampoline_addr = &code[t_idx];
     if (is_adrp) {
@@ -174,7 +151,6 @@ int fallback_arm64_hook(void *target, void *replace, void **backup) {
         if (imm & (1LL << 20)) imm -= (1LL << 21);
         const uintptr_t target_page = static_cast<uintptr_t>(
             static_cast<int64_t>(patch_addr & ~0xfffULL) + (imm << 12));
-        // MOVZ + MOVK + MOVK into rd (or LDR Xd, #8 + B +12)
         code[t_idx++] = 0x58000040U | rd; // LDR Xd, [PC+8]
         code[t_idx++] = 0x14000003U;      // B +12
         code[t_idx++] = static_cast<uint32_t>(target_page);
@@ -186,7 +162,7 @@ int fallback_arm64_hook(void *target, void *replace, void **backup) {
             static_cast<int64_t>(patch_addr) + (imm << 2));
         const bool link = (insn & 0x80000000U) != 0;
         code[t_idx++] = 0x58000050U; // LDR X16, [PC+8]
-        code[t_idx++] = link ? 0xd63f0200U : 0xd61f0200U; // BLR X16 / BR X16
+        code[t_idx++] = link ? 0xd63f0200U : 0xd61f0200U;
         code[t_idx++] = static_cast<uint32_t>(branch_dst);
         code[t_idx++] = static_cast<uint32_t>(branch_dst >> 32);
     } else {
@@ -249,20 +225,6 @@ void init_standalone_shadowhook() {
     entry_pid = getpid();
     reveal_hook = standalone_hook_func;
     initialize_widget_backend(standalone_hook_func);
-
-    // Hook dlopen / android_dlopen_ext directly so libapp.so is patched synchronously
-    // on load even if ShadowHook's linker dl_init callback does not fire.
-    void *sym_dlopen = dlsym(RTLD_DEFAULT, "dlopen");
-    if (sym_dlopen != nullptr) {
-        standalone_hook_func(sym_dlopen, reinterpret_cast<void *>(hooked_dlopen),
-                             reinterpret_cast<void **>(&original_dlopen));
-    }
-    void *sym_android_dlopen = dlsym(RTLD_DEFAULT, "android_dlopen_ext");
-    if (sym_android_dlopen != nullptr) {
-        standalone_hook_func(sym_android_dlopen, reinterpret_cast<void *>(hooked_android_dlopen_ext),
-                             reinterpret_cast<void **>(&original_android_dlopen_ext));
-    }
-
     __android_log_print(ANDROID_LOG_INFO, "HyperChangerFolder",
         "Standalone entry pid=%d uid=%d sh_ready=%d", entry_pid, getuid(), shadowhook_ready.load());
     start_in_child();
