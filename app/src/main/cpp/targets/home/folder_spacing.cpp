@@ -26,6 +26,8 @@
 #include <unistd.h>
 #include <vector>
 
+void ensure_companion_libs_initialized();
+
 extern "C" {
 alignas(4) std::atomic<int32_t> folder_spacing_value{folder_spacing::kDisabledValue};
 [[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> home_icon_value{0};
@@ -1407,6 +1409,7 @@ void *worker(void *) {
     bool previous_native_dock = false;
     unsigned tick = 0;
     while (true) {
+        ensure_companion_libs_initialized();
         const auto snapshot = read_config();
         const auto &settings = snapshot.spacing;
         const auto &material = snapshot.material;
@@ -1452,8 +1455,12 @@ void *worker(void *) {
             update_effects(mappings, material, snapshot.multi_split, tick);
         }
         ++tick;
-        usleep((settings.enabled && slots.empty()) || (snapshot.multi_split.enabled && native_gates.empty())
-            || tick < 40 ? 50000 : 500000);
+        const bool waiting_for_app = effect_slots.empty() && native_gates.empty()
+            && folder_fullscreen_blur_gates.empty() && folder_edge_blur_gates.empty();
+        const useconds_t delay = (waiting_for_app && tick < 200) ? 2000
+            : ((settings.enabled && slots.empty()) || (snapshot.multi_split.enabled && native_gates.empty())
+                || tick < 40 ? 50000 : 500000);
+        usleep(delay);
     }
     return nullptr;
 }

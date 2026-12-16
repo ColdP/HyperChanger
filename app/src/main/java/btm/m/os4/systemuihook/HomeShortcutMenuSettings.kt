@@ -144,7 +144,7 @@ internal fun HomeShortcutMenuPage(back: () -> Unit, changed: () -> Unit) {
                         selectedIndex = state.material,
                         onSelectedIndexChange = { v -> save { it.copy(material = v) } },
                     )
-                    HomeGlassVisibility(state.material == 1) {
+                    AnimatedVisibility(state.material == 1) {
                         Column {
                             OverlayDropdownPreference(
                                 title = tr("柔光玻璃参数来源", "柔光玻璃参数来源"),
@@ -153,7 +153,7 @@ internal fun HomeShortcutMenuPage(back: () -> Unit, changed: () -> Unit) {
                                 selectedIndex = state.source,
                                 onSelectedIndexChange = { v -> save { it.copy(source = v) } },
                             )
-                            HomeGlassVisibility(state.source == 2) {
+                            AnimatedVisibility(state.source == 2) {
                                 SoftGlassMaterialSliders(state.glass, includeBackdrop = false) { transform ->
                                     save { it.copy(glass = transform(it.glass)) }
                                 }

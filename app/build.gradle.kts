@@ -65,6 +65,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        prefab = true
     }
 
     packaging {
@@ -110,6 +111,9 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
     implementation("org.luckypray:dexkit:2.2.0")
+    implementation("com.bytedance.android:shadowhook:2.0.1")
+    implementation("com.android.tools.smali:smali-dexlib2:3.0.9")
+    implementation("com.android.tools.build:apksig:8.7.3")
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
     implementation("io.github.proify.lyricon:subscriber:0.1.70")
     implementation("com.mocharealm.accompanist:lyrics-core:0.4.7")

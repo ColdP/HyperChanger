@@ -1154,19 +1154,22 @@ class HyperSystemUiModule : XposedModule() {
             return
         }
         if (param.packageName == "com.miui.home") {
-            runCatching {
-                HomeLaunchAnimationHook.installLauncherTapTracker(this, param.defaultClassLoader)
-            }.onFailure { error ->
-                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install launcher tap tracker", error)
+            val solidified = HomeApkSolidifier.isHomeSolidified(param.applicationInfo.sourceDir)
+            if (!solidified) {
+                runCatching {
+                    HomeLaunchAnimationHook.installLauncherTapTracker(this, param.defaultClassLoader)
+                }.onFailure { error ->
+                    btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install launcher tap tracker", error)
+                }
             }
             runCatching {
                 val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
                 syncHomeRecentsNativeConfig(
                     param, readHomeRecentsSettings(preferences), readHomeFolderSettings(preferences), readHomeMaterialSettings(preferences), readHomeNativeDockSettings(preferences), readHomeMultiSplitSettings(preferences), resolveHomeGlassNativeSettings(preferences), readWidgetSettings(preferences),
                     folderViewport = readHomeFolderViewport(preferences),
+                    launchAnimation = readHomeLaunchAnimationSettings(preferences),
                     appearance = readHomeAppearance(preferences),
                     menu = resolveShortcutMenu(preferences),
-                    launchAnimation = readHomeLaunchAnimationSettings(preferences),
                 )
             }.onFailure { error ->
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not sync native desktop recents config", error)
@@ -1279,12 +1282,6 @@ class HyperSystemUiModule : XposedModule() {
             runCatching {
                 SuperXiaoAiWindowHook.install(this, param.defaultClassLoader, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
             }.onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install Super XiaoAI floating window hooks", error) }
-            return
-        }
-        if (param.packageName == SOGOU_IME_XIAOMI_PACKAGE) {
-            runCatching {
-                othersHooks.installSogouImeXiaomiHooks(param, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
-            }.onFailure { error -> HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install Sogou IME Xiaomi hooks", error) }
             return
         }
         if (param.packageName !in SYSTEM_UI_TARGETS) return

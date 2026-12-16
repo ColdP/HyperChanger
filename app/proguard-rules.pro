@@ -15,3 +15,6 @@
 
 # Root app_process starts this read-only preview helper by its binary name.
 -keep class btm.m.os4.systemuihook.CcPreviewMediaRoot { *; }
+
+# Standalone injected entry for solidified com.miui.home APK.
+-keep class btm.m.os4.hyperpatch.HomeSolidifierEntry { *; }
