@@ -20,7 +20,9 @@
 #include <string_view>
 #include <vector>
 #include "module_safety.h"
+#include <span>
 #include "nativehook/got_hook_backend.h"
+#include "nativehook/memory_io.h"
 #include "nativehook/native_image.h"
 #include "targets/home/widgets/widget_capabilities.h"
 
