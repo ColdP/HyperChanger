@@ -61,16 +61,74 @@ AndroidDlopenExtFn orig_android_dlopen_ext = nullptr;
 ShadowhookHookFuncAddrFn sh_hook_func_addr = nullptr;
 
 struct CompanionLib {
-    const char *name;
+    std::string name;
     void *handle;
     Loaded on_loaded;
     bool initialized;
 };
 
-std::array<CompanionLib, 2> companion_libs{{
-    {"libhyperpatch.so", nullptr, nullptr, false},
-    {"libhyperchanger_dock.so", nullptr, nullptr, false},
-}};
+std::vector<CompanionLib> companion_libs;
+bool companion_libs_discovered = false;
+
+std::string find_solidified_apk_path() {
+    std::ifstream maps("/proc/self/maps");
+    const auto entries = nhk::parse_file_mappings(maps);
+    for (const auto &entry : entries) {
+        const std::string_view stripped = nhk::strip_deleted(entry.path);
+        if (!stripped.ends_with(".apk")) continue;
+        if (stripped.find("/com.miui.home") == std::string_view::npos) continue;
+        const std::string candidate(stripped);
+        if (nhk::zip_stored_entry(candidate, "assets/hc_home/solidified").has_value()
+            || nhk::zip_stored_entry(candidate, "assets/hc_home/hyperpatch.bin").has_value()) {
+            return candidate;
+        }
+    }
+    return {};
+}
+
+std::vector<std::string> read_manifest_lines(const std::string &apk_path, const char *entry_name) {
+    std::vector<std::string> out;
+    if (apk_path.empty()) return out;
+    const auto span_opt = nhk::zip_stored_entry(apk_path, entry_name);
+    if (!span_opt || span_opt->second == 0 || span_opt->second > 64U * 1024U) return out;
+    std::ifstream apk_file(apk_path, std::ios::binary);
+    if (!apk_file) return out;
+    std::string buf(static_cast<size_t>(span_opt->second), '\0');
+    apk_file.seekg(static_cast<std::streamoff>(span_opt->first));
+    apk_file.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+    if (apk_file.gcount() != static_cast<std::streamsize>(buf.size())) return out;
+    size_t pos = 0;
+    while (pos < buf.size()) {
+        size_t end = buf.find('\n', pos);
+        if (end == std::string::npos) end = buf.size();
+        std::string line = buf.substr(pos, end - pos);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+            line.pop_back();
+        }
+        size_t start = 0;
+        while (start < line.size() && (line[start] == ' ' || line[start] == '\t')) ++start;
+        if (start > 0) line.erase(0, start);
+        if (!line.empty() && line.find('/') == std::string::npos && line.find("..") == std::string::npos) {
+            out.push_back(std::move(line));
+        }
+        pos = end + 1;
+    }
+    return out;
+}
+
+void discover_companion_libs_locked() {
+    if (companion_libs_discovered) return;
+    companion_libs_discovered = true;
+    const std::string apk_path = find_solidified_apk_path();
+    auto names = read_manifest_lines(apk_path, "assets/hc_home/companion_libs.list");
+    if (names.empty()) {
+        names = {"libhyperpatch.so", "libhyperchanger_dock.so"};
+    }
+    for (const auto &n : names) {
+        if (!n.ends_with(".so") || n == "libhyperchanger_folder.so" || n == "libshadowhook.so") continue;
+        companion_libs.push_back({n, nullptr, nullptr, false});
+    }
+}
 
 bool launcher() {
     char name[128]{};
@@ -102,38 +160,37 @@ void seed_solidified_assets_if_missing() {
     if (assets_seeded.exchange(true, std::memory_order_acq_rel)) return;
 
     const std::string files_dir = "/data/user/" + std::to_string(getuid() / 100000) + "/com.miui.home/files";
-    const std::string probe_path = files_dir + "/hyperpatch.bin";
-    if (access(probe_path.c_str(), F_OK) == 0) return;
-
-    std::ifstream maps("/proc/self/maps");
-    const auto entries = nhk::parse_file_mappings(maps);
-    std::string apk_path;
-    for (const auto &entry : entries) {
-        const std::string_view stripped = nhk::strip_deleted(entry.path);
-        if (!stripped.ends_with(".apk")) continue;
-        if (stripped.find("/com.miui.home") == std::string_view::npos) continue;
-        const std::string candidate(stripped);
-        if (nhk::zip_stored_entry(candidate, "assets/hc_home/hyperpatch.bin").has_value()) {
-            apk_path = candidate;
-            break;
-        }
-    }
+    const std::string apk_path = find_solidified_apk_path();
     if (apk_path.empty()) {
         assets_seeded.store(false, std::memory_order_release);
         return;
     }
 
+    auto config_names = read_manifest_lines(apk_path, "assets/hc_home/config_files.list");
+    if (config_names.empty()) {
+        config_names = {
+            "hyperpatch.bin",
+            "hyperchanger-safety",
+            "hyperdock-reveal-duration",
+            "hyperchanger-launch-tilt",
+        };
+    }
+
+    bool any_missing = false;
+    for (const auto &name : config_names) {
+        const std::string dst = files_dir + "/" + name;
+        if (access(dst.c_str(), F_OK) != 0) {
+            any_missing = true;
+            break;
+        }
+    }
+    if (!any_missing) return;
+
     mkdir(files_dir.c_str(), 0700);
     std::ifstream apk_file(apk_path, std::ios::binary);
     if (!apk_file) return;
 
-    static constexpr const char *kConfigNames[] = {
-        "hyperpatch.bin",
-        "hyperchanger-safety",
-        "hyperdock-reveal-duration",
-        "hyperchanger-launch-tilt",
-    };
-    for (const char *name : kConfigNames) {
+    for (const auto &name : config_names) {
         const std::string dst = files_dir + "/" + name;
         if (access(dst.c_str(), F_OK) == 0) continue;
         const std::string zip_entry = std::string("assets/hc_home/") + name;
@@ -575,6 +632,7 @@ void ensure_companion_libs_initialized() {
     } guard{companion_init_active};
 
     std::lock_guard<std::recursive_mutex> lock(companion_mutex);
+    discover_companion_libs_locked();
     const std::string lib_dir = self_lib_dir();
     const NativeApiEntries entries{1, standalone_hook_func, standalone_unhook_func};
 
@@ -582,7 +640,7 @@ void ensure_companion_libs_initialized() {
         if (lib.initialized) continue;
         DlopenFn do_dlopen = orig_dlopen != nullptr ? orig_dlopen : dlopen;
         if (lib.handle == nullptr) {
-            lib.handle = do_dlopen(lib.name, RTLD_NOW | RTLD_LOCAL);
+            lib.handle = do_dlopen(lib.name.c_str(), RTLD_NOW | RTLD_LOCAL);
             if (lib.handle == nullptr && !lib_dir.empty()) {
                 const std::string full_path = lib_dir + lib.name;
                 lib.handle = do_dlopen(full_path.c_str(), RTLD_NOW | RTLD_LOCAL);
@@ -595,7 +653,7 @@ void ensure_companion_libs_initialized() {
             lib.on_loaded = init_fn(&entries);
             __android_log_print(ANDROID_LOG_INFO, "HyperChangerFolder",
                 "Initialized companion native lib %s (on_loaded=%p)",
-                lib.name, reinterpret_cast<void *>(lib.on_loaded));
+                lib.name.c_str(), reinterpret_cast<void *>(lib.on_loaded));
             if (lib.on_loaded != nullptr) {
                 void *app_handle = do_dlopen("libapp.so", RTLD_NOLOAD);
                 if (app_handle != nullptr) lib.on_loaded("libapp.so", app_handle);
