@@ -353,13 +353,11 @@ internal object HomeApkSolidifier {
             .filter { it.startsWith("assets/hc_home/") && it != SOLIDIFIED_MARKER_ASSET }
             .map { it.removePrefix("assets/hc_home/") }
         if (configNames.isNotEmpty()) {
-            assets[CONFIG_FILES_ASSET] = configNames.joinToString("
-").toByteArray()
+            assets[CONFIG_FILES_ASSET] = configNames.joinToString("\n").toByteArray()
         }
         val companionLibs = discoverCompanionNativeLibs(context)
         if (companionLibs.isNotEmpty()) {
-            assets[COMPANION_LIBS_ASSET] = companionLibs.joinToString("
-").toByteArray()
+            assets[COMPANION_LIBS_ASSET] = companionLibs.joinToString("\n").toByteArray()
         }
         return assets
     }
