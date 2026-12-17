@@ -266,7 +266,19 @@ Images images() {
 }
 
 bool install(const Images &image) {
-    if (!image.engine || !image.bridge || !image.dart || !image.profile) return false;
+    if (!image.engine || !image.bridge || !image.dart || !image.profile) {
+        static bool missing_logged = false;
+        if (!missing_logged && (image.engine || image.bridge || image.dart)) {
+            __android_log_print(ANDROID_LOG_WARN, kTag,
+                "reveal waiting for images: engine=%p bridge=%p dart=%p profile=%p",
+                reinterpret_cast<void *>(image.engine),
+                reinterpret_cast<void *>(image.bridge),
+                reinterpret_cast<void *>(image.dart),
+                static_cast<const void *>(image.profile));
+            missing_logged = true;
+        }
+        return false;
+    }
     const dock_reveal::EngineProfile *engine = nullptr;
     for (const auto &profile : dock_reveal::kEngineProfiles)
         if (build_id(image.engine, profile.build)) { engine = &profile; break; }

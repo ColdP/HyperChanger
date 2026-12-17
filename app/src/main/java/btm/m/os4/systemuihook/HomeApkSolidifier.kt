@@ -60,6 +60,10 @@ internal object HomeApkSolidifier {
     private const val SHADOWHOOK_LIB_NAME = "libshadowhook.so"
     private const val HYPERPATCH_LIB_NAME = "libhyperpatch.so"
     private const val DOCK_LIB_NAME = "libhyperchanger_dock.so"
+    private const val NATIVE_INIT_LIST_ENTRY = "META-INF/xposed/native_init.list"
+    private const val COMPANION_LIBS_ASSET = "assets/hc_home/companion_libs.list"
+    private const val CONFIG_FILES_ASSET = "assets/hc_home/config_files.list"
+    private val NON_HOME_NATIVE_LIBS = setOf("libhyperchanger_gallery.so", "libhyperchanger_clockfont.so")
     private const val KEYSTORE_NAME = "home_solidifier.p12"
     private const val KEY_ALIAS = "hc_solidifier"
     private val KEYSTORE_PASS = "hyperchanger".toCharArray()
@@ -281,7 +285,9 @@ internal object HomeApkSolidifier {
                     name != "lib/arm64-v8a/$FOLDER_LIB_NAME" &&
                     name != "lib/arm64-v8a/$SHADOWHOOK_LIB_NAME" &&
                     name != "lib/arm64-v8a/$HYPERPATCH_LIB_NAME" &&
-                    name != "lib/arm64-v8a/$DOCK_LIB_NAME"
+                    name != "lib/arm64-v8a/$DOCK_LIB_NAME" &&
+                    !name.startsWith("lib/arm64-v8a/libhyperchanger_") &&
+                    !name.startsWith("lib/arm64-v8a/libhyperpatch")
             }
     }
 
@@ -343,12 +349,42 @@ internal object HomeApkSolidifier {
                 assets["assets/hc_home/hyperchanger-launch-tilt"] = payload.toByteArray()
             }
         }
+        val configNames = assets.keys
+            .filter { it.startsWith("assets/hc_home/") && it != SOLIDIFIED_MARKER_ASSET }
+            .map { it.removePrefix("assets/hc_home/") }
+        if (configNames.isNotEmpty()) {
+            assets[CONFIG_FILES_ASSET] = configNames.joinToString("
+").toByteArray()
+        }
+        val companionLibs = discoverCompanionNativeLibs(context)
+        if (companionLibs.isNotEmpty()) {
+            assets[COMPANION_LIBS_ASSET] = companionLibs.joinToString("
+").toByteArray()
+        }
         return assets
+    }
+
+    private fun discoverCompanionNativeLibs(context: Context): List<String> {
+        val discovered = linkedSetOf<String>()
+        runCatching {
+            ZipFile(context.applicationInfo.sourceDir).use { zip ->
+                val entry = zip.getEntry(NATIVE_INIT_LIST_ENTRY) ?: return@use
+                zip.getInputStream(entry).bufferedReader().useLines { lines ->
+                    lines.map { it.trim() }
+                        .filter { it.isNotEmpty() && it.endsWith(".so") }
+                        .filter { it != FOLDER_LIB_NAME && it != SHADOWHOOK_LIB_NAME && it !in NON_HOME_NATIVE_LIBS }
+                        .forEach(discovered::add)
+                }
+            }
+        }
+        discovered.add(HYPERPATCH_LIB_NAME)
+        discovered.add(DOCK_LIB_NAME)
+        return discovered.toList()
     }
 
     private fun loadRequiredNativeLibs(context: Context): Map<String, ByteArray> {
         val required = listOf(FOLDER_LIB_NAME, SHADOWHOOK_LIB_NAME)
-        val optional = listOf(HYPERPATCH_LIB_NAME, DOCK_LIB_NAME)
+        val optional = discoverCompanionNativeLibs(context)
         val allLibs = required + optional
         val found = linkedMapOf<String, ByteArray>()
         val nativeDir = File(context.applicationInfo.nativeLibraryDir)
@@ -1046,7 +1082,7 @@ internal object HomeApkSolidifier {
             ApkSigner.Builder(listOf(signerConfig))
                 .setInputApk(unsignedApk)
                 .setOutputApk(signedApk)
-                .setV1SigningEnabled(true)
+                .setV1SigningEnabled(false)
                 .setV2SigningEnabled(true)
                 .setV3SigningEnabled(true)
                 .setMinSdkVersion(35)
