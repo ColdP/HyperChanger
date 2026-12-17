@@ -22,16 +22,16 @@ Thank you for contributing to HyperChanger. These guidelines keep changes review
 
 ## Development Setup
 
-- Android Studio Narwhal (2025.1) or later
-- JDK 17+
-- Android SDK 37
-- A compatible test device or emulator where applicable
-
-Open the project in Android Studio, allow Gradle sync to complete, and verify your change with:
+Follow [Build from source](README_en.md#build-from-source) for the current toolchain and
+NDK installation path. Use JDK 21 to match the [Android CI workflow](.github/workflows/android.yml).
+Set up the pinned NDK before syncing in Android Studio or building from the command line:
 
 ```bash
-./gradlew assembleDebug
+./gradlew :app:assembleDebug
 ```
+
+Use a compatible device or emulator to verify behavior where applicable. The debug build
+only verifies compilation and packaging; it does not exercise runtime hooks.
 
 ## Making Changes
 

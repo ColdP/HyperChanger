@@ -22,16 +22,16 @@ HyperChanger 的贡献内容采用 Apache License 2.0。提交贡献即表示你
 
 ## 开发环境
 
-- Android Studio Narwhal（2025.1）或更高版本
-- JDK 17+
-- Android SDK 37
-- 适用时，准备兼容的真机或模拟器
-
-在 Android Studio 中打开项目，等待 Gradle 同步完成，然后执行以下命令验证改动：
+请参考[从源码构建](README.md#从源码构建)中的当前工具链要求和 NDK 安装路径。
+使用 JDK 21，与 [Android CI 工作流](.github/workflows/android.yml)保持一致。
+在 Android Studio 同步项目或通过命令行构建前，先按要求配置指定版本的 NDK：
 
 ```bash
-./gradlew assembleDebug
+./gradlew :app:assembleDebug
 ```
+
+如有需要，请用兼容的真机或模拟器验证实际行为。调试构建只能检查编译和打包，
+不能验证运行时 Hook。
 
 ## 修改规范
 
