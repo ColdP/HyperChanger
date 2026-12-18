@@ -1,6 +1,17 @@
 const MIN_BODY_LENGTH = 60;
 const COMMENT_MARKER = '<!-- hyperchanger-invalid-report -->';
 
+function isCompletedFeatureRequest(issue) {
+  if (!issue.title?.startsWith('[New Features]:')) return false;
+  // Match both required fields in Request-new-features.yml, not just its title prefix.
+  const content = (issue.body || '').replace(/<!--.*?-->/gs, '').trim();
+  const fields = content.match(/^### 新功能名称[ \t]*\r?\n(.*?)\r?\n### 大致效果描述[ \t]*\r?\n([\s\S]*)$/su);
+  return fields !== null && fields.slice(1).every((field) => {
+    const value = field.trim();
+    return value !== '' && value.toLowerCase() !== '_no response_';
+  });
+}
+
 function validateReport(body = '') {
   const content = (body || '').replace(/<!--.*?-->/gs, '');
   // GitHub-hosted log files and image attachments count; external links do not.
@@ -72,6 +83,10 @@ async function triageIssue({ github, context, core }) {
   // Edited/reopened events may queue; always validate the current body and state.
   const { data: issue } = await github.rest.issues.get(target);
   if (issue.pull_request || issue.state !== 'open') return;
+  if (isCompletedFeatureRequest(issue)) {
+    core.info(`Issue #${issue.number} is a feature request; bug report validation does not apply.`);
+    return;
+  }
   const reasons = validateReport(issue.body);
   if (reasons.length === 0) {
     core.info(`Issue #${issue.number} passed validation.`);
