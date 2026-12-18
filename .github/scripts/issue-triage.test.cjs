@@ -6,13 +6,13 @@ const attachment = '[LSPosed.log](https://github.com/user-attachments/files/1234
 const details = '打开控制中心后点击音乐卡片，返回桌面再次打开时出现界面闪烁，连续操作三次均可复现。预期音乐封面正常显示，实际显示为空白；关闭其他模块后仍然发生，重启应用也无法恢复。';
 const validBody = `### 设备型号\nXiaomi 14\n### HyperOS 具体版本\nOS2.0.2.0.VNCCNXM\n### LSPosed 框架版本与日志\nLSPosed 1.10.0\n日志：java.lang.IllegalStateException\n### 问题描述\n${details}\n### 上传日志或相关文件\n${attachment}`;
 
-function mockRun({ body = validBody, state = 'open', comments = [], labelExists = true, labelRace = false, pullRequest = false } = {}) {
+function mockRun({ body = validBody, title = '[Bug]: 界面闪烁', state = 'open', comments = [], labelExists = true, labelRace = false, pullRequest = false } = {}) {
   const calls = [];
   let labelReads = 0;
   const issues = {
     get: async (args) => {
       calls.push(['get', args]);
-      return { data: { number: 42, state, body, ...(pullRequest ? { pull_request: {} } : {}) } };
+      return { data: { number: 42, title, state, body, ...(pullRequest ? { pull_request: {} } : {}) } };
     },
     getLabel: async (args) => {
       calls.push(['getLabel', args]);
@@ -107,6 +107,32 @@ test('valid latest body causes no moderation writes', async () => {
   const run = mockRun();
   await triageIssue(run);
   assert.deepEqual(run.calls.map(([method]) => method), ['get']);
+});
+
+const featureTitle = '[New Features]:';
+const featureBody = '### 新功能名称\n\nApp volume controls\n\n### 大致效果描述\n\nAdjust music volume without changing navigation volume.';
+
+test('a completed feature form is left open even without bug logs or attachments', async () => {
+  for (const body of [featureBody, featureBody.replaceAll('\n', '\r\n')]) {
+    const run = mockRun({ title: featureTitle, body });
+    await triageIssue(run);
+    assert.deepEqual(run.calls.map(([method]) => method), ['get']);
+  }
+});
+
+test('a feature prefix alone or an incomplete feature form does not skip bug validation', async () => {
+  const notCompletedForms = [
+    { title: featureTitle, body: details },
+    { title: featureTitle, body: featureBody.replace('App volume controls', '') },
+    { title: featureTitle, body: featureBody.replace('App volume controls', '_No response_') },
+    { title: featureTitle, body: featureBody.replace('Adjust music volume without changing navigation volume.', '<!-- placeholder -->') },
+    { title: '[Bug]: missing log', body: featureBody },
+  ];
+  for (const fields of notCompletedForms) {
+    const run = mockRun(fields);
+    await triageIssue(run);
+    assert.equal(run.calls.at(-1)[0], 'update');
+  }
 });
 
 test('invalid body is labeled, notified and closed exactly once', async () => {
