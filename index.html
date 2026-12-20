@@ -573,7 +573,7 @@
         <div class="spec-strip">
           <span class="spec-chip">arm64-v8a</span>
           <span class="spec-chip">libxposed API 102</span>
-          <span class="spec-chip">Android 15+ (SDK 35–37)</span>
+          <span class="spec-chip">HyperOS 4 · Android 17</span>
           <span class="spec-chip">59 Scopes</span>
           <span class="spec-chip">AGPL-3.0</span>
         </div>
@@ -682,7 +682,7 @@
           <table>
             <tbody>
               <tr><th data-i18n="c1_k">主要适配环境</th><td data-i18n="c1_v">小米 HyperOS 4（Android 17）</td></tr>
-              <tr><th data-i18n="c2_k">最低安装版本</th><td data-i18n="c2_v">Android 15（API 35）；不等同于全部功能兼容</td></tr>
+              <tr><th data-i18n="c2_k">最低系统要求</th><td data-i18n="c2_v">强制要求 HyperOS 4（Android 17）；APK minSdk 为 35，旧系统无法使用</td></tr>
               <tr><th data-i18n="c3_k">编译 / 目标 SDK</th><td><code>API 37</code></td></tr>
               <tr><th data-i18n="c4_k">模块框架</th><td>Root + Vector / LSPosed（<code>libxposed API 102</code>）</td></tr>
               <tr><th data-i18n="c5_k">原生库架构</th><td>仅构建 <code>arm64-v8a</code>（含 <code>libhyperpatch.so</code> 及 C++ Dock / 文件夹补丁）</td></tr>
@@ -821,7 +821,7 @@
         s4_t: "重启生效", s4_d: "按应用内提示重启对应作用域应用；首次启用桌面 Dock 等原生功能时需重启一次设备。",
         cmp_eyebrow: "COMPATIBILITY", cmp_title: "兼容性与环境要求",
         c1_k: "主要适配环境", c1_v: "小米 HyperOS 4（Android 17）",
-        c2_k: "最低安装版本", c2_v: "Android 15（API 35）；不等同于全部功能兼容",
+        c2_k: "最低系统要求", c2_v: "强制要求 HyperOS 4（Android 17）；APK minSdk 为 35，旧系统无法使用",
         c3_k: "编译 / 目标 SDK", c4_k: "模块框架", c5_k: "原生库架构", c6_k: "开源协议",
         scp_eyebrow: "SCOPES", scp_title: "模块作用域列表", scp_desc: "与仓库 scope.list 保持一致，共 59 项。点击任意卡片即可复制包名。",
         tab_all: "全部 (59)", tab_core: "系统核心", tab_miui: "小米组件", tab_app: "第三方应用",
@@ -830,7 +830,7 @@
         q1_t: "为什么打开应用提示未连接框架？", q1_a: "框架状态来自当前连接的 libxposed 服务（API 102）。请确认已在 Vector / LSPosed 中启用 HyperChanger 并重启相关进程；只安装了管理器或 Root 模块并不代表模块服务已连接。",
         q2_t: "需要把所有作用域都勾选吗？", q2_a: "不需要，且不建议。请仅勾选你实际使用功能对应的包名，既减少系统开销，也能降低版本差异带来的兼容问题。",
         q3_t: "切换经典控制中心为什么没有生效？", q3_a: "经典控制中心默认关闭。如需在系统设置中切换回旧版样式，需先开启「解锁旧版控制中心样式」，并同时勾选「系统界面」（com.android.systemui）与「设置」（com.android.settings）。",
-        q4_t: "非 HyperOS 4 机型可以使用吗？", q4_a: "应用启动时会检测 ro.mi.os.version.code：未检测到 HyperOS 将退出，非 HyperOS 4 会弹出风险提示。项目主要面向 HyperOS 4（Android 17）开发测试，其他版本不保证可用。",
+        q4_t: "非 HyperOS 4 或旧版安卓可以使用吗？", q4_a: "不行。HyperOS 4 全系仅基于 Android 17，HyperChanger 也强制要求 HyperOS 4（Android 17）。应用启动时会检测 ro.mi.os.version.code：未检测到 HyperOS 将直接退出，非 HyperOS 4 会弹出风险提示且无法保证功能可用。",
         cm1: "获取最新稳定版与更新日志", cm_docs_t: "使用文档", cm_docs_s: "详细指南与说明"
       },
       en: {
@@ -852,7 +852,7 @@
         s4_t: "Restart to Apply", s4_d: "Restart target apps as prompted; first-time native Dock activation requires a full device reboot.",
         cmp_eyebrow: "COMPATIBILITY", cmp_title: "Compatibility & Requirements",
         c1_k: "Primary Target", c1_v: "Xiaomi HyperOS 4 (Android 17)",
-        c2_k: "Minimum Android", c2_v: "Android 15 (API 35); not all features supported",
+        c2_k: "Minimum Requirement", c2_v: "Requires HyperOS 4 (Android 17); APK minSdk is 35, older OS is unsupported",
         c3_k: "Compile / Target SDK", c4_k: "Xposed Framework", c5_k: "Native ABI", c6_k: "License",
         scp_eyebrow: "SCOPES", scp_title: "Supported Scopes", scp_desc: "Synced with scope.list (59 entries). Click any item to copy its package name.",
         tab_all: "All (59)", tab_core: "System Core", tab_miui: "Xiaomi Apps", tab_app: "3rd-Party",
@@ -861,7 +861,7 @@
         q1_t: "Why does the app say framework disconnected?", q1_a: "Status comes from the live libxposed service (API 102). Make sure HyperChanger is enabled in Vector / LSPosed and the target processes are restarted.",
         q2_t: "Should I check every scope?", q2_a: "No. Enable only the packages for features you actually use to reduce overhead and avoid version mismatch issues.",
         q3_t: "Why doesn't Classic Control Center take effect?", q3_a: "It is disabled by default. Enable 'Unlock Classic Control Center' and check both SystemUI (com.android.systemui) and Settings (com.android.settings).",
-        q4_t: "Does it work on older HyperOS versions?", q4_a: "The app checks ro.mi.os.version.code on launch. It primarily targets HyperOS 4 (Android 17) and older versions are not guaranteed to work.",
+        q4_t: "Does it work on older HyperOS or Android versions?", q4_a: "No. HyperOS 4 runs exclusively on Android 17, and HyperChanger requires HyperOS 4 (Android 17). The app checks ro.mi.os.version.code on launch and exits on non-HyperOS devices.",
         cm1: "Latest releases & changelogs", cm_docs_t: "Documentation", cm_docs_s: "Guides & references"
       },
       ja: {
@@ -883,7 +883,7 @@
         s4_t: "再起動して反映", s4_d: "対象アプリを再起動します。Dockなどのネイティブ機能初回有効化時は端末再起動が必要です。",
         cmp_eyebrow: "COMPATIBILITY", cmp_title: "互換性と動作要件",
         c1_k: "主な対象環境", c1_v: "Xiaomi HyperOS 4（Android 17）",
-        c2_k: "最低インストール環境", c2_v: "Android 15（API 35）／全機能対応を保証するものではありません",
+        c2_k: "動作必須環境", c2_v: "HyperOS 4（Android 17）必須（APKのminSdkは35ですが旧OSは非対応）",
         c3_k: "Compile / Target SDK", c4_k: "フレームワーク", c5_k: "ネイティブ ABI", c6_k: "ライセンス",
         scp_eyebrow: "SCOPES", scp_title: "スコープ一覧", scp_desc: "scope.list と完全一致（全59件）。クリックするとパッケージ名をコピーできます。",
         tab_all: "すべて (59)", tab_core: "システム", tab_miui: "Xiaomi系", tab_app: "サードパーティ",
@@ -892,7 +892,7 @@
         q1_t: "フレームワーク未接続と表示される理由は？", q1_a: "接続中の libxposed サービス（API 102）から状態を取得しています。Vector / LSPosed で有効化し、対象プロセスを再起動してください。",
         q2_t: "全スコープを有効にする必要がありますか？", q2_a: "いいえ。負荷や互換性問題を防ぐため、必要なアプリだけ選択してください。",
         q3_t: "クラシックコントロールセンターが反映されません", q3_a: "初期設定ではオフです。設定で旧スタイルを有効化し、システムUIと設定の両方をスコープに追加してください。",
-        q4_t: "HyperOS 4 以外でも動きますか？", q4_a: "起動時に ro.mi.os.version.code を確認します。主に HyperOS 4（Android 17）向けのため、他バージョンは保証されません。",
+        q4_t: "HyperOS 4 以外や旧Androidでも動きますか？", q4_a: "非対応です。HyperOS 4 は Android 17 専用で、HyperChanger も HyperOS 4（Android 17）を必須とします。起動時に ro.mi.os.version.code を確認し、非HyperOS環境では終了します。",
         cm1: "最新リリースと更新履歴", cm_docs_t: "ドキュメント", cm_docs_s: "ガイドと解説"
       }
     };
