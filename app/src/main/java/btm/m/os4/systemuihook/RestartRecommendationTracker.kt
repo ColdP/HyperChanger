@@ -17,7 +17,7 @@ internal class RestartRecommendationTracker(
         runCatching { snapshotValues(group, prefs) }.getOrElse { prefs.all.toMap() }
 
     private inner class Source(val group: String, val prefs: SharedPreferences) {
-        var snapshot = snapshot(group, prefs)
+        var snapshot: Map<String, *> = emptyMap()
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
             // A remote load can write hundreds of keys. withoutTracking takes one
             // final baseline, so rebuilding every settings snapshot per key is wasted work.

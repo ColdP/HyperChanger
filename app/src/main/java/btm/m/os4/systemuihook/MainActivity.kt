@@ -2731,18 +2731,22 @@ private fun CategoryHome(
     var searchProgress by remember { mutableFloatStateOf(0f) }
     var query by rememberSaveable { mutableStateOf("") }
     val includeModuleSettings = rememberSearchIncludesModuleSettings()
-    val searchItems = categorySearchItems() + categoryDeepSearchItems() +
-        if (includeModuleSettings) moduleSettingsSearchItems() else emptyList()
     val catalog = rememberSettingsSearchCatalog(activeLanguageStrings)
-    val documents = searchItems.map { item ->
-        SettingsSearchDocument(
-            item, item.title, item.description,
-            if (item.moduleSetting) listOf(tr("category_search_module_scope", "HyperChanger 设置"), BuildConfig.APPLICATION_ID)
-                else item.scopes.map { tr(it.title, it.title) + " " + it.packageName },
-            item.keywords + " " + categorySearchKeywords(item.page),
-            features = catalog?.get(item.page?.name)?.texts.orEmpty(),
-            destination = item.page?.name ?: "settings:${item.settingsSection?.name}",
-        )
+    val searchItems = remember(activeLanguageStrings, includeModuleSettings) {
+        categorySearchItems() + categoryDeepSearchItems() +
+            if (includeModuleSettings) moduleSettingsSearchItems() else emptyList()
+    }
+    val documents = remember(searchItems, catalog, activeLanguageStrings) {
+        searchItems.map { item ->
+            SettingsSearchDocument(
+                item, item.title, item.description,
+                if (item.moduleSetting) listOf(tr("category_search_module_scope", "HyperChanger 设置"), BuildConfig.APPLICATION_ID)
+                    else item.scopes.map { tr(it.title, it.title) + " " + it.packageName },
+                item.keywords + " " + categorySearchKeywords(item.page),
+                features = catalog?.get(item.page?.name)?.texts.orEmpty(),
+                destination = item.page?.name ?: "settings:${item.settingsSection?.name}",
+            )
+        }
     }
     val matches = rememberSettingsSearch(documents, query)
     val results = (if (query.isBlank()) emptyList() else matches.orEmpty()).map { item ->

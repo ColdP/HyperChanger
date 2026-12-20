@@ -24,12 +24,7 @@ class PortalOcrProvider : ContentProvider() {
         Thread(task, "PortalOcrDeadline").apply { isDaemon = true }
     }
 
-    override fun onCreate(): Boolean {
-        // Providers are created on app startup, even if enhanced OCR is disabled.
-        // The store performs legacy-model cleanup on its IO scope.
-        PortalOcrModelStore.get(requireNotNull(context))
-        return true
-    }
+    override fun onCreate(): Boolean = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         val context = requireNotNull(context)
