@@ -120,7 +120,7 @@ internal class HomeLaunchAnimationSettingsStore(private val context: Context) {
         return { local.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
-    fun syncRemote(service: XposedService) {
+    fun syncRemote(service: XposedService, stageNative: Boolean = true) {
         val remote = service.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
         val librarySource = if (local.contains(KEY_HOME_LAUNCH_CURVE_PRESETS)) local else remote
         presets = HomeLaunchCurvePresetCodec.decodeLibrary(
@@ -131,7 +131,9 @@ internal class HomeLaunchAnimationSettingsStore(private val context: Context) {
         writePresets(local)
         writePresets(remote)
         writeAppliedPreset(remote, appliedPresetId)
-        stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(local))
+        if (stageNative) {
+            stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(local))
+        }
     }
 
     fun update(service: XposedService?, value: HomeLaunchAnimationSettings) {

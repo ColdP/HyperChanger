@@ -10,7 +10,7 @@ internal class RestartRecommendationTracker(
     private val snapshotValues: (String, SharedPreferences) -> Map<String, *> = { _, prefs -> prefs.all.toMap() },
     private val onChanged: (Set<ScopeApplication>) -> Unit,
 ) : AutoCloseable {
-    private var ignoringChanges = false
+    @Volatile private var ignoringChanges = false
     private val sources = preferences.map { (group, prefs) -> Source(group, prefs) }
 
     private fun snapshot(group: String, prefs: SharedPreferences): Map<String, *> =
@@ -50,6 +50,17 @@ internal class RestartRecommendationTracker(
     fun withoutTracking(block: () -> Unit) {
         ignoringChanges = true
         try {
+            block()
+        } finally {
+            sources.forEach { it.snapshot = snapshot(it.group, it.prefs) }
+            ignoringChanges = false
+        }
+    }
+
+    /** Suspend variant allowing remote sync work to run on Dispatchers.IO without blocking UI. */
+    suspend fun <T> withoutTrackingSuspend(block: suspend () -> T): T {
+        ignoringChanges = true
+        return try {
             block()
         } finally {
             sources.forEach { it.snapshot = snapshot(it.group, it.prefs) }

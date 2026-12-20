@@ -38,18 +38,20 @@ internal class HomeRecentsSettingsStore(private val context: Context) {
         settings = read(local)
     }
 
-    fun syncRemote(service: XposedService) {
+    fun syncRemote(service: XposedService, stageNative: Boolean = true) {
         val remote = service.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
         settings = if (remote.contains(KEY_HOME_RECENTS_CLEAR_MODE)) read(remote) else settings
         write(local, settings)
         write(remote, settings)
-        stageHomeRecentsNativeConfig(
-            context,
-            settings,
-            readHomeFolderSettings(local),
-            readHomeMaterialSettings(local),
-            readHomeNativeDockSettings(local),
-        )
+        if (stageNative) {
+            stageHomeRecentsNativeConfig(
+                context,
+                settings,
+                readHomeFolderSettings(local),
+                readHomeMaterialSettings(local),
+                readHomeNativeDockSettings(local),
+            )
+        }
     }
 
     fun update(service: XposedService?, transform: (HomeRecentsSettings) -> HomeRecentsSettings): Boolean {
