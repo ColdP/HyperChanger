@@ -32,7 +32,7 @@ private fun WidgetSettings.values() = mapOf(
 internal class WidgetSettingsStore(private val context: Context) {
     private val local = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
     fun read() = readWidgetSettings(local)
-    fun syncRemote(service: XposedService) {
+    fun syncRemote(service: XposedService, stageNative: Boolean = true) {
         val remote = service.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
         local.edit().apply {
             WidgetSettings().values().keys.forEach { key ->
@@ -41,7 +41,7 @@ internal class WidgetSettingsStore(private val context: Context) {
         }.apply()
         write(local, read())
         write(remote, read())
-        if (read() != WidgetSettings()) stageNative()
+        if (stageNative && read() != WidgetSettings()) stageNative()
     }
     fun update(service: XposedService?, transform: (WidgetSettings) -> WidgetSettings) {
         val value = transform(read())

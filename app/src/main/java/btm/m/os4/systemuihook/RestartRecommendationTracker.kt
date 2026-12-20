@@ -10,14 +10,14 @@ internal class RestartRecommendationTracker(
     private val snapshotValues: (String, SharedPreferences) -> Map<String, *> = { _, prefs -> prefs.all.toMap() },
     private val onChanged: (Set<ScopeApplication>) -> Unit,
 ) : AutoCloseable {
-    private var ignoringChanges = false
+    @Volatile private var ignoringChanges = false
     private val sources = preferences.map { (group, prefs) -> Source(group, prefs) }
 
     private fun snapshot(group: String, prefs: SharedPreferences): Map<String, *> =
         runCatching { snapshotValues(group, prefs) }.getOrElse { prefs.all.toMap() }
 
     private inner class Source(val group: String, val prefs: SharedPreferences) {
-        var snapshot = snapshot(group, prefs)
+        var snapshot: Map<String, *> = emptyMap<String, Any?>()
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
             // A remote load can write hundreds of keys. withoutTracking takes one
             // final baseline, so rebuilding every settings snapshot per key is wasted work.
@@ -50,6 +50,17 @@ internal class RestartRecommendationTracker(
     fun withoutTracking(block: () -> Unit) {
         ignoringChanges = true
         try {
+            block()
+        } finally {
+            sources.forEach { it.snapshot = snapshot(it.group, it.prefs) }
+            ignoringChanges = false
+        }
+    }
+
+    /** Suspend variant allowing remote sync work to run on Dispatchers.IO without blocking UI. */
+    suspend fun <T> withoutTrackingSuspend(block: suspend () -> T): T {
+        ignoringChanges = true
+        return try {
             block()
         } finally {
             sources.forEach { it.snapshot = snapshot(it.group, it.prefs) }

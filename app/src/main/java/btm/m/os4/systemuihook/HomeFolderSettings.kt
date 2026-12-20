@@ -38,7 +38,7 @@ internal class HomeFolderSettingsStore(private val context: Context) {
         settings = readHomeFolderSettings(local)
     }
 
-    fun syncRemote(service: XposedService) {
+    fun syncRemote(service: XposedService, stageNative: Boolean = true) {
         val remote = service.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
         // Older remote snapshots carry only the preset. Preserve newly saved local values
         // until this version has synchronized their keys for the first time.
@@ -50,13 +50,15 @@ internal class HomeFolderSettingsStore(private val context: Context) {
         )
         write(local, settings)
         write(remote, settings)
-        stageHomeRecentsNativeConfig(
-            context,
-            readHomeRecentsSettings(local),
-            settings,
-            readHomeMaterialSettings(local),
-            readHomeNativeDockSettings(local),
-        )
+        if (stageNative) {
+            stageHomeRecentsNativeConfig(
+                context,
+                readHomeRecentsSettings(local),
+                settings,
+                readHomeMaterialSettings(local),
+                readHomeNativeDockSettings(local),
+            )
+        }
     }
 
     fun update(service: XposedService?, transform: (HomeFolderSettings) -> HomeFolderSettings): Boolean {

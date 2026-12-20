@@ -1127,11 +1127,15 @@ private fun Root(
     }
     LaunchedEffect(service) {
         service?.let {
-            ModuleSearchSettings.sync(context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE),
-                it.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+            withContext(Dispatchers.IO) {
+                ModuleSearchSettings.sync(context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE),
+                    it.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+            }
         }
     }
-    LaunchedEffect(service) { service?.let(sharedViewAnimations::syncRemote) }
+    LaunchedEffect(service) {
+        service?.let { withContext(Dispatchers.IO) { sharedViewAnimations.syncRemote(it) } }
+    }
     var pendingRestartTargets by remember { mutableStateOf(emptySet<ScopeApplication>()) }
     val markRestartTargets: (Set<ScopeApplication>) -> Unit = { targets ->
         if (targets.isNotEmpty()) pendingRestartTargets = pendingRestartTargets + targets
@@ -1503,95 +1507,105 @@ private fun Root(
     }
     LaunchedEffect(service) {
         service?.let {
-            restartTracker.withoutTracking {
-                hooks.syncRemote(it)
-                SidebarSettingsStore(context).syncRemote(it)
-                SidebarAppearanceSettingsStore(context).syncRemote(it)
-                SidebarColumnSpacingSettingsStore(context).syncRemote(it)
-                SidebarShapeSettingsStore(context).syncRemote(it)
-                SidebarIconCountSettingsStore(context).syncRemote(it)
-                SidebarFeatureSettingsStore(context).syncRemote(it)
-                PersonalAssistantSettingsStore(context).syncRemote(it)
-                WidgetGlassSettingsStore(context).syncRemote(it)
-                WidgetSettingsStore(context).syncRemote(it)
-                PowerBatterySettingsStore(context).syncRemote(it)
-                PortalSettings.syncRemote(context, it)
-                globalSoftGlassStore.syncRemote(it)
-                globalClearFrostStore.syncRemote(it)
-                VolumePanelGlassSettingsStore(context).syncRemote(it)
-                VolumePanelLayoutSettingsStore(context).syncRemote(it)
-                NotificationTextColorSettingsStore(context).syncRemote(it)
-                ControlCenterRadiusSettingsStore(context).syncRemote(it)
-                ControlCenterTileSmoothingStore(context).syncRemote(it)
-                ControlCenterTopButtonsGlassSettingsStore(context).syncRemote(it)
-                ControlCenterTopButtonsPlacementSettingsStore(context).syncRemote(it)
-                ControlCenterTopButtonsGeometrySettingsStore(context).syncRemote(it)
-                SuperXiaoAiInputGlassSettingsStore(context).syncRemote(it)
-                RearScreenGestureSettingsStore(context).syncRemote(it)
-                RearMiniPlayerSettingsStore(context).syncRemote(it)
-                navigation.syncRemote(it)
-                lockscreenCapsules.syncRemote(it)
-                cameras.syncRemote(it)
-                deviceProfiles.syncRemote(it)
-                appearances.syncRemote(it)
-                airDrop.syncRemote(it)
-                IslandWidthSettingsStore(context).syncRemote(it)
-                StatusBarAdjustmentSettingsStore(context).syncRemote(it)
-                StatusBarSecondsSettingsStore(context).syncRemote(it)
-                StatusBarIconSpacingSettingsStore(context).syncRemote(it)
-                StackedMobileCornerSettingsStore(context).syncRemote(it)
-                StatusBarIconImportStore(context).syncRemote(it)
-                NotificationIslandSettingsStore(context).syncRemote(it)
-                ExpandedIslandGlassSettingsStore(context).syncRemote(it)
-                NotificationStackBlurSettingsStore(context).syncRemote(it)
-                ControlCenterHeaderHeightSettingsStore(context).syncRemote(it)
-                ControlCenterTileLayoutSettingsStore(context).syncRemote(it)
-                ControlCenterTileGroupStore(context).syncRemote(it)
-                ControlCenterTileLayoutLandscapeSettingsStore(context).syncRemote(it)
-                ControlCenterMultiPageSettingsStore(context).syncRemote(it)
-                ControlCenterMediaBigCoverSettingsStore(context).syncRemote(it)
-                ClassicControlCenterSettingsStore(context).syncRemote(it)
-                ControlCenterFocusModeSettingsStore(context).syncRemote(it)
-                IosNotificationBottomOffsetSettingsStore(context).syncRemote(it)
-                IosNotificationExpansionSettingsStore(context).syncRemote(it)
-                IosNotificationWidgetSettingsStore(context).syncRemote(it)
-                IosNotificationRefractionSettingsStore(context).syncRemote(it)
-                ControlCenterCarrierSettingsStore(context).syncRemote(it)
-                ControlCenterClockSettingsStore(context).syncRemote(it)
-                ControlCenterTopContentSettingsStore(context).syncRemote(it)
-                IslandSmoothingSettingsStore(context).syncRemote(it)
-                IslandSpacingSettingsStore(context).syncRemote(it)
-                MultiSmallIslandSettings.Store(context).syncRemote(it)
-                DynamicIslandAppearanceSettingsStore(context).syncRemote(it)
-                LockscreenFaceUnlockSettingsStore(context).syncRemote(it)
-                LockscreenBottomSettingsStore(context).syncRemote(it)
-                LockscreenClockCustomSettingsStore(context).syncRemote(it)
-                LockscreenWidgetExtendedSettingsStore(context).syncRemote(it)
-                LockscreenWidgetGlassSettingsStore(context).syncRemote(it)
-                LockscreenWidgetBackgroundShapeStore(context).syncRemote(it)
-                musicStore.syncRemote(it)
-                HomeFolderViewportSettingsStore(context).syncRemote(it)
-                GalleryPhotoHookSettingsStore(context).syncRemote(it)
-                HomeLaunchAnimationSettingsStore(context).syncRemote(it)
-                HomeGlassSettingsStore(context).syncRemote(it)
-                dockStore.syncRemote(it)
-                homeRecentsStore.syncRemote(it)
-                homeMultiSplitStore.syncRemote(it)
-                homeFolderStore.syncRemote(it)
-                homeMaterialStore.syncRemote(it)
-                settingsAppStore.syncRemote(it)
-                SettingsEntryIconStore(context).syncRemote(it)
-                SettingsModuleEntryIconStore(context).syncRemote(it)
-                SettingsEntryAppearanceSettingsStore(context).syncRemote(it)
-                appThemeStore.syncRemote(it)
-                SettingsAdvancedColorStyleSettingsStore(context).syncRemote(it)
-                SettingsTitleBarBlurSettingsStore(context).syncRemote(it)
-                SettingsFloatingSearchSettingsStore(context).syncRemote(it)
-                SettingsLayoutSettingsStore(context).syncRemote(it)
-                superXiaoAiStore.syncRemote(it)
-                systemUpdateStore.syncRemote(it)
-                SystemUpdateUiStore(context).syncRemote(it)
-                SystemUpdateTitleBarBlurSettingsStore(context).syncRemote(it)
+            restartTracker.withoutTrackingSuspend {
+                withContext(Dispatchers.IO) {
+                    hooks.syncRemote(it)
+                    SidebarSettingsStore(context).syncRemote(it)
+                    SidebarAppearanceSettingsStore(context).syncRemote(it)
+                    SidebarColumnSpacingSettingsStore(context).syncRemote(it)
+                    SidebarShapeSettingsStore(context).syncRemote(it)
+                    SidebarIconCountSettingsStore(context).syncRemote(it)
+                    SidebarFeatureSettingsStore(context).syncRemote(it)
+                    PersonalAssistantSettingsStore(context).syncRemote(it)
+                    WidgetGlassSettingsStore(context).syncRemote(it)
+                    WidgetSettingsStore(context).syncRemote(it, stageNative = false)
+                    PowerBatterySettingsStore(context).syncRemote(it)
+                    PortalSettings.syncRemote(context, it)
+                    globalSoftGlassStore.syncRemote(it)
+                    globalClearFrostStore.syncRemote(it)
+                    VolumePanelGlassSettingsStore(context).syncRemote(it)
+                    VolumePanelLayoutSettingsStore(context).syncRemote(it)
+                    NotificationTextColorSettingsStore(context).syncRemote(it)
+                    ControlCenterRadiusSettingsStore(context).syncRemote(it)
+                    ControlCenterTileSmoothingStore(context).syncRemote(it)
+                    ControlCenterTopButtonsGlassSettingsStore(context).syncRemote(it)
+                    ControlCenterTopButtonsPlacementSettingsStore(context).syncRemote(it)
+                    ControlCenterTopButtonsGeometrySettingsStore(context).syncRemote(it)
+                    SuperXiaoAiInputGlassSettingsStore(context).syncRemote(it)
+                    RearScreenGestureSettingsStore(context).syncRemote(it)
+                    RearMiniPlayerSettingsStore(context).syncRemote(it)
+                    navigation.syncRemote(it)
+                    lockscreenCapsules.syncRemote(it)
+                    cameras.syncRemote(it)
+                    deviceProfiles.syncRemote(it)
+                    appearances.syncRemote(it)
+                    airDrop.syncRemote(it)
+                    IslandWidthSettingsStore(context).syncRemote(it)
+                    StatusBarAdjustmentSettingsStore(context).syncRemote(it)
+                    StatusBarSecondsSettingsStore(context).syncRemote(it)
+                    StatusBarIconSpacingSettingsStore(context).syncRemote(it)
+                    StackedMobileCornerSettingsStore(context).syncRemote(it)
+                    StatusBarIconImportStore(context).syncRemote(it)
+                    NotificationIslandSettingsStore(context).syncRemote(it)
+                    ExpandedIslandGlassSettingsStore(context).syncRemote(it)
+                    NotificationStackBlurSettingsStore(context).syncRemote(it)
+                    ControlCenterHeaderHeightSettingsStore(context).syncRemote(it)
+                    ControlCenterTileLayoutSettingsStore(context).syncRemote(it)
+                    ControlCenterTileGroupStore(context).syncRemote(it)
+                    ControlCenterTileLayoutLandscapeSettingsStore(context).syncRemote(it)
+                    ControlCenterMultiPageSettingsStore(context).syncRemote(it)
+                    ControlCenterMediaBigCoverSettingsStore(context).syncRemote(it)
+                    ClassicControlCenterSettingsStore(context).syncRemote(it)
+                    ControlCenterFocusModeSettingsStore(context).syncRemote(it)
+                    IosNotificationBottomOffsetSettingsStore(context).syncRemote(it)
+                    IosNotificationExpansionSettingsStore(context).syncRemote(it)
+                    IosNotificationWidgetSettingsStore(context).syncRemote(it)
+                    IosNotificationRefractionSettingsStore(context).syncRemote(it)
+                    ControlCenterCarrierSettingsStore(context).syncRemote(it)
+                    ControlCenterClockSettingsStore(context).syncRemote(it)
+                    ControlCenterTopContentSettingsStore(context).syncRemote(it)
+                    IslandSmoothingSettingsStore(context).syncRemote(it)
+                    IslandSpacingSettingsStore(context).syncRemote(it)
+                    MultiSmallIslandSettings.Store(context).syncRemote(it)
+                    DynamicIslandAppearanceSettingsStore(context).syncRemote(it)
+                    LockscreenFaceUnlockSettingsStore(context).syncRemote(it)
+                    LockscreenBottomSettingsStore(context).syncRemote(it)
+                    LockscreenClockCustomSettingsStore(context).syncRemote(it)
+                    LockscreenWidgetExtendedSettingsStore(context).syncRemote(it)
+                    LockscreenWidgetGlassSettingsStore(context).syncRemote(it)
+                    LockscreenWidgetBackgroundShapeStore(context).syncRemote(it)
+                    musicStore.syncRemote(it)
+                    HomeFolderViewportSettingsStore(context).syncRemote(it)
+                    GalleryPhotoHookSettingsStore(context).syncRemote(it)
+                    HomeLaunchAnimationSettingsStore(context).syncRemote(it, stageNative = false)
+                    HomeGlassSettingsStore(context).syncRemote(it)
+                    dockStore.syncRemote(it, stageNative = false)
+                    homeRecentsStore.syncRemote(it, stageNative = false)
+                    homeMultiSplitStore.syncRemote(it, stageNative = false)
+                    homeFolderStore.syncRemote(it, stageNative = false)
+                    homeMaterialStore.syncRemote(it, stageNative = false)
+                    stageHomeRecentsNativeConfig(
+                        context,
+                        homeRecentsStore.settings,
+                        homeFolderStore.settings,
+                        homeMaterialStore.settings,
+                        readHomeNativeDockSettings(context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)),
+                        homeMultiSplitStore.settings,
+                    )
+                    settingsAppStore.syncRemote(it)
+                    SettingsEntryIconStore(context).syncRemote(it)
+                    SettingsModuleEntryIconStore(context).syncRemote(it)
+                    SettingsEntryAppearanceSettingsStore(context).syncRemote(it)
+                    appThemeStore.syncRemote(it)
+                    SettingsAdvancedColorStyleSettingsStore(context).syncRemote(it)
+                    SettingsTitleBarBlurSettingsStore(context).syncRemote(it)
+                    SettingsFloatingSearchSettingsStore(context).syncRemote(it)
+                    SettingsLayoutSettingsStore(context).syncRemote(it)
+                    superXiaoAiStore.syncRemote(it)
+                    systemUpdateStore.syncRemote(it)
+                    SystemUpdateUiStore(context).syncRemote(it)
+                    SystemUpdateTitleBarBlurSettingsStore(context).syncRemote(it)
+                }
                 settings = hooks.settings
                 navigationSettings = navigation.settings
                 lockscreenCapsuleSettings = lockscreenCapsules.settings
@@ -2717,18 +2731,22 @@ private fun CategoryHome(
     var searchProgress by remember { mutableFloatStateOf(0f) }
     var query by rememberSaveable { mutableStateOf("") }
     val includeModuleSettings = rememberSearchIncludesModuleSettings()
-    val searchItems = categorySearchItems() + categoryDeepSearchItems() +
-        if (includeModuleSettings) moduleSettingsSearchItems() else emptyList()
     val catalog = rememberSettingsSearchCatalog(activeLanguageStrings)
-    val documents = searchItems.map { item ->
-        SettingsSearchDocument(
-            item, item.title, item.description,
-            if (item.moduleSetting) listOf(tr("category_search_module_scope", "HyperChanger 设置"), BuildConfig.APPLICATION_ID)
-                else item.scopes.map { tr(it.title, it.title) + " " + it.packageName },
-            item.keywords + " " + categorySearchKeywords(item.page),
-            features = catalog?.get(item.page?.name)?.texts.orEmpty(),
-            destination = item.page?.name ?: "settings:${item.settingsSection?.name}",
-        )
+    val searchItems = remember(activeLanguageStrings, includeModuleSettings) {
+        categorySearchItems() + categoryDeepSearchItems() +
+            if (includeModuleSettings) moduleSettingsSearchItems() else emptyList()
+    }
+    val documents = remember(searchItems, catalog, activeLanguageStrings) {
+        searchItems.map { item ->
+            SettingsSearchDocument(
+                item, item.title, item.description,
+                if (item.moduleSetting) listOf(tr("category_search_module_scope", "HyperChanger 设置"), BuildConfig.APPLICATION_ID)
+                    else item.scopes.map { tr(it.title, it.title) + " " + it.packageName },
+                item.keywords + " " + categorySearchKeywords(item.page),
+                features = catalog?.get(item.page?.name)?.texts.orEmpty(),
+                destination = item.page?.name ?: "settings:${item.settingsSection?.name}",
+            )
+        }
     }
     val matches = rememberSettingsSearch(documents, query)
     val results = (if (query.isBlank()) emptyList() else matches.orEmpty()).map { item ->
