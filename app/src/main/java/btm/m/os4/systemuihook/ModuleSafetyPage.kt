@@ -152,7 +152,7 @@ internal fun ModuleSafetyPage(
                 status?.let { value -> item { SafetyNote(value) } }
                 if (status != null) {
                     item {
-                        Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                        Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                             ArrowPreference(
                                 tr("safetyRetrySync", "重试同步"),
                                 enabled = !busy,
@@ -206,35 +206,27 @@ private fun SafetySectionsDialog(
     save: (Set<SafetySection>) -> Unit
 ) {
     var selected by remember { mutableStateOf(initial) }
-    WindowDialog(show = true, title = tr("safetyPartial", "部分安全模式"), onDismissRequest = dismiss) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+    AppMochiSheet(show = true, onDismissRequest = dismiss) {
+        AppMochiSheetHeader(
+            title = tr("safetyPartial", "部分安全模式"),
+            onClose = dismiss,
+            onConfirm = { save(selected) },
+            confirmLabel = tr("保存", "保存"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            AppSheetListCard {
                 SafetySection.entries.forEach { section ->
-                    val toggle = {
-                        selected = if (section in selected) selected - section else selected + section
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().clickable(onClick = toggle).padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            state = if (section in selected) ToggleableState.On else ToggleableState.Off,
-                            onClick = toggle
-                        )
-                        Text(safetySectionTitle(section), Modifier.padding(start = 12.dp))
-                    }
+                    MochiSheetListRow(
+                        title = safetySectionTitle(section),
+                        checked = section in selected,
+                        onClick = {
+                            selected = if (section in selected) selected - section else selected + section
+                        },
+                    )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton({ selected = SafetySection.entries.toSet() }, Modifier.weight(1f)) {
-                    Text(tr("全选", "全选"))
-                }
-                GlassDialogButton({ save(selected) }, Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) {
-                    Text(tr("保存", "保存"))
-                }
-            }
-            GlassDialogButton(dismiss, Modifier.fillMaxWidth()) {
-                Text(tr("取消", "取消"))
+            GlassDialogButton({ selected = SafetySection.entries.toSet() }, Modifier.fillMaxWidth()) {
+                Text(tr("全选", "全选"))
             }
         }
     }

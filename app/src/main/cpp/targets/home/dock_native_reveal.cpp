@@ -25,6 +25,7 @@ uintptr_t dock_reveal_clip_vtable = 0;
 uintptr_t dock_reveal_backdrop_vtable = 0;
 uint32_t dock_reveal_cids[dock_reveal::kClassIdCount] = {};
 uint32_t dock_reveal_box_shift = 0;
+uint32_t dock_reveal_local_graph = 0;
 void *dock_reveal_capture_original = nullptr;
 void dock_reveal_capture_entry();
 void *dock_reveal_icon_original = nullptr;
@@ -154,6 +155,7 @@ void render(void *engine, int64_t view, void *tree_owner, float density) {
     if (tree && enabled.load(std::memory_order_acquire)
         && !keyguard_locked.load(std::memory_order_acquire) && end_ns.load(std::memory_order_acquire) != 0) {
         thread_local dock_reveal::FollowSession session;
+        session.allow_fallback = dock_reveal_local_graph != 0;
         const auto samples = dock_reveal_icon_samples.load(std::memory_order_acquire);
         const auto source = dock_reveal::source_pose(
             std::bit_cast<double>(dock_reveal_icon_alpha.load(std::memory_order_relaxed)),
@@ -288,6 +290,17 @@ bool install(const Images &image) {
         reported = true;
         return false;
     }
+    if (engine->build == "ce1868383434083edd372df2179d20e751c40724") {
+        // Engine::ScheduleFrame(bool) loads Animator at +0x690 in this build.
+        constexpr std::array<uint32_t, 13> expected{
+            0xf81e0ffe,0xa9014ff4,0xaa0003f4,0xf0ff9420,0x91143000,
+            0x2a0103f3,0x940cc42d,0xf9434a80,0x2a1303e1,0x97fff4df,
+            0xa9414ff4,0xf84207fe,0x140cc42f};
+        std::array<uint32_t, 13> live{};
+        if (!nhk::safe_read(image.engine + 0xe66584, std::as_writable_bytes(std::span(live)))
+            || live != expected) return false;
+        schedule_frame = reinterpret_cast<ScheduleFrame>(image.engine + 0xe66584);
+    }
     if (engine->build == "4ae44cae83c5140c46697ecdf193338e17aa8668") {
         // Engine::ScheduleFrame(bool) forwards X0=Engine*, W1=regenerate to
         // Animator::RequestFrame. Exact image + complete routine gate, not an
@@ -330,6 +343,7 @@ bool install(const Images &image) {
     dock_reveal_backdrop_vtable = image.engine + engine->backdrop_vtable;
     std::memcpy(dock_reveal_cids, profile.cids.data(), sizeof(dock_reveal_cids));
     dock_reveal_box_shift = profile.box_shift;
+    dock_reveal_local_graph = std::string_view(profile.version) == "338";
     struct Target { uintptr_t address; void *replacement; void **continuation; };
     const std::array<Target, 6> targets{{
         {image.engine+engine->paint, reinterpret_cast<void *>(paint), reinterpret_cast<void **>(&original_paint)},

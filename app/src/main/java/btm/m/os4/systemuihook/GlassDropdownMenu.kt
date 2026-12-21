@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur as backdropBlur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
@@ -398,7 +397,7 @@ private fun GlassPopupSurface(
                             fallback = Modifier.clip(glassShape).background(visuals.containerColor),
                         )
                     } else if (backdrop != null) {
-                        Modifier.drawBackdrop(
+                        Modifier.drawAppGlassBackdrop(
                             backdrop = backdrop,
                             shape = { shape },
                             effects = {

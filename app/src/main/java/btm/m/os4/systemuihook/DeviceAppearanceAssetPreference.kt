@@ -139,16 +139,11 @@ private fun AppearanceAssetRow(mime: String, slot: String, title: String, update
         }
         val name = selected?.let { appearanceAssetDisplayName(context, it) } ?: if (imported && !cleared) savedName else ""
         val isLogo = slot.substringBefore(':') in listOf(APPEARANCE_SLOT_LOGO, APPEARANCE_SLOT_CUSTOM_DEVICE_LOGO, APPEARANCE_SLOT_STYLE2_CUSTOM_DEVICE_LOGO, APPEARANCE_SLOT_STYLE3_LOGO, APPEARANCE_SLOT_STYLE4_LOGO, APPEARANCE_SLOT_CPU_ICON, APPEARANCE_SLOT_STYLE3_CPU_ICON, APPEARANCE_SLOT_STYLE3_CAMERA_BRAND)
-        WindowDialog(show = true, onDismissRequest = { open = false }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.Start) {
-                Text(title, style = MiuixTheme.textStyles.title3)
-                AssetPreview(preview)
-                Text(name.ifBlank { tr("appearance_import_hint", "点击下方的按钮进行导入，可以导入：%s").format(if (isLogo) "PNG / JPG / WebP / SVG / XML" else "PNG / JPG / WebP") }, style = MiuixTheme.textStyles.body2)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassDialogButton(onClick = { picker.launch(if (isLogo) arrayOf("image/*", "image/svg+xml", "application/xml", "text/xml") else arrayOf("image/*")) }, modifier = Modifier.weight(1f)) { Text(tr("选择文件", "选择文件")) }
-                    GlassDialogButton(onClick = { selected = null; cleared = true }, modifier = Modifier.weight(1f), enabled = selected != null || imported && !cleared) { Text(tr("清除", "清除")) }
-                }
-                GlassDialogButton(onClick = {
+        AppMochiSheet(show = true, onDismissRequest = { open = false }) {
+            AppMochiSheetHeader(
+                title = title,
+                onClose = { open = false },
+                onConfirm = {
                     runCatching {
                         if (cleared) {
                             check(!file.exists() || file.delete())
@@ -162,19 +157,45 @@ private fun AppearanceAssetRow(mime: String, slot: String, title: String, update
                         revision++
                         open = false
                     }.onFailure { Toast.makeText(context, tr("导入失败", "导入失败"), Toast.LENGTH_SHORT).show() }
-                }, modifier = Modifier.fillMaxWidth()) { Text(tr("保存", "保存")) }
-                GlassDialogButton(onClick = { open = false }, modifier = Modifier.fillMaxWidth()) { Text(tr("取消", "取消")) }
+                },
+                confirmLabel = tr("保存", "保存"),
+            )
+            AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                AssetPreview(preview)
+                Text(
+                    name.ifBlank { tr("appearance_import_hint", "点击下方的按钮进行导入，可以导入：%s").format(if (isLogo) "PNG / JPG / WebP / SVG / XML" else "PNG / JPG / WebP") },
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                AppSheetListCard {
+                    MochiSheetListRow(
+                        title = tr("选择文件", "选择文件"),
+                        chevron = true,
+                        onClick = { picker.launch(if (isLogo) arrayOf("image/*", "image/svg+xml", "application/xml", "text/xml") else arrayOf("image/*")) },
+                    )
+                    MochiSheetListRow(
+                        title = tr("清除", "清除"),
+                        destructive = true,
+                        enabled = selected != null || imported && !cleared,
+                        onClick = { selected = null; cleared = true },
+                    )
+                }
             }
         }
     }
     replacement?.let { uri ->
         val preview = remember(uri) { previewBitmap(context, uri) }
-        WindowDialog(show = true, onDismissRequest = { replacement = null }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.Start) {
-                Text(tr("appearance_replace_confirm", "替换已导入的文件？"), style = MiuixTheme.textStyles.title3)
-                AssetPreview(preview)
-                Text(appearanceAssetDisplayName(context, uri), style = MiuixTheme.textStyles.body2)
-                GlassDialogButton(onClick = { selected = uri; cleared = false; replacement = null }, modifier = Modifier.fillMaxWidth()) { Text(tr("确认", "确认")) }
+        WindowDialog(
+            show = true,
+            title = tr("appearance_replace_confirm", "替换已导入的文件？"),
+            summary = appearanceAssetDisplayName(context, uri),
+            onDismissRequest = { replacement = null },
+        ) {
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.Start) {
+                Box(Modifier.padding(horizontal = DialogTextHorizontalInset)) {
+                    AssetPreview(preview)
+                }
+                GlassDialogButton(onClick = { selected = uri; cleared = false; replacement = null }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("确认", "确认")) }
                 GlassDialogButton(onClick = { replacement = null }, modifier = Modifier.fillMaxWidth()) { Text(tr("取消", "取消")) }
             }
         }

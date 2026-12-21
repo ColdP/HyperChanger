@@ -69,7 +69,6 @@ import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
@@ -433,7 +432,7 @@ private fun ContributorHoneycomb(
         Box(Modifier.fillMaxWidth().offset(y = maxHeight * .48f + avatarSize / 2 + 13.dp), contentAlignment = Alignment.TopCenter) {
             // One persistent glass shell; text stays hidden while its width changes.
             Box(Modifier.width(capsuleWidth.value.dp).height(34.dp)
-                .clip(capsuleShape).drawBackdrop(
+                .clip(capsuleShape).drawAppGlassBackdrop(
                     ambientBackdrop, shape = { capsuleShape },
                     effects = { lens(14.dp.toPx(), 26.dp.toPx(), depthEffect = true, chromaticAberration = true) },
                     highlight = { Highlight.Default.copy(alpha = .5f) },
@@ -559,7 +558,7 @@ private fun ContributorDetails(
     val surface = MiuixTheme.colorScheme.surface
     val foreground = MiuixTheme.colorScheme.onSurface
     BoxWithConstraints(
-        modifier.clip(shape).drawBackdrop(
+        modifier.clip(shape).drawAppGlassBackdrop(
             backdrop = backdrop, shape = { shape },
             // Backdrop supplies the liquid glass lens; foreground/edge blur uses MIUIX.
             effects = { vibrancy(); lens(16.dp.toPx(), 30.dp.toPx(), depthEffect = true, chromaticAberration = true) },

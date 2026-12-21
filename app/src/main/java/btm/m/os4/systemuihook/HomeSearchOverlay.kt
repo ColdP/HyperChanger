@@ -47,7 +47,6 @@ import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
@@ -379,7 +378,7 @@ internal fun SearchRoundButton(
             .copy(alpha = if (harmony) { if (dark) .36f else .48f } else { if (dark) .30f else .42f })
     }
     val tint = baseTint.copy(alpha = material.alpha(baseTint.alpha))
-    val surface = if (useEffects) Modifier.drawBackdrop(
+    val surface = if (useEffects) Modifier.drawAppGlassBackdrop(
         backdrop = backdrop, shape = { CircleShape },
         effects = {
             vibrancy()
@@ -449,7 +448,7 @@ private fun Modifier.searchGlass(backdrop: Backdrop, shape: Shape, tint: Color, 
             fallback = Modifier.clip(glassShape).background(fallbackFill, glassShape),
         )
     }
-    return if (isRuntimeShaderSupported()) drawBackdrop(
+    return if (isRuntimeShaderSupported()) drawAppGlassBackdrop(
         backdrop = backdrop, shape = { shape },
         effects = { vibrancy(); blur((if (colorStyle) 14.dp else SEARCH_GLASS_BLUR).toPx()); lens(18.dp.toPx(), if (colorStyle) 0f else SEARCH_GLASS_REFRACTION.toPx(),
             depthEffect = true, chromaticAberration = false) },
@@ -461,7 +460,7 @@ private fun Modifier.searchGlass(backdrop: Backdrop, shape: Shape, tint: Color, 
 
 @Composable
 private fun SearchGlassCard(backdrop: Backdrop, colorStyle: Boolean, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(22.5.dp)
+    val shape = RoundedCornerShape(26.dp)
     val scope = rememberCoroutineScope()
     val highlight = remember(scope) { InteractiveHighlight(scope) { size, offset ->
         Offset(offset.x.coerceIn(0f, size.width), offset.y.coerceIn(0f, size.height))
@@ -469,7 +468,7 @@ private fun SearchGlassCard(backdrop: Backdrop, colorStyle: Boolean, content: @C
     val tint = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = if (colorStyle) .58f else .34f)
     Card(modifier = Modifier.fillMaxWidth().searchGlass(backdrop, shape, tint, colorStyle)
         .clip(shape).then(highlight.gestureModifier).then(highlight.modifier),
-        cornerRadius = 22.5.dp, colors = CardDefaults.defaultColors(color = Color.Transparent), content = content)
+        cornerRadius = 26.dp, colors = CardDefaults.defaultColors(color = Color.Transparent), content = content)
 }
 
 private const val SearchHeaderFadeShader = """

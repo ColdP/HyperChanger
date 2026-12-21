@@ -84,48 +84,33 @@ private fun ResourceApplicationScopeDialog(
     fun toggle(bit: Int) {
         draft = if (draft and bit != 0) draft and bit.inv() else draft or bit
     }
-    WindowDialog(show = true, onDismissRequest = onDismiss) {
-        Column(
-            Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.Start,
-        ) {
-            Text(tr("资源应用范围", "资源应用范围"), style = MiuixTheme.textStyles.title3)
-            resourceScopeSummary(draft)?.let { Text(it, style = MiuixTheme.textStyles.body2) }
-            Row(
-                Modifier.fillMaxWidth().clickable { toggle(SYSTEM_UI_RESOURCE_SCOPE_STATUS_BAR) },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Checkbox(
-                    state = if (draft and SYSTEM_UI_RESOURCE_SCOPE_STATUS_BAR != 0) ToggleableState.On else ToggleableState.Off,
+    AppMochiSheet(show = true, onDismissRequest = onDismiss) {
+        AppMochiSheetHeader(
+            title = tr("资源应用范围", "资源应用范围"),
+            onClose = onDismiss,
+            onConfirm = { onSave(draft) },
+            confirmLabel = tr("保存", "保存"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            resourceScopeSummary(draft)?.let {
+                Text(it, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            }
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("状态栏", "状态栏"),
+                    checked = draft and SYSTEM_UI_RESOURCE_SCOPE_STATUS_BAR != 0,
                     onClick = { toggle(SYSTEM_UI_RESOURCE_SCOPE_STATUS_BAR) },
                 )
-                Text(tr("状态栏", "状态栏"))
-            }
-            Row(
-                Modifier.fillMaxWidth().clickable { toggle(SYSTEM_UI_RESOURCE_SCOPE_CONTROL_CENTER) },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Checkbox(
-                    state = if (draft and SYSTEM_UI_RESOURCE_SCOPE_CONTROL_CENTER != 0) ToggleableState.On else ToggleableState.Off,
+                MochiSheetListRow(
+                    title = tr("控制中心", "控制中心"),
+                    checked = draft and SYSTEM_UI_RESOURCE_SCOPE_CONTROL_CENTER != 0,
                     onClick = { toggle(SYSTEM_UI_RESOURCE_SCOPE_CONTROL_CENTER) },
                 )
-                Text(tr("控制中心", "控制中心"))
             }
             GlassDialogButton(
                 onClick = { draft = SYSTEM_UI_RESOURCE_SCOPE_ALL },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(tr("全选", "全选")) }
-            GlassDialogButton(
-                onClick = { onSave(draft) },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) { Text(tr("保存", "保存")) }
-            GlassDialogButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                Text(tr("取消", "取消"))
-            }
         }
     }
 }
@@ -153,20 +138,35 @@ private fun StatusBarIconImportDialog(
             } finally { busy = false }
         }
     }
-    WindowDialog(show = true, onDismissRequest = { if (!busy) onDismiss() }) {
-        Column(
-            Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.Start,
-        ) {
-            val selected = draft
+    AppMochiSheet(show = true, onDismissRequest = { if (!busy) onDismiss() }, dismissEnabled = !busy) {
+        val selected = draft
+        AppMochiSheetHeader(
+            title = selected?.name ?: tr("系统界面资源预览", "系统界面资源预览"),
+            onClose = onDismiss,
+            onConfirm = {
+                scope.launch {
+                    busy = true
+                    try {
+                        withContext(Dispatchers.IO) { store.save(draft, service) }
+                        onSaved(draft)
+                    } catch (error: Exception) {
+                        if (error is CancellationException) throw error
+                        Toast.makeText(context, tr("系统界面资源保存失败", "系统界面资源保存失败"), Toast.LENGTH_SHORT).show()
+                    } finally { busy = false }
+                }
+            },
+            closeEnabled = !busy,
+            confirmEnabled = !busy,
+            confirmLabel = tr("保存", "保存"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (selected == null) {
-                Text(tr("未导入", "未导入"), style = MiuixTheme.textStyles.title3)
+                Text(tr("未导入", "未导入"), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             } else {
                 val tint = MiuixTheme.colorScheme.onSurface
                 Row(
-                    Modifier.fillMaxWidth().height(42.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    Modifier.fillMaxWidth().height(48.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     listOf(selected.signal, selected.wifi, selected.battery).forEach { bitmap ->
@@ -180,35 +180,20 @@ private fun StatusBarIconImportDialog(
                         )
                     }
                 }
-                Text(selected.name, style = MiuixTheme.textStyles.body2)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassDialogButton(
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("选择文件", "选择文件"),
+                    chevron = true,
+                    enabled = !busy,
                     onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed", "*/*")) },
-                    modifier = Modifier.weight(1f), enabled = !busy,
-                ) { Text(tr("选择文件", "选择文件")) }
-                GlassDialogButton(
-                    onClick = { draft = null }, modifier = Modifier.weight(1f), enabled = !busy && draft != null,
-                ) { Text(tr("恢复默认", "恢复默认")) }
-            }
-            GlassDialogButton(
-                onClick = {
-                    scope.launch {
-                        busy = true
-                        try {
-                            withContext(Dispatchers.IO) { store.save(draft, service) }
-                            onSaved(draft)
-                        } catch (error: Exception) {
-                            if (error is CancellationException) throw error
-                            Toast.makeText(context, tr("系统界面资源保存失败", "系统界面资源保存失败"), Toast.LENGTH_SHORT).show()
-                        } finally { busy = false }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(), enabled = !busy,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) { Text(tr("保存", "保存")) }
-            GlassDialogButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
-                Text(tr("取消", "取消"))
+                )
+                MochiSheetListRow(
+                    title = tr("恢复默认", "恢复默认"),
+                    destructive = true,
+                    enabled = !busy && draft != null,
+                    onClick = { draft = null },
+                )
             }
         }
     }

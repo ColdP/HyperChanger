@@ -38,10 +38,14 @@ internal class SidebarAppearanceHooks(
         val settings = readSidebarAppearanceSettings(preferences)
         val spacing = readSidebarColumnSpacingSettings(preferences)
         installed = true
+        val targets = runCatching { SidebarTargets.resolve(loader) }.getOrElse {
+            log("Could not identify sidebar appearance targets", it)
+            return
+        }
         if (settings.anyEnabled) {
             runCatching {
                 val turbo = loader.loadClass(TURBO)
-                val utils = loader.loadClass(UTILS)
+                val utils = loader.loadClass(targets.turboUtils)
                 if (settings.dualRowApps || settings.widthScaleEnabled && settings.widthScale != 0f) {
                     fun adjustedWidth(original: Int, context: Context): Int {
                         val edge = context.resources.getIdentifier("dock_item_edge", "dimen", "com.miui.securitycenter")
@@ -49,35 +53,36 @@ internal class SidebarAppearanceHooks(
                         val icon = if (edge != 0) context.resources.getDimensionPixelSize(edge) else (48f * density).toInt()
                         return sidebarSpacedWidth(original, settings, spacing, density, icon)
                     }
-                    val application = loader.loadClass("com.miui.securitycenter.Application").getDeclaredMethod("B")
+                    val application = loader.loadClass("com.miui.securitycenter.Application")
+                        .getDeclaredMethod(targets.applicationGetter)
                     val width = turbo.getDeclaredField("h").apply { isAccessible = true }
-                    hook(turbo.getDeclaredMethod("C", Context::class.java), "initial-width") { chain ->
+                    hook(turbo.getDeclaredMethod(targets.turboInitMethod, Context::class.java), "initial-width") { chain ->
                         val result = chain.proceed()
                         val target = chain.thisObject
                         val original = width.getInt(target)
                         if (original > 0) width.setInt(target, adjustedWidth(original, chain.getArg(0) as Context))
                         result
                     }
-                    hook(utils.getDeclaredMethod("g"), "animation-width") { chain ->
+                    hook(utils.getDeclaredMethod(targets.utilsAnimWidth), "animation-width") { chain ->
                         adjustedWidth(chain.proceed() as Int, application.invoke(null) as Context)
                     }
                 }
                 if (settings.heightScaleEnabled && settings.heightScale != 0f) {
-                    installHeight(loader, turbo, utils, settings)
+                    installHeight(loader, turbo, utils, targets, settings)
                 }
             }.onFailure { log("Could not install sidebar dimensions", it) }
-            if (settings.dualRowApps) runCatching { installGrid(loader) }
+            if (settings.dualRowApps) runCatching { installGrid(loader, targets) }
                 .onFailure { log("Could not install sidebar two-column layout", it) }
             if (settings.dualRowApps) runCatching {
                 installRailIconInsets(loader, settings, spacing, readSidebarShapeSettings(preferences))
             }
                 .onFailure { log("Could not align sidebar two-column icon corners", it) }
-            if (settings.iconScaleEnabled && settings.iconScale != 0f) runCatching { installIcons(loader, settings.iconScale) }
+            if (settings.iconScaleEnabled && settings.iconScale != 0f) runCatching { installIcons(loader, targets, settings.iconScale) }
                 .onFailure { log("Could not install sidebar icon scaling", it) }
         }
         runCatching { installToolboxScaling(loader, settings) }
             .onFailure { log("Could not install sidebar toolbox scaling", it) }
-        runCatching { installAdaptiveLayout(loader, settings) }
+        runCatching { installAdaptiveLayout(loader, targets, settings) }
             .onFailure { log("Could not install sidebar adaptive layout", it) }
         runCatching { installAdaptiveAppItems(loader) }
             .onFailure { log("Could not install sidebar adaptive app items", it) }
@@ -132,12 +137,25 @@ internal class SidebarAppearanceHooks(
         }
     }
 
-    private fun installHeight(loader: ClassLoader, turbo: Class<*>, utils: Class<*>, settings: SidebarAppearanceSettings) {
+    private fun installHeight(
+        loader: ClassLoader,
+        turbo: Class<*>,
+        utils: Class<*>,
+        targets: SidebarTargets,
+        settings: SidebarAppearanceSettings,
+    ) {
         val percent = if (settings.heightScaleEnabled) settings.heightScale else 0f
-        val nativeHeight = utils.getDeclaredMethod("c")
+        val nativeHeight = utils.getDeclaredMethod(targets.utilsContentHeight)
         if (percent != 0f) {
-            hook(nativeHeight, "content-height") { chain -> sidebarScaledSize(chain.proceed() as Int, percent) }
-            hook(utils.getDeclaredMethod("i"), "scoped-height-limit") { chain ->
+            hook(nativeHeight, "content-height") { chain ->
+                sidebarScaledSize(withoutHeightScope { chain.proceed() as Int }, percent)
+            }
+            targets.utilsToolboxHeight?.let { toolboxMethod ->
+                hook(utils.getDeclaredMethod(toolboxMethod), "toolbox-content-height") { chain ->
+                    sidebarScaledSize(withoutHeightScope { chain.proceed() as Int }, percent)
+                }
+            }
+            hook(utils.getDeclaredMethod(targets.utilsMaxHeight), "scoped-height-limit") { chain ->
                 val original = chain.proceed() as Int
                 val parentMinimum = parentHeightRead.get()
                 when {
@@ -151,15 +169,26 @@ internal class SidebarAppearanceHooks(
                 }
             }
             val animation = loader.loadClass(NEWBOX + "s0")
-            // j/l each read the edit height independently. Scope only their i() reads.
-            listOf(animation.getDeclaredMethod("j", Boolean::class.javaPrimitiveType),
-                animation.getDeclaredMethod("l", Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType),
-                turbo.getDeclaredMethod("v", Int::class.javaPrimitiveType),
-            ).forEach { method ->
+            // j/l each read the edit height independently. Scope only their max-height reads.
+            val animMethods = if (targets.animHeightWithViewGroup) {
+                listOf(
+                    animation.getDeclaredMethod("j", Boolean::class.javaPrimitiveType, ViewGroup::class.java),
+                    animation.getDeclaredMethod("l", Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType, ViewGroup::class.java),
+                )
+            } else {
+                listOf(
+                    animation.getDeclaredMethod("j", Boolean::class.javaPrimitiveType),
+                    animation.getDeclaredMethod("l", Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType),
+                )
+            }
+            (animMethods + turbo.getDeclaredMethod(targets.turboFixedParamsMethod, Int::class.javaPrimitiveType)).forEach { method ->
                 hook(method, "height-scope:${method.name}") { chain -> inHeightScope { chain.proceed() } }
             }
         }
-        listOf(utils.getDeclaredMethod("e"), utils.getDeclaredMethod("f", Int::class.javaPrimitiveType)).forEach { method ->
+        listOf(
+            utils.getDeclaredMethod(targets.utilsLayoutHeight),
+            utils.getDeclaredMethod(targets.utilsLayoutHeightWithArg, Int::class.javaPrimitiveType),
+        ).forEach { method ->
             hook(method, "layout-height:${method.name}") { chain ->
                 val result = inHeightScope { chain.proceed() } as Int
                 // A grid's shorter content must not shrink the existing wrap-content rail.
@@ -168,9 +197,9 @@ internal class SidebarAppearanceHooks(
         }
     }
 
-    private fun installAdaptiveLayout(loader: ClassLoader, settings: SidebarAppearanceSettings) {
+    private fun installAdaptiveLayout(loader: ClassLoader, targets: SidebarTargets, settings: SidebarAppearanceSettings) {
         val turbo = loader.loadClass(TURBO)
-        val wrapper = loader.loadClass("com.miui.dock.sidebar.p")
+        val wrapper = loader.loadClass(targets.sidebarWrapper)
         val getTurbo = wrapper.getDeclaredMethod("C")
         val getDockWidth = turbo.getDeclaredMethod("getDockContainerWidth")
         val getDock = turbo.getDeclaredMethod("getDockLayout")
@@ -178,18 +207,18 @@ internal class SidebarAppearanceHooks(
         val getApps = turbo.getDeclaredMethod("getAppsLayout")
         val getBoxWidth = turbo.getDeclaredMethod("getBoxViewWidth")
         val getBoxHeight = turbo.getDeclaredMethod("getBoxViewHeight")
-        val isLeft = turbo.getDeclaredMethod("G")
-        val panel = loader.loadClass("com.miui.dock.allapps.w")
-        val updatePanel = panel.getDeclaredMethod("v0").apply { isAccessible = true }
-        val spec = loader.loadClass("com.miui.dock.allapps.y")
+        val isLeft = turbo.getDeclaredMethod(targets.turboIsLeftMethod)
+        val panel = loader.loadClass(targets.allAppsPanel)
+        val updatePanel = panel.getDeclaredMethod(targets.allAppsUpdateSpecMethod).apply { isAccessible = true }
+        val spec = loader.loadClass(targets.allAppsSpecData)
         val specWidth = spec.getDeclaredMethod("a")
         val specColumns = spec.getDeclaredMethod("b")
         val newSpec = spec.getConstructor(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-        val targets = SidebarTargets.resolve(loader)
-        val vertical = loader.loadClass("com.miui.gamebooster.utils.${targets.displayUtils}").getDeclaredMethod("M", Context::class.java)
-        val nativeLimit = loader.loadClass(UTILS).getDeclaredMethod("i")
+        val vertical = loader.loadClass("com.miui.gamebooster.utils.${targets.displayUtils}")
+            .getDeclaredMethod(targets.displayPortraitMethod, Context::class.java)
+        val nativeLimit = loader.loadClass(targets.turboUtils).getDeclaredMethod(targets.utilsMaxHeight)
         val heightChanged = settings.heightScaleEnabled && settings.heightScale != 0f
-        hook(loader.loadClass("com.miui.dock.allapps.x").getDeclaredMethod("c", Context::class.java, wrapper), "all-apps-spec") { chain ->
+        hook(loader.loadClass(targets.allAppsSpecHelper).getDeclaredMethod("c", Context::class.java, wrapper), "all-apps-spec") { chain ->
             val result = chain.proceed()
             runCatching {
                 val owner = chain.getArg(1)?.let { getTurbo.invoke(it) } as? ViewGroup ?: return@runCatching result
@@ -310,7 +339,7 @@ internal class SidebarAppearanceHooks(
         }
     }
 
-    private fun installGrid(loader: ClassLoader) {
+    private fun installGrid(loader: ClassLoader, targets: SidebarTargets) {
         val dock = loader.loadClass(NEWBOX + "p0")
         val recycler = loader.loadClass("androidx.recyclerview.widget.RecyclerView")
         val grid = loader.loadClass("androidx.recyclerview.widget.GridLayoutManager")
@@ -318,7 +347,6 @@ internal class SidebarAppearanceHooks(
         val layoutManager = loader.loadClass("androidx.recyclerview.widget.RecyclerView\$n")
         val getAdapter = recycler.getMethod("getAdapter")
         val getLookup = grid.getDeclaredMethod("M")
-        val targets = SidebarTargets.resolve(loader)
         val getType = loader.loadClass(targets.adapter).getMethod("getItemViewType", Int::class.javaPrimitiveType)
         val getCount = loader.loadClass(targets.adapter).getMethod("getItemCount")
         fun table(adapter: Any): SidebarSpanTable = synchronized(spanTables) {
@@ -355,7 +383,7 @@ internal class SidebarAppearanceHooks(
         val recyclerField = dock.getDeclaredField("i").apply { isAccessible = true }
         val setManager = recycler.getMethod("setLayoutManager", layoutManager)
         val constructor = grid.getConstructor(Context::class.java, Int::class.javaPrimitiveType)
-        hook(dock.getDeclaredMethod("t"), "rail-grid") { chain ->
+        hook(dock.getDeclaredMethod(targets.dockInitListMethod), "rail-grid") { chain ->
             val result = chain.proceed()
             runCatching {
                 val view = recyclerField.get(chain.thisObject) as? View ?: return@runCatching
@@ -375,13 +403,12 @@ internal class SidebarAppearanceHooks(
         }
     }
 
-    private fun installIcons(loader: ClassLoader, percent: Float) {
-        val targets = SidebarTargets.resolve(loader)
+    private fun installIcons(loader: ClassLoader, targets: SidebarTargets, percent: Float) {
         val holder = loader.loadClass("${targets.adapter}\$f")
         val icon = holder.getDeclaredField("b").apply { isAccessible = true }
         val placeholder = holder.getDeclaredField("c").apply { isAccessible = true }
         val adapter = loader.loadClass(targets.adapter)
-        hook(adapter.getDeclaredMethod("H", ViewGroup::class.java, Int::class.javaPrimitiveType), "new-icon") { chain ->
+        hook(adapter.getDeclaredMethod(targets.adapterCreateHolder, ViewGroup::class.java, Int::class.javaPrimitiveType), "new-icon") { chain ->
             val result = chain.proceed()
             runCatching {
                 resizeIcon(icon.get(result) as? View, percent)
@@ -391,7 +418,7 @@ internal class SidebarAppearanceHooks(
         }
         val dock = loader.loadClass(NEWBOX + "p0")
         val bottomIcon = dock.getDeclaredField("l").apply { isAccessible = true }
-        hook(dock.getDeclaredMethod("s"), "bottom-icon") { chain ->
+        hook(dock.getDeclaredMethod(targets.dockInitBottomMethod), "bottom-icon") { chain ->
             val result = chain.proceed()
             resizeIcon(bottomIcon.get(chain.thisObject) as? View, percent)
             result
@@ -408,6 +435,14 @@ internal class SidebarAppearanceHooks(
     private inline fun <T> inHeightScope(block: () -> T): T {
         val previous = dockHeightScope.get()
         dockHeightScope.set(true)
+        return try { block() } finally {
+            if (previous == null) dockHeightScope.remove() else dockHeightScope.set(previous)
+        }
+    }
+
+    private inline fun <T> withoutHeightScope(block: () -> T): T {
+        val previous = dockHeightScope.get()
+        dockHeightScope.remove()
         return try { block() } finally {
             if (previous == null) dockHeightScope.remove() else dockHeightScope.set(previous)
         }
@@ -430,6 +465,5 @@ internal class SidebarAppearanceHooks(
     private companion object {
         const val NEWBOX = "com.miui.gamebooster.windowmanager.newbox."
         const val TURBO = NEWBOX + "TurboLayout"
-        const val UTILS = NEWBOX + "y2"
     }
 }

@@ -63,6 +63,7 @@ internal fun AppInterfaceTheme(controller: ThemeController, monetEnabled: Boolea
     CompositionLocalProvider(
         LocalAppInterfaceStyle provides style,
         LocalAppGlassMaterial provides glassMaterial,
+        LocalAppLiquidGlassVersion provides appLiquidGlassVersion(),
     ) {
         MiuixTheme(controller = controller) {
             if (style == AppInterfaceStyle.HYPER) content()

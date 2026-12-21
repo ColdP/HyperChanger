@@ -103,7 +103,7 @@ internal fun IconCatalogPage(back: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item("source") {
-                    SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                    SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                         OverlayDropdownPreference(
                             title = tr("iconCatalogSource", "图标来源"),
                             items = listOf(tr("iconCatalogAll", "全部")) + sourceNames.values,

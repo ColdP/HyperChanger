@@ -51,7 +51,6 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.ColorPalette
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.overlay.OverlayDialog as WindowDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Locale
 
@@ -712,14 +711,20 @@ private fun ClearFrostArgbColorDialog(
         hexText = String.format(Locale.US, "%08X", newColor)
     }
 
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    AppMochiSheet(show = show, onDismissRequest = onDismiss, initiallyExpanded = true) {
+        AppMochiSheetHeader(
+            title = title,
+            onClose = onDismiss,
+            onConfirm = { onSave(draftColor) },
+            confirmLabel = tr("保存", "保存"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(title, modifier = Modifier.weight(1f), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
+                Text(title, modifier = Modifier.weight(1f), style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.Medium)
                 Box(
                     Modifier
                         .size(28.dp)
@@ -745,7 +750,7 @@ private fun ClearFrostArgbColorDialog(
             ) { a ->
                 setDraft((a.coerceIn(0, 255) shl 24) or (draftColor and 0x00FFFFFF))
             }
-            TextField(
+            MochiFormField(
                 value = hexText,
                 onValueChange = { raw ->
                     val cleaned = raw.trim().removePrefix("#").uppercase(Locale.US).filter { it in '0'..'9' || it in 'A'..'F' }.take(8)
@@ -760,18 +765,9 @@ private fun ClearFrostArgbColorDialog(
                 },
                 label = "ARGB Hex (AARRGGBB)",
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
             )
             GlassDialogButton(onClick = { setDraft(defaultColor) }, modifier = Modifier.fillMaxWidth()) {
                 Text(tr("恢复默认", "恢复默认"))
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton(
-                    onClick = { onSave(draftColor) },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("保存", "保存")) }
             }
         }
     }

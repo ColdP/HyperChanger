@@ -22,7 +22,6 @@ import kotlin.math.min
  * - Zero-allocation AmbientState & NsslInjector field patching (replaces LayoutInputs ArrayLists).
  * - Zero-reflection view.x / view.y reads for PropertiesFrameLayout rows.
  * - Geometry-fingerprinted mask cache: skips Path.addRoundRect rebuilds on unchanged frames.
- * - Event-driven stack child count monitoring for ShadeMaterialManager.
  */
 internal object ShadeStackController {
     private val stackMasks = WeakHashMap<View, ArrayList<Path>>()
@@ -39,7 +38,6 @@ internal object ShadeStackController {
     private var maskedStack: ViewGroup? = null
     private var lastMaskFingerprint = 0L
     private var lastMaskRowCount = -1
-    private var lastMaterialStackChildCount = -1
 
     private var restingCacheStack: View? = null
     private var restingCacheChildCount = -1
@@ -337,7 +335,6 @@ internal object ShadeStackController {
         maskedStack = null
         lastMaskFingerprint = 0L
         lastMaskRowCount = -1
-        lastMaterialStackChildCount = -1
         orderedMaskedRows.clear()
         deferredSeen.clear()
         releaseMasksToPool()
@@ -637,14 +634,6 @@ internal object ShadeStackController {
                 val canvas = chain.args.firstOrNull() as? Canvas
                 if (!ShadePresentation.ownsStack(view) || canvas == null) {
                     return@hookAll chain.proceed()
-                }
-                if (view is ViewGroup) {
-                    if (view.childCount != lastMaterialStackChildCount) {
-                        lastMaterialStackChildCount = view.childCount
-                        ShadeMaterialManager.onStackChildrenChanged(view)
-                    } else {
-                        ShadeMaterialManager.ensureVisibleRowsApplied(view)
-                    }
                 }
                 ShadeNotificationEntryState.settleForDraw(view)
                 ShadeNotificationExitState.rememberFrame(view)

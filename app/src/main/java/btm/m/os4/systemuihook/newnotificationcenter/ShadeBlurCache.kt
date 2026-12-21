@@ -3,50 +3,18 @@
 package btm.m.os4.systemuihook.newnotificationcenter
 
 import android.graphics.RenderEffect
-import android.graphics.Shader
-import kotlin.math.roundToInt
 
-/** UI-thread cache for the shade's focus blur steps, shared across visual layers. */
+/** Keep Kotlin callers on the same blur cache as the original notification glass. */
 object ShadeBlurCache {
-    private val effects = arrayOfNulls<RenderEffect>(257)
-
-    /**
-     * Progressive step quantization: 2px precision near crisp focus, coarser buckets at heavy
-     * blur radii where sub-step changes are imperceptible, cutting full-screen RenderNode rebuilds.
-     */
     @JvmStatic
-    fun quantize(radius: Float): Int {
-        if (!radius.isFinite() || radius <= 0.5f) return 0
-        val r = radius.roundToInt()
-        return when {
-            r <= 16 -> ((r + 1) / 2) * 2
-            r <= 40 -> ((r + 2) / 4) * 4
-            else -> ((r + 4) / 8) * 8
-        }
-    }
+    fun quantize(radius: Float): Int = IosShadeBlurEffects.quantize(radius)
 
     @JvmStatic
-    fun blur(radius: Float): RenderEffect? {
-        val quantized = quantize(radius)
-        if (quantized <= 0) return null
-        val step = quantized / 2
-        if (step >= effects.size) {
-            return RenderEffect.createBlurEffect(quantized.toFloat(), quantized.toFloat(), Shader.TileMode.CLAMP)
-        }
-        var effect = effects[step]
-        if (effect == null) {
-            val f = step * 2f
-            effect = RenderEffect.createBlurEffect(f, f, Shader.TileMode.CLAMP)
-            effects[step] = effect
-        }
-        return effect
-    }
+    fun blur(radius: Float): RenderEffect? = IosShadeBlurEffects.blur(radius)
 
     @JvmStatic
-    fun blur(quantizedRadius: Int): RenderEffect? = blur(quantizedRadius.toFloat())
+    fun blur(radius: Int): RenderEffect? = IosShadeBlurEffects.blur(radius.toFloat())
 
     @JvmStatic
-    fun clear() {
-        effects.fill(null)
-    }
+    fun clear() = IosShadeBlurEffects.clear()
 }

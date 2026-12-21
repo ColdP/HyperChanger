@@ -154,7 +154,7 @@ internal fun LockscreenWidgetSlotAndPresetCard(
     val presets = lockscreenWidgetQuickPresets()
     Card(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 22.5.dp,
+        cornerRadius = 26.dp,
         insideMargin = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -831,26 +831,19 @@ private fun LockscreenWidgetTextEditDialog(
     onSave: (String) -> Unit,
 ) {
     var value by remember(show, initialValue) { mutableStateOf(initialValue) }
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            TextField(
-                value = value,
-                onValueChange = { value = it },
-                label = hint,
-                singleLine = true,
-                cornerRadius = 999.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton(
-                    onClick = { onSave(value) },
-                    enabled = allowBlank || value.isNotBlank(),
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("保存", "保存")) }
-            }
-        }
+    AppInputSheet(
+        show = show,
+        title = title,
+        onDismissRequest = onDismiss,
+        onConfirm = { onSave(value) },
+        confirmEnabled = allowBlank || value.isNotBlank(),
+        confirmLabel = tr("保存", "保存"),
+    ) {
+        MochiFormField(
+            value = value,
+            onValueChange = { value = it },
+            label = hint,
+            singleLine = true,
+        )
     }
 }

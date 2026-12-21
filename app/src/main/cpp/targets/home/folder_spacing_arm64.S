@@ -33,8 +33,7 @@ spacing_leaf folder_spacing_return, 0x3b
 spacing_leaf folder_spacing_return_338, 0x3f
 
 // A Dart true object is the null singleton plus 0x20. This helper is only
-// reached through a version-gated branch installed at the 8.01.02.7748
-// isMultipleSplitSupport entry, so the original Dart frame remains untouched.
+// reached at the validated isMultipleSplitSupport entry, before the Dart frame.
 .global multi_split_support_return
 .hidden multi_split_support_return
 .type multi_split_support_return, %function

@@ -254,7 +254,7 @@ internal fun MiSmartCardPage(
                 )
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SharedViewArrowPreference(
                         title = tr("smartCardImport", "导入卡面"),
                         summary = tr("smartCardImportMergedHint", "导入单张图片或 ZIP 预设压缩包"),
@@ -293,7 +293,7 @@ internal fun MiSmartCardPage(
             items(library.presets, key = { it.id }) { preset ->
                 val isCurrentTargetActive = directPresetId == preset.id
                 val usageSummary = buildPresetUsageSummary(preset.id, library, deviceCards)
-                val cardShape = RoundedCornerShape(18.dp)
+                val cardShape = RoundedCornerShape(26.dp)
                 SeamlessCard(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -301,7 +301,7 @@ internal fun MiSmartCardPage(
                             if (isCurrentTargetActive) Modifier.border(1.5.dp, MiuixTheme.colorScheme.primary, cardShape)
                             else Modifier,
                         ),
-                    cornerRadius = 18.dp,
+                    cornerRadius = 26.dp,
                 ) {
                     val onCardClick = {
                         if (isCurrentTargetActive) {
@@ -362,148 +362,155 @@ internal fun MiSmartCardPage(
         }
     }
 
-    // Import mode picker dialog
+    // Import mode picker sheet
     if (showImportDialog) {
-        WindowDialog(show = true, insideMargin = DpSize(24.dp, 24.dp), onDismissRequest = { showImportDialog = false }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(tr("smartCardImport", "导入卡面"), fontWeight = FontWeight.Bold)
-                Text(
-                    tr("smartCardImportDialogHint", "选择导入单张图片，或批量导入包含图片的 ZIP 压缩包。图片将居中裁切为 100:63 卡面比例。"),
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-                GlassDialogButton(
+        AppActionSheet(
+            show = true,
+            title = tr("smartCardImport", "导入卡面"),
+            summary = tr("smartCardImportDialogHint", "选择导入单张图片，或批量导入包含图片的 ZIP 压缩包。图片将居中裁切为 100:63 卡面比例。"),
+            onDismissRequest = { showImportDialog = false },
+            showCloseButton = true,
+        ) {
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("smartCardImportImage", "导入图片"),
+                    chevron = true,
+                    enabled = !busy,
                     onClick = {
                         showImportDialog = false
                         openImage.launch(arrayOf("image/*"))
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                )
+                MochiSheetListRow(
+                    title = tr("smartCardImportZip", "导入卡面压缩包（ZIP）"),
+                    chevron = true,
                     enabled = !busy,
-                ) { Text(tr("smartCardImportImage", "导入图片")) }
-                GlassDialogButton(
                     onClick = {
                         showImportDialog = false
                         openZip.launch(arrayOf("application/zip", "application/x-zip-compressed"))
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !busy,
-                ) { Text(tr("smartCardImportZip", "导入卡面压缩包（ZIP）")) }
-                GlassDialogButton(
-                    onClick = { showImportDialog = false },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(tr("取消", "取消")) }
+                )
             }
         }
     }
 
-    // Export / Share mode picker dialog
+    // Export / Share mode picker sheet
     if (showExportDialog) {
-        WindowDialog(show = true, insideMargin = DpSize(24.dp, 24.dp), onDismissRequest = { showExportDialog = false }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(tr("smartCardExportShare", "导出与分享"), fontWeight = FontWeight.Bold)
-                GlassDialogButton(
+        AppActionSheet(
+            show = true,
+            title = tr("smartCardExportShare", "导出与分享"),
+            onDismissRequest = { showExportDialog = false },
+            showCloseButton = true,
+        ) {
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("smartCardExportAll", "导出全部卡面（ZIP）"),
+                    chevron = true,
+                    enabled = !busy,
                     onClick = {
                         showExportDialog = false
                         saveZip.launch("HyperChanger-card-faces.zip")
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                )
+                MochiSheetListRow(
+                    title = tr("smartCardShareAll", "分享全部卡面（ZIP）"),
+                    chevron = true,
                     enabled = !busy,
-                ) { Text(tr("smartCardExportAll", "导出全部卡面（ZIP）")) }
-                GlassDialogButton(
                     onClick = {
                         showExportDialog = false
                         share(null)
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !busy,
-                ) { Text(tr("smartCardShareAll", "分享全部卡面（ZIP）")) }
-                GlassDialogButton(
-                    onClick = { showExportDialog = false },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(tr("取消", "取消")) }
+                )
             }
         }
     }
 
     val preset = library.presets.firstOrNull { it.id == selectedId } ?: return
     fun close() { selectedId = null; renaming = false; deleting = false }
-    WindowDialog(show = true, insideMargin = DpSize(24.dp, 24.dp), onDismissRequest = { if (!busy) close() }) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(preset.name, fontWeight = FontWeight.Bold)
-            MiSmartCardImage(store.image(preset), Modifier.fillMaxWidth(), large = true, cornerRadius = 16.dp)
+    AppMochiSheet(show = true, onDismissRequest = { if (!busy) close() }, dismissEnabled = !busy, initiallyExpanded = true) {
+        AppMochiSheetHeader(
+            title = preset.name,
+            onClose = { if (!busy) close() },
+            onBack = if (renaming || deleting) {
+                { if (!busy) { renaming = false; deleting = false } }
+            } else null,
+            onConfirm = when {
+                renaming -> ({ updateLibrary({ store.rename(preset.id, name) }) { renaming = false } })
+                deleting -> ({ updateLibrary({ store.delete(preset.id, service) }, ::close) })
+                else -> null
+            },
+            closeEnabled = !busy,
+            confirmEnabled = !busy && (!renaming || name.isNotBlank()),
+            confirmLabel = if (deleting) tr("删除", "删除") else tr("保存", "保存"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            MiSmartCardImage(store.image(preset), Modifier.fillMaxWidth(), large = true, cornerRadius = 18.dp)
             when {
                 renaming -> {
-                    TextField(value = name, onValueChange = { name = it.take(48) }, label = tr("smartCardName", "卡面名称"))
-                    GlassDialogButton(
-                        { updateLibrary({ store.rename(preset.id, name) }) { renaming = false } },
-                        Modifier.fillMaxWidth(),
-                        enabled = !busy && name.isNotBlank(),
-                    ) { Text(tr("保存", "保存")) }
+                    MochiFormField(
+                        value = name,
+                        onValueChange = { name = it.take(48) },
+                        label = tr("smartCardName", "卡面名称"),
+                        singleLine = true,
+                        enabled = !busy,
+                    )
                 }
                 deleting -> {
-                    Text(tr("smartCardDeleteConfirm", "删除此预设后，使用它的卡片将恢复原卡面。"))
-                    GlassDialogButton(
-                        { updateLibrary({ store.delete(preset.id, service) }, ::close) },
-                        Modifier.fillMaxWidth(),
-                        enabled = !busy,
-                    ) { Text(tr("删除", "删除")) }
+                    Text(
+                        tr("smartCardDeleteConfirm", "删除此预设后，使用它的卡片将恢复原卡面。"),
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
                 }
                 else -> {
                     val appliedToCurrent = directPresetId == preset.id
-                    GlassDialogButton(
-                        { updateLibrary({ store.select(currentSlot, if (appliedToCurrent) null else preset.id, service, currentCardKey) }) },
-                        Modifier.fillMaxWidth(),
-                        enabled = !busy,
-                    ) {
-                        Text(
-                            if (appliedToCurrent) tr("smartCardRestoreSlot", "恢复%1\$s原卡面").format(currentTargetLabel)
+                    AppSheetListCard {
+                        MochiSheetListRow(
+                            title = if (appliedToCurrent) tr("smartCardRestoreSlot", "恢复%1\$s原卡面").format(currentTargetLabel)
                             else tr("smartCardApplySlot", "用于%1\$s").format(currentTargetLabel),
-                        )
-                    }
-                    if (currentCardKey != null) {
-                        val appliedToAllInSlot = library.active[currentSlot] == preset.id
-                        GlassDialogButton(
-                            { updateLibrary({ store.select(currentSlot, if (appliedToAllInSlot) null else preset.id, service, null) }) },
-                            Modifier.fillMaxWidth(),
+                            checked = appliedToCurrent,
                             enabled = !busy,
-                        ) {
-                            Text(
-                                if (appliedToAllInSlot) tr("smartCardRestoreSlot", "恢复%1\$s原卡面").format(currentSlot.allLabel())
+                            onClick = { updateLibrary({ store.select(currentSlot, if (appliedToCurrent) null else preset.id, service, currentCardKey) }) },
+                        )
+                        if (currentCardKey != null) {
+                            val appliedToAllInSlot = library.active[currentSlot] == preset.id
+                            MochiSheetListRow(
+                                title = if (appliedToAllInSlot) tr("smartCardRestoreSlot", "恢复%1\$s原卡面").format(currentSlot.allLabel())
                                 else tr("smartCardApplySlot", "用于%1\$s").format(currentSlot.allLabel()),
+                                checked = appliedToAllInSlot,
+                                enabled = !busy,
+                                onClick = { updateLibrary({ store.select(currentSlot, if (appliedToAllInSlot) null else preset.id, service, null) }) },
                             )
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlassDialogButton(
-                            { exportId = preset.id; saveImage.launch("HyperChanger-card-face.png") },
-                            Modifier.weight(1f),
+                    AppSheetListCard {
+                        MochiSheetListRow(
+                            title = tr("smartCardExportPng", "导出 PNG"),
+                            chevron = true,
                             enabled = !busy,
-                        ) { Text(tr("smartCardExportPng", "导出 PNG")) }
-                        GlassDialogButton(
-                            { share(preset.id) },
-                            Modifier.weight(1f),
+                            onClick = { exportId = preset.id; saveImage.launch("HyperChanger-card-face.png") },
+                        )
+                        MochiSheetListRow(
+                            title = tr("分享", "分享"),
+                            chevron = true,
                             enabled = !busy,
-                        ) { Text(tr("分享", "分享")) }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlassDialogButton(
-                            { name = preset.name; renaming = true },
-                            Modifier.weight(1f),
+                            onClick = { share(preset.id) },
+                        )
+                        MochiSheetListRow(
+                            title = tr("smartCardRename", "重命名"),
+                            chevron = true,
                             enabled = !busy,
-                        ) { Text(tr("smartCardRename", "重命名")) }
-                        GlassDialogButton(
-                            { deleting = true },
-                            Modifier.weight(1f),
+                            onClick = { name = preset.name; renaming = true },
+                        )
+                        MochiSheetListRow(
+                            title = tr("删除", "删除"),
+                            destructive = true,
                             enabled = !busy,
-                        ) { Text(tr("删除", "删除")) }
+                            onClick = { deleting = true },
+                        )
                     }
                 }
             }
-            GlassDialogButton(
-                { if (renaming || deleting) { renaming = false; deleting = false } else close() },
-                Modifier.fillMaxWidth(),
-                enabled = !busy,
-            ) { Text(tr("取消", "取消")) }
         }
     }
 }
@@ -539,7 +546,7 @@ private fun MiSmartCardPreviewSection(
         else (slotCards.indexOfFirst { it.key == selectedCardKey } + 1).coerceAtLeast(0)
     }
 
-    SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+    SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
         Column(Modifier.fillMaxWidth()) {
             OverlayDropdownPreference(
                 title = tr("smartCardSelectCard", "当前卡片"),
@@ -717,7 +724,7 @@ internal fun MiSmartCardDisplayPage(back: () -> Unit) {
                     tr("smartCardDisplayScope", "生效范围"),
                     insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp),
                 )
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     InterfaceSwitchPreference(
                         checked = config.applyToCardLists,
                         onCheckedChange = { checked -> update { it.copy(applyToCardLists = checked) } },
@@ -737,7 +744,7 @@ internal fun MiSmartCardDisplayPage(back: () -> Unit) {
                     tr("smartCardDisplayElements", "卡面元素"),
                     insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp),
                 )
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     InterfaceSwitchPreference(
                         checked = config.hideCardTitle,
                         onCheckedChange = { checked -> update { it.copy(hideCardTitle = checked) } },
@@ -757,7 +764,7 @@ internal fun MiSmartCardDisplayPage(back: () -> Unit) {
                     tr("smartCardDisplayGeometry", "几何与缩放"),
                     insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp),
                 )
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     OverlayDropdownPreference(
                         title = tr("smartCardScaleMode", "卡面缩放模式"),
                         items = scaleModes.map { it.title() },
@@ -792,7 +799,7 @@ internal fun MiSmartCardDisplayPage(back: () -> Unit) {
                     tr("smartCardDisplayColor", "色彩与亮度"),
                     insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp),
                 )
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     EditableSliderPreference(
                         value = config.cardBrightness.toFloat(),
                         onValueChange = { v -> update { it.copy(cardBrightness = v.roundToInt()) } },

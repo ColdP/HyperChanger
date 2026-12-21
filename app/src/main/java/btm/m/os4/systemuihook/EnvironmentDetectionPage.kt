@@ -63,7 +63,7 @@ internal fun EnvironmentDetectionPage(back: () -> Unit) {
     AppPage(tr("环境检测", "环境检测"), back) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SwitchPreference(
                         title = tr("环境检测功能总开关", "环境检测功能总开关"),
                         checked = settings.enabled,
@@ -83,7 +83,7 @@ internal fun EnvironmentDetectionPage(back: () -> Unit) {
                             tr("环境检测相关设置", "环境检测相关设置"),
                             insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp),
                         )
-                        Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                        Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                             TrustServiceSettingsPreference(
                                 checked = settings.disableMrmd,
                                 onCheckedChange = { value -> update { it.copy(disableMrmd = value) } },

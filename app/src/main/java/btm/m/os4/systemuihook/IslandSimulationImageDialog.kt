@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -67,54 +68,69 @@ private fun IslandSimulationImageDialog(
             }
         }
     }
-    WindowDialog(show = true, onDismissRequest = { if (!busy) onDismiss() }) {
-        Column(
-            Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.Start,
-        ) {
-            val picture = draft
-            if (picture == null) {
-                Text(tr("island_sim_image_none", "未导入"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            } else {
-                Image(
-                    bitmap = picture.bitmap.asImageBitmap(),
-                    contentDescription = tr("island_sim_image", "超级岛图片"),
-                    modifier = Modifier.size(112.dp, if (cover) 144.dp else 112.dp).clip(RoundedCornerShape(28.dp)),
-                    contentScale = ContentScale.Crop,
-                )
-                Text(picture.name, style = MiuixTheme.textStyles.body2)
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassDialogButton(
-                    onClick = { picker.launch(arrayOf("image/*")) },
-                    modifier = Modifier.weight(1f), enabled = !busy,
-                ) { Text(tr("选择图片", "选择图片")) }
-                GlassDialogButton(
-                    onClick = { draft = null }, modifier = Modifier.weight(1f), enabled = !busy && draft != null,
-                ) { Text(tr("清除", "清除")) }
-            }
-            GlassDialogButton(
-                onClick = {
-                    val selected = draft
-                    scope.launch {
-                        busy = true
-                        try {
-                            withContext(Dispatchers.IO) { store.save(selected) }
-                            onSaved(selected)
-                        } catch (error: Exception) {
-                            if (error is CancellationException) throw error
-                            Toast.makeText(context, tr("island_sim_image_save_failed", "图片保存失败，请重试"), Toast.LENGTH_SHORT).show()
-                        } finally {
-                            busy = false
-                        }
+    AppMochiSheet(show = true, onDismissRequest = { if (!busy) onDismiss() }, dismissEnabled = !busy) {
+        AppMochiSheetHeader(
+            title = tr("island_sim_image", "超级岛图片"),
+            onClose = onDismiss,
+            onConfirm = {
+                val selected = draft
+                scope.launch {
+                    busy = true
+                    try {
+                        withContext(Dispatchers.IO) { store.save(selected) }
+                        onSaved(selected)
+                    } catch (error: Exception) {
+                        if (error is CancellationException) throw error
+                        Toast.makeText(context, tr("island_sim_image_save_failed", "图片保存失败，请重试"), Toast.LENGTH_SHORT).show()
+                    } finally {
+                        busy = false
                     }
-                },
-                modifier = Modifier.fillMaxWidth(), enabled = !busy,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) { Text(tr("保存", "保存")) }
-            GlassDialogButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
-                Text(tr("取消", "取消"))
+                }
+            },
+            closeEnabled = !busy,
+            confirmEnabled = !busy,
+            confirmLabel = tr("保存", "保存"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            val picture = draft
+            Box(
+                Modifier.fillMaxWidth()
+                    .clip(SmoothRoundedCornerShape(22.dp, smoothing = 0.6f))
+                    .background(MiuixTheme.colorScheme.surfaceContainer)
+                    .padding(vertical = 20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (picture == null) {
+                    Text(
+                        tr("island_sim_image_none", "未导入"),
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                } else {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Image(
+                            bitmap = picture.bitmap.asImageBitmap(),
+                            contentDescription = tr("island_sim_image", "超级岛图片"),
+                            modifier = Modifier.size(112.dp, if (cover) 144.dp else 112.dp).clip(SmoothRoundedCornerShape(24.dp, smoothing = 0.6f)),
+                            contentScale = ContentScale.Crop,
+                        )
+                        Text(picture.name, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    }
+                }
+            }
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("选择图片", "选择图片"),
+                    chevron = true,
+                    enabled = !busy,
+                    onClick = { picker.launch(arrayOf("image/*")) },
+                )
+                MochiSheetListRow(
+                    title = tr("清除", "清除"),
+                    destructive = true,
+                    enabled = !busy && draft != null,
+                    onClick = { draft = null },
+                )
             }
         }
     }

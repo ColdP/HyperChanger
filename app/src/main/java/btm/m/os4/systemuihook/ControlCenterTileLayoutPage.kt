@@ -109,7 +109,7 @@ internal fun ControlCenterTileLayoutPage(openLandscape: () -> Unit, openGroup: (
     }
     AppList(padding, scroll, 28, state = listState) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SwitchPreference(title = tr("cc_layout_enable", "启用自定义布局"), checked = settings.enabled,
                     onCheckedChange = {
                         settings = settings.copy(enabled = it)
@@ -178,21 +178,21 @@ internal fun ControlCenterTileLayoutPage(openLandscape: () -> Unit, openGroup: (
         }
     }
 
-    if (confirmReset) WindowDialog(show = true, onDismissRequest = { confirmReset = false }) {
-        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Text(tr("cc_layout_reset_confirm", "即将恢复初始控制中心布局，是否确认？"),
-                modifier = Modifier.fillMaxWidth(), style = MiuixTheme.textStyles.title3, textAlign = TextAlign.Start)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassDialogButton(onClick = { confirmReset = false }, modifier = Modifier.weight(1f)) {
-                    Text(tr("取消", "取消"))
-                }
-                GlassDialogButton(onClick = {
-                    settings = settings.copy(tiles = CcTileLayouts.initial, rememberedSizes = emptyMap())
-                    store.update(service, settings)
-                    confirmReset = false
-                }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) {
-                    Text(tr("确认", "确认"))
-                }
+    if (confirmReset) WindowDialog(
+        show = true,
+        title = tr("cc_layout_reset_confirm", "即将恢复初始控制中心布局，是否确认？"),
+        onDismissRequest = { confirmReset = false },
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlassDialogButton(onClick = { confirmReset = false }, modifier = Modifier.weight(1f)) {
+                Text(tr("取消", "取消"))
+            }
+            GlassDialogButton(onClick = {
+                settings = settings.copy(tiles = CcTileLayouts.initial, rememberedSizes = emptyMap())
+                store.update(service, settings)
+                confirmReset = false
+            }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) {
+                Text(tr("确认", "确认"))
             }
         }
     }

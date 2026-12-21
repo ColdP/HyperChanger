@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -91,6 +92,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -101,7 +104,15 @@ import btm.m.liquidglass.LabelMode
 import btm.m.liquidglass.NavigationStyle
 import btm.m.liquidglass.NavigationScaleSettings
 import btm.m.liquidglass.NavigationCornerSettings
+import btm.m.os4.systemuihook.AppMochiTheme
+import btm.m.os4.systemuihook.liquidNavigationSurfaceTint
+import btm.m.os4.systemuihook.rememberMochiNavigationBackdrop
 import btm.m.os4.systemuihook.translucentHyperGlass
+import kotlinx.collections.immutable.toImmutableList
+import ui.feice.mochi.basic.MochiTabBar
+import ui.feice.mochi.basic.MochiTabBarDefaults
+import ui.feice.mochi.basic.MochiTabItem
+import ui.feice.mochi.theme.MochiGlassDefaults
 import com.kyant.shapes.RoundedRectangularShape
 import btm.m.liquidglass.AppColorMode
 import com.kyant.backdrop.Backdrop
@@ -266,7 +277,8 @@ internal fun CustomNavigation(
     colorSearchProgress: Float = 0f,
     suppressFloatingShadow: Boolean = false,
     floatingShadow: Shadow = Shadow.Default,
-    softBackdropShadow: Boolean = false
+    softBackdropShadow: Boolean = false,
+    useMochiLiquidGlass: Boolean = false,
 ) {
     val cornerShape = remember(navigationStyle, cornerSettings) {
         navigationCornerShape(
@@ -337,6 +349,24 @@ internal fun CustomNavigation(
         return@CompositionLocalProvider
     }
     val view = LocalView.current
+    val tabBarHeight = 64.dp * scale.heightFactor
+    val mochiTabBar: (@Composable (Modifier) -> Unit)? =
+        if (advancedMaterial && useMochiLiquidGlass) {
+            { barModifier ->
+                MochiLiquidBottomTabs(
+                    tabs = tabs,
+                    selectedIndex = selectedIndex.intValue,
+                    backdrop = backdrop,
+                    labelMode = effectiveMode,
+                    accentColor = accentColorOverride,
+                    height = tabBarHeight,
+                    isDarkTheme = hostIsDarkTheme,
+                    modifier = barModifier,
+                    tabImageVector = tabImageVector,
+                    tabIconContent = tabIconContent,
+                )
+            }
+        } else null
 
     Box(Modifier.fillMaxSize()) {
         if (concealHostBottomBar) {
@@ -352,7 +382,17 @@ internal fun CustomNavigation(
                 bottom = liquidBottomSpacingDp.dp
             )
         if (trailingAction == null) Box(liquidModifier) {
-            LiquidBottomTabs(
+            val tabBarModifier = Modifier
+                .align(liquidBarAlignment)
+                .floatingNavigationWidth(
+                    if (adaptiveLiquidWidth) {
+                        liquidBarWidthFraction.coerceIn(0.5f, 1f)
+                    } else {
+                        0.53f * 0.82f * 1.10f
+                    }, scale.widthFactor
+                )
+                .height(tabBarHeight)
+            if (mochiTabBar != null) mochiTabBar(tabBarModifier) else LiquidBottomTabs(
                 selectedTabIndex = { selectedIndex.intValue.coerceIn(0, tabs.lastIndex) },
                 onTabSelected = { index ->
                     view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
@@ -372,16 +412,7 @@ internal fun CustomNavigation(
                 isDarkTheme = hostIsDarkTheme,
                 accentColorOverride = accentColorOverride,
                 heightScale = scale.heightFactor,
-                modifier = Modifier
-                    .align(liquidBarAlignment)
-                    .floatingNavigationWidth(
-                        if (adaptiveLiquidWidth) {
-                            liquidBarWidthFraction.coerceIn(0.5f, 1f)
-                        } else {
-                            0.53f * 0.82f * 1.10f
-                        }, scale.widthFactor
-                    )
-                    .height(64.dp * scale.heightFactor)
+                modifier = tabBarModifier
             ) {
                 tabs.forEachIndexed { index, tab ->
                     LiquidBottomTab(
@@ -429,7 +460,7 @@ internal fun CustomNavigation(
             horizontalArrangement = Arrangement.spacedBy(8.dp * scale.widthFactor),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            LiquidBottomTabs(
+            if (mochiTabBar != null) mochiTabBar(Modifier.weight(1f).height(tabBarHeight)) else LiquidBottomTabs(
                 selectedTabIndex = { selectedIndex.intValue.coerceIn(0, tabs.lastIndex) },
                 onTabSelected = { index ->
                     view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
@@ -2000,6 +2031,103 @@ private fun RowScope.LiquidBottomTab(
         horizontalAlignment = Alignment.CenterHorizontally,
         content = content
     )
+}
+
+@Composable
+private fun MochiLiquidBottomTabs(
+    tabs: List<HostTab>,
+    selectedIndex: Int,
+    backdrop: Backdrop,
+    labelMode: LabelMode,
+    accentColor: Color?,
+    height: Dp,
+    isDarkTheme: Boolean,
+    modifier: Modifier,
+    tabImageVector: ((Int) -> ImageVector)?,
+    tabIconContent: (@Composable (Int, Color) -> Unit)?,
+) {
+    val view = LocalView.current
+    val material = LocalNavigationMaterial.current
+    val glass = remember(isDarkTheme, material.opacity) {
+        val baseTint = liquidNavigationSurfaceTint(isDarkTheme)
+        MochiGlassDefaults.Regular.copy(adaptive = false, tint = baseTint.copy(alpha = material.alpha(baseTint.alpha)))
+    }
+    val selectedPill = remember(isDarkTheme, material.selectionOpacity) {
+        Color.Black.copy(alpha = ((if (isDarkTheme) .30f else .10f) * material.selectionOpacity / 100f).coerceIn(0f, 1f))
+    }
+    BoxWithConstraints(modifier) {
+        val mochiBackdrop = rememberMochiNavigationBackdrop(
+            backdrop, material.blur, maxWidth, height, Modifier.matchParentSize(),
+        )
+        val itemWidth = maxWidth / tabs.size
+        val labelWidth = (maxWidth - 8.dp).coerceAtLeast(0.dp) / tabs.size
+        // Mochi places cells in physical left-to-right order.
+        val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val tabOrder = remember(tabs.size, isRtl) {
+            if (isRtl) tabs.indices.reversed().toList() else tabs.indices.toList()
+        }
+        val items = remember(tabs, tabOrder, labelMode, labelWidth, tabImageVector, tabIconContent) {
+            tabOrder.map { index ->
+                val tab = tabs[index]
+                MochiTabItem(
+                    label = tab.label,
+                    badge = if (tab.badge) "" else null,
+                    icon = { tint ->
+                        when {
+                            labelMode == LabelMode.TEXT_ONLY && !tab.iconOnly -> BasicText(
+                                text = tab.label,
+                                // Mochi measures the icon slot at 26dp. Text can use the full tab width.
+                                modifier = Modifier.requiredWidth(labelWidth),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    color = tint,
+                                    fontSize = 15.75.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = TextAlign.Center,
+                                ),
+                            )
+                            tabImageVector != null -> Image(
+                                imageVector = tabImageVector(index),
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(tint),
+                                modifier = Modifier.requiredSize(28.dp),
+                            )
+                            tabIconContent != null -> tabIconContent(index, tint)
+                            else -> TabIcon(tab.label, tint)
+                        }
+                    },
+                )
+            }.toImmutableList()
+        }
+        AppMochiTheme {
+            val selectTab: (Int) -> Unit = remember(tabs, tabOrder, view) {
+                { index ->
+                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    tabs[tabOrder[index]].onClick()
+                }
+            }
+            MochiTabBar(
+                selectedIndex = tabOrder.indexOf(selectedIndex.coerceIn(0, tabs.lastIndex)),
+                onSelect = selectTab,
+                onReselect = selectTab,
+                items = items,
+                behavior = MochiTabBarDefaults.behavior(
+                    height = height,
+                    itemWidth = itemWidth,
+                    showLabels = labelMode == LabelMode.ICON_AND_TEXT,
+                ),
+                colors = MochiTabBarDefaults.colors(
+                    indicator = selectedPill,
+                    selectedContent = accentColor ?: MiuixTheme.colorScheme.primary,
+                    content = MiuixTheme.colorScheme.onSurface,
+                ),
+                windowInsets = WindowInsets(0, 0, 0, 0),
+                material = glass,
+                backdrop = mochiBackdrop,
+            )
+        }
+    }
 }
 
 @Composable

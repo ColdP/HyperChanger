@@ -224,6 +224,8 @@ class HyperSystemUiModule : XposedModule() {
     private val lockscreenFaceUnlockHook by lazy { LockscreenFaceUnlockHook(this) }
     private val unlockFocusAuthHook by lazy { UnlockFocusAuthHook(this) }
     private val customDepthWallpaperHooks by lazy { CustomDepthWallpaperHooks(this) }
+    private val os4100ScreenRecorderIslandHook by lazy { Os4100ScreenRecorderIslandHook(this, TAG) }
+    private val os4100MultiAppVolumeHook by lazy { Os4100MultiAppVolumeHook(this, TAG) }
     internal fun installHook(member: java.lang.reflect.Executable) = hook(member)
 
     override fun onSystemServerStarting(param: SystemServerStartingParam) {
@@ -495,6 +497,35 @@ class HyperSystemUiModule : XposedModule() {
             PredictiveBackToHomeHook.install(this, loader, prefs)
         }.onFailure { error ->
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install predictive back-to-home hook", error)
+        }
+
+        // ---- OS 4.100 Screen Recorder Island meta-data ----
+        runCatching {
+            val computerEngine = loadFrameworkClass(loader, miuiLoader, "com.android.server.pm.ComputerEngine")
+            computerEngine?.declaredMethods
+                ?.filter { it.name == "getApplicationInfo" && it.parameterCount == 3 && it.parameterTypes[0] == String::class.java }
+                ?.forEachIndexed { idx, method ->
+                    hook(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("os4100-recorder-island:fw-app-info-$idx")
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            if (chain.getArg(0) == SYSTEM_UI &&
+                                prefs.getBoolean(KEY_OS4100_SCREEN_RECORDER_ISLAND, false) &&
+                                result is android.content.pm.ApplicationInfo
+                            ) {
+                                val flags = (chain.getArg(1) as? Number)?.toLong() ?: 0L
+                                if ((flags and android.content.pm.PackageManager.GET_META_DATA.toLong()) != 0L) {
+                                    val meta = android.os.Bundle(result.metaData ?: android.os.Bundle())
+                                    meta.putInt(Os4100ScreenRecorderIslandHook.META_SUPPORT_SCREEN_RECORDER_ISLAND, 1)
+                                    result.metaData = meta
+                                }
+                            }
+                            result
+                        }
+                }
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "OS4.100 screen-recorder framework meta-data hook unavailable", error)
         }
 
         // ---- Small window ----
@@ -1247,6 +1278,9 @@ class HyperSystemUiModule : XposedModule() {
             runCatching {
                 othersHooks.installSettingsEntryIconHook(param.defaultClassLoader, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
             }.onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install Settings entry icon hook", error) }
+            runCatching {
+                othersHooks.installSettingsStackedSignalStyleHook(param.defaultClassLoader, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+            }.onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install OS4.100 stacked signal Settings hook", error) }
             return
         }
         if (param.packageName == AIRDROP_PACKAGE) {
@@ -1351,6 +1385,8 @@ class HyperSystemUiModule : XposedModule() {
                     if (!volumePanelHooksInstalled) {
                         installVolumePanelHooks(param.defaultClassLoader, preferences)
                         volumePanelHooksInstalled = true
+                    } else if (param.packageName == SYSTEM_UI_PLUGIN) {
+                        os4100MultiAppVolumeHook.installKnown(param.defaultClassLoader, preferences)
                     }
                     if (param.packageName == SYSTEM_UI && !aospVolumePanelHooksInstalled) {
                         installAospVolumePanelFallback(param.defaultClassLoader, preferences)
@@ -1359,6 +1395,9 @@ class HyperSystemUiModule : XposedModule() {
                     if (param.packageName == SYSTEM_UI && !focusIslandWhitelistSystemUiHooksInstalled) {
                         focusIslandWhitelistSystemUiHooksInstalled =
                             installFocusIslandWhitelistSystemUiHooks(param.defaultClassLoader, preferences)
+                    }
+                    if (param.packageName == SYSTEM_UI) {
+                        os4100ScreenRecorderIslandHook.installSystemUiHooks(param.defaultClassLoader, preferences)
                     }
                     if (param.packageName == SYSTEM_UI) {
                         runCatching {
@@ -1541,6 +1580,7 @@ class HyperSystemUiModule : XposedModule() {
                         othersHooks.installSubScreenCenterAppWidgetState(param.defaultClassLoader)
                     }
                     othersHooks.installMusicControlWhitelistHook(param, preferences)
+                    othersHooks.installRearScreenLyricsHooks(param.defaultClassLoader, preferences)
                     othersHooks.installRearScreenLeftSwipeHook(param.defaultClassLoader, preferences)
                 }
                 PERSONAL_ASSISTANT -> {
@@ -3526,6 +3566,7 @@ class HyperSystemUiModule : XposedModule() {
         systemUiHooks.installDynamicIslandMiniBarHook(classLoader, preferences)
         systemUiHooks.installDynamicIslandAppearanceHooks(classLoader, preferences)
         systemUiHooks.installMultiSmallIslandHooks(classLoader, preferences)
+        os4100ScreenRecorderIslandHook.installPluginHooks(classLoader, preferences)
         if (!focusIslandWhitelistPluginHooksInstalled) {
             focusIslandWhitelistPluginHooksInstalled =
                 installFocusIslandWhitelistPluginHooks(classLoader, preferences)
@@ -3863,6 +3904,9 @@ class HyperSystemUiModule : XposedModule() {
         systemUiClassLoader: ClassLoader,
     ) {
         runCatching {
+            // Resolve delegates before either loadClass overload can re-enter their initialization.
+            val recorderHook = os4100ScreenRecorderIslandHook
+            val volumeHook = os4100MultiAppVolumeHook
             val loadClassMethod = ClassLoader::class.java.getMethod("loadClass", String::class.java)
             // ClassLoader.loadClass(String, boolean) is protected on Android.  Looking it up
             // with getMethod() throws before either discovery hook is installed, which leaves
@@ -3879,6 +3923,8 @@ class HyperSystemUiModule : XposedModule() {
                 controlCenterHooks.onHeaderClassLoaded(loadedClass, preferences)
                 notificationHooks.onClassLoaded(loadedClass, preferences)
                 islandSmoothingHook.onClassLoaded(loadedClass, preferences)
+                recorderHook.onPluginClassLoaded(loadedClass, preferences)
+                dispatchMultiAppVolumeClass(loadedClass, preferences, volumeHook)
                 lockscreenFaceUnlockHook.onClassLoaded(loadedClass)
                 if ((loadedClass.name == CONTROL_CENTER_EDIT_BUTTON_CONTROLLER_CLASS ||
                     loadedClass.name == CONTROL_CENTER_CONTENT_DISTRIBUTOR_CLASS ||
@@ -10919,8 +10965,22 @@ class HyperSystemUiModule : XposedModule() {
         }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Heads-up soft glass hooks unavailable", it) }
     }
 
+    private fun dispatchMultiAppVolumeClass(
+        loadedClass: Class<*>,
+        preferences: SharedPreferences,
+        volumeHook: Os4100MultiAppVolumeHook,
+    ) {
+        when (loadedClass.name) {
+            VOLUME_PANEL_CONTROLLER_CLASS, VOLUME_COLUMN_CLASS,
+            "com.android.systemui.miui.volume.MiuiVolumeDialogRes" ->
+                volumeHook.onPluginClassLoaded(loadedClass, preferences)
+        }
+    }
+
     private fun installCornerRadiusHooks(preferences: SharedPreferences) {
         controlCenterRadiusRuntime = ControlCenterRadiusRuntimeSettings(preferences)
+        // Accessing the lazy delegate inside loadClass can deadlock SystemUI at startup.
+        val volumeHook = os4100MultiAppVolumeHook
         // MIUI loads its Control Center implementation through a plugin class loader.
         // Discover target classes at the point that loader resolves them.
         hook(ClassLoader::class.java.getMethod("loadClass", String::class.java))
@@ -10930,6 +10990,7 @@ class HyperSystemUiModule : XposedModule() {
                 val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
                 installLoadedCornerRadiusHook(loadedClass, preferences)
                 installLoadedVolumePanelHook(loadedClass, preferences)
+                dispatchMultiAppVolumeClass(loadedClass, preferences, volumeHook)
                 loadedClass
             }
 
@@ -11385,6 +11446,7 @@ class HyperSystemUiModule : XposedModule() {
         }
         runCatching { installLoadedVolumePanelHook(classLoader.loadClass("com.android.systemui.miui.volume.Util"), preferences) }
         runCatching { installLoadedVolumePanelHook(classLoader.loadClass(MI_BACKGROUND_STYLE_CLASS), preferences) }
+        os4100MultiAppVolumeHook.installKnown(classLoader, preferences)
     }
 
     /**

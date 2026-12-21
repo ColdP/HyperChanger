@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace folder_spacing {
@@ -27,7 +28,8 @@ struct FullGlassRecord {
 struct ShortcutMenu {
     int32_t blur = 0, dim = 100;
     FullGlassRecord glass{};
-    bool enabled() const { return blur || dim != 100 || glass.enabled; }
+    uint32_t color_mode = 0;
+    bool enabled() const { return blur || dim != 100 || glass.enabled || color_mode; }
 };
 
 struct Appearance {
@@ -56,12 +58,15 @@ inline LauncherConfigTail read_launcher_config_tail(std::span<const std::byte> b
     tail.widgets = word(bytes, widget + 8);
     size_t background_end = widget;
     const size_t menu = widget - 80;
-    if (menu >= core && word(bytes, menu) == 0x554e454d && word(bytes, menu + 4) == 1) {
+    if (menu >= core && word(bytes, menu) == 0x554e454d
+        && (word(bytes, menu + 4) == 1 || word(bytes, menu + 4) == 2)) {
         const auto field = [&](size_t i) { return static_cast<int32_t>(word(bytes, menu + i * 4)); };
         ShortcutMenu value{field(2), field(3)};
-        value.glass.enabled = field(4) == 1;
+        const auto flags = word(bytes, menu + 16);
+        value.glass.enabled = flags & 1;
+        value.color_mode = flags >> 1;
         bool valid = value.blur >= -100 && value.blur <= 100 && value.dim >= 0
-            && value.dim <= 100 && word(bytes, menu + 16) <= 1;
+            && value.dim <= 100 && flags <= (field(1) == 1 ? 1u : 7u);
         for (size_t i = 0; i < 15; ++i) {
             const auto v = field(i + 5);
             if (v < (i == 0 ? 0 : i == 11 ? -200 : -100) || v > (i == 11 ? 100 : 200)) valid = false;
@@ -272,14 +277,59 @@ inline bool matches(std::span<const uint32_t> code) {
 inline bool matches_9239(std::span<const uint32_t> code) {
     return matches_layout(code, kRelease9239FunctionWords, 68, kRelease9239ReturnIndices);
 }
-// 8.01.03.338 moved both doubles by four bytes. Check the entire 92-word
-// function (including its BL targets) before selecting the +0x3f return leaf.
+// 338 uses the same control flow as 9239 and moves both doubles by four bytes.
+// Keep all receiver accesses and branches exact. Only ignore BL displacements
+// and observed image-specific Thread / object-pool load immediates.
 inline bool matches_338(std::span<const uint32_t> code) {
-    if (code.size() < kRelease9239FunctionWords || code[0] != 0xa9bf79fd
-        || code[24] != 0xf803f01f || code[87] != 0xfc03f020) return false;
-    uint64_t hash = 14695981039346656037ULL;
-    for (const auto byte : std::as_bytes(code.first(kRelease9239FunctionWords)))
-        hash = (hash ^ std::to_integer<uint8_t>(byte)) * 1099511628211ULL;
-    return hash == 0x15ac2d937efd0d8eULL;
+    constexpr std::array<uint32_t, kRelease9239FunctionWords> shape{
+        0xa9bf79fd, 0xaa0f03fd, 0xd10041ef, 0xf81f83a1, 0xf9403f40, 0xf955b800,
+        0x6b16001f, 0x54000181, 0xf9403f40, 0xf9508c00, 0xf9402370, 0x6b10001f,
+        0x54000061, 0xf97ceb62, 0x9452c6a2, 0xf97cef70, 0xf90001f0, 0xf9402b64,
+        0x9409506b, 0xb84e7001, 0x8b1c8021, 0x37200101, 0xf85f83a0, 0xf804701f,
+        0xf803f01f, kReturnStart, 0xaa1d03ef, 0xa8c179fd, 0xd65f03c0, 0xf85f83a0,
+        0xf9403f41, 0xf955f021, 0x6b16003f, 0x540001a1, 0xf9403f40, 0xf9508c00,
+        0xf9402370, 0x6b10001f, 0x54000061, 0xf97ceb62, 0x9452c688, 0x91402770,
+        0xf9411e10, 0xf90001f0, 0xf9402b64, 0x94095050, 0xf9403f40, 0xf955f000,
+        0x6b16001f, 0x540001a1, 0xf9403f40, 0xf9508c00, 0xf9402370, 0x6b10001f,
+        0x54000061, 0xf97ceb62, 0x9452c678, 0x91402770, 0xf9411e10, 0xf90001f0,
+        0xf9402b64, 0x94095040, 0xb842f001, 0x8b1c8021, 0x944322b5, 0xf841b001,
+        0xf100103f, 0x540000e1, 0xf85f83a0, 0x1e641001, 0x1e651000, 0xfc047001,
+        0xfc03f000, 0x1400000f, 0xf85f83a0, 0x1e641001, 0x97fe9aff, 0x372000c0,
+        0xf85f83a1, 0x1e641000, 0xf804703f, 0xfc03f020, 0x14000006, 0xf85f83a1,
+        0x91406771, 0xfd476220, 0xfc047020, 0xfc03f020, kReturnStart,
+        0xaa1d03ef, 0xa8c179fd, 0xd65f03c0,
+    };
+    if (code.size() < shape.size()) return false;
+    for (size_t i = 0; i < shape.size(); ++i) {
+        uint32_t mask = UINT32_MAX;
+        if ((shape[i] >> 26) == 0x25) mask = 0xfc000000;
+        else switch (i) {
+            case 5: case 9: case 13: case 15: case 31: case 35: case 39:
+            case 42: case 47: case 51: case 55: case 58: case 84: case 85:
+                mask = 0xffc003ff;
+        }
+        if ((code[i] & mask) != (shape[i] & mask)) return false;
+    }
+    return true;
+}
+
+struct SpacingLayout {
+    size_t words;
+    std::array<size_t, 2> returns;
+    bool shifted;
+};
+inline std::optional<SpacingLayout> identify_spacing(std::span<const uint32_t> code) {
+    if (matches(code)) return SpacingLayout{kFunctionWords, kReturnIndices, false};
+    if (matches_338(code)) return SpacingLayout{kRelease9239FunctionWords, kRelease9239ReturnIndices, true};
+    if (matches_9239(code)) return SpacingLayout{kRelease9239FunctionWords, kRelease9239ReturnIndices, false};
+    return {};
+}
+
+template<typename Match>
+void scan_spacing(std::span<const uint32_t> code, Match match) {
+    for (size_t i = 0; i + kFunctionWords <= code.size(); ++i) {
+        if (code[i] != 0xa9bf79fd) continue;
+        if (const auto layout = identify_spacing(code.subspan(i)); layout && !match(i, *layout)) return;
+    }
 }
 } // namespace folder_spacing

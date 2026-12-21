@@ -109,7 +109,7 @@ internal fun CameraWatermarkPage(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(span = StaggeredGridItemSpan.FullLine) {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SwitchPreference(title = tr("camera_watermark_unlock_all", "解锁所有相机水印"), checked = settings.allWatermarks,
                         onCheckedChange = { value -> update { it.copy(allWatermarks = value) } })
                     SwitchPreference(title = tr("camera_watermark_unlock_front", "去除前摄水印限制"), checked = settings.frontWatermarks,
@@ -127,7 +127,7 @@ internal fun CameraWatermarkPage(
                     value = withContext(Dispatchers.IO) { runCatching { CameraWatermarkZip.decode(entry.archive.readBytes()) }.getOrNull() }
                 }
                 val bitmap by watermarkRenderedBitmap(pack, identity, settings.suffixes, 640, previewTime)
-                Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(22.5.dp))
+                Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(26.dp))
                     .background(MiuixTheme.colorScheme.surfaceContainer).clickable(enabled = !busy) { selected = entry }) {
                     bitmap?.let { Image(it.asImageBitmap(), contentDescription = entry.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                 }
@@ -135,58 +135,98 @@ internal fun CameraWatermarkPage(
         }
     }
     pending?.let { pack ->
-        WindowDialog(show = true, insideMargin = DpSize(24.dp, 24.dp), onDismissRequest = { if (!busy) pending = null }) {
-            Column(Modifier.fillMaxWidth().heightIn(max = 620.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(tr("camera_watermark_import_confirm", "确认导入水印"), fontWeight = FontWeight.Bold, style = MiuixTheme.textStyles.title3)
-                WatermarkDialogPreview(pack, identity, settings.suffixes, previewTime)
-                GlassDialogButton({ choose() }, Modifier.fillMaxWidth(), enabled = !busy) { Text(tr("camera_watermark_reselect", "重新选择")) }
-                GlassDialogButton({ perform {
-                    withContext(Dispatchers.IO) {
-                        library.save(pack)
-                        service?.let { CameraWatermarkRemote.publish(context, it) }
+        AppMochiSheet(show = true, onDismissRequest = { if (!busy) pending = null }, dismissEnabled = !busy, initiallyExpanded = true) {
+            AppMochiSheetHeader(
+                title = tr("camera_watermark_import_confirm", "确认导入水印"),
+                onClose = { if (!busy) pending = null },
+                onConfirm = {
+                    perform {
+                        withContext(Dispatchers.IO) {
+                            library.save(pack)
+                            service?.let { CameraWatermarkRemote.publish(context, it) }
+                        }
+                        entries = withContext(Dispatchers.IO) { library.list() }
+                        pending = null
+                        changed()
                     }
-                    entries = withContext(Dispatchers.IO) { library.list() }
-                    pending = null
-                    changed()
-                } }, Modifier.fillMaxWidth(), enabled = !busy, colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("保存", "保存")) }
-                GlassDialogButton({ pending = null }, Modifier.fillMaxWidth(), enabled = !busy) { Text(tr("取消", "取消")) }
+                },
+                closeEnabled = !busy,
+                confirmEnabled = !busy,
+                confirmLabel = tr("保存", "保存"),
+            )
+            AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                WatermarkDialogPreview(pack, identity, settings.suffixes, previewTime)
+                AppSheetListCard {
+                    MochiSheetListRow(
+                        title = tr("camera_watermark_reselect", "重新选择"),
+                        chevron = true,
+                        enabled = !busy,
+                        onClick = { choose() },
+                    )
+                }
             }
         }
     }
     selected?.let { entry ->
-        WindowDialog(show = deleting == null, insideMargin = DpSize(24.dp, 24.dp), onDismissRequest = { if (!busy) selected = null }) {
-            Column(Modifier.fillMaxWidth().heightIn(max = 620.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                val pack by produceState<CameraWatermarkPackage?>(null, entry.id) {
-                    value = withContext(Dispatchers.IO) { runCatching { CameraWatermarkZip.decode(entry.archive.readBytes()) }.getOrNull() }
-                }
+        AppActionSheet(
+            show = deleting == null,
+            title = entry.name,
+            onDismissRequest = { if (!busy) selected = null },
+            dismissEnabled = !busy,
+            showCloseButton = true,
+            initiallyExpanded = true,
+        ) {
+            val pack by produceState<CameraWatermarkPackage?>(null, entry.id) {
+                value = withContext(Dispatchers.IO) { runCatching { CameraWatermarkZip.decode(entry.archive.readBytes()) }.getOrNull() }
+            }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 pack?.let { WatermarkDialogPreview(it, identity, settings.suffixes, previewTime) }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassDialogButton({ exporting = entry; exporter.launch("${entry.kind}-${entry.id.take(12)}.zip") }, Modifier.weight(1f), enabled = !busy) { Text(tr("导出", "导出")) }
-                    GlassDialogButton({ perform {
-                        val uri = withContext(Dispatchers.IO) {
-                            val directory = File(context.cacheDir, "camera_watermark_exports").apply { mkdirs() }
-                            val file = File(directory, "${entry.id}.zip")
-                            entry.archive.copyTo(file, overwrite = true)
-                            FileProvider.getUriForFile(context, "${context.packageName}.devicepresets", file)
-                        }
-                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                            type = "application/zip"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            clipData = ClipData.newRawUri(entry.name, uri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }, tr("分享", "分享")))
-                    } }, Modifier.weight(1f), enabled = !busy) { Text(tr("分享", "分享")) }
+                AppSheetListCard {
+                    MochiSheetListRow(
+                        title = tr("导出", "导出"),
+                        chevron = true,
+                        enabled = !busy,
+                        onClick = { exporting = entry; exporter.launch("${entry.kind}-${entry.id.take(12)}.zip") },
+                    )
+                    MochiSheetListRow(
+                        title = tr("分享", "分享"),
+                        chevron = true,
+                        enabled = !busy,
+                        onClick = {
+                            perform {
+                                val uri = withContext(Dispatchers.IO) {
+                                    val directory = File(context.cacheDir, "camera_watermark_exports").apply { mkdirs() }
+                                    val file = File(directory, "${entry.id}.zip")
+                                    entry.archive.copyTo(file, overwrite = true)
+                                    FileProvider.getUriForFile(context, "${context.packageName}.devicepresets", file)
+                                }
+                                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/zip"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    clipData = ClipData.newRawUri(entry.name, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }, tr("分享", "分享")))
+                            }
+                        },
+                    )
+                    MochiSheetListRow(
+                        title = tr("删除", "删除"),
+                        destructive = true,
+                        enabled = !busy,
+                        onClick = { deleting = entry },
+                    )
                 }
-                GlassDialogButton({ deleting = entry }, Modifier.fillMaxWidth(), enabled = !busy) { Text(tr("删除", "删除"), color = Color(0xFFD32F2F)) }
-                GlassDialogButton({ selected = null }, Modifier.fillMaxWidth(), enabled = !busy) { Text(tr("取消", "取消")) }
             }
         }
     }
     deleting?.let { entry ->
-        WindowDialog(show = true, insideMargin = DpSize(24.dp, 24.dp), onDismissRequest = { if (!busy) deleting = null }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(tr("camera_watermark_delete_confirm", "确定删除这个水印吗？"), fontWeight = FontWeight.Bold)
-                Text(entry.name)
+        WindowDialog(
+            show = true,
+            title = tr("camera_watermark_delete_confirm", "确定删除这个水印吗？"),
+            summary = entry.name,
+            onDismissRequest = { if (!busy) deleting = null },
+        ) {
+            Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 GlassDialogButton({ perform {
                     withContext(Dispatchers.IO) {
                         library.delete(entry)

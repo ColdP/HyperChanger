@@ -7,9 +7,11 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.CalendarContract
 import android.content.res.Configuration
+import btm.m.os4.systemuihook.hypermusiccover.next.lyrics.LyricSource
 import java.io.File
 
 class SettingsAppearanceProvider : ContentProvider() {
@@ -137,6 +139,35 @@ class SettingsAppearanceProvider : ContentProvider() {
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        if (method == METHOD_RESOLVE_REAR_LYRICS && extras != null) {
+            val request = LyricSource.SyncRequest(
+                extras.getString(EXTRA_LYRIC_PKG).orEmpty(),
+                extras.getString(EXTRA_LYRIC_TITLE).orEmpty(),
+                extras.getString(EXTRA_LYRIC_ARTIST).orEmpty(),
+                extras.getString(EXTRA_LYRIC_ALBUM).orEmpty(),
+                extras.getLong(EXTRA_LYRIC_DURATION, 0L),
+                extras.getString(EXTRA_LYRIC_ID),
+                extras.getString(EXTRA_LYRIC_DIR),
+                extras.getString(EXTRA_LYRIC_QQ_ID),
+                extras.getString(EXTRA_LYRIC_SESSION_INFO),
+                extras.getString(EXTRA_LYRIC_NATIVE_RAW),
+                extras.getBoolean(EXTRA_LYRIC_MORE_SOURCES, false),
+                extras.getBoolean(EXTRA_LYRIC_WANT_TRANS, false),
+                extras.getBoolean(EXTRA_LYRIC_WANT_ROMA, false),
+            )
+            val result = LyricSource.resolveSync(requireContext().applicationContext, request)
+            return Bundle().apply {
+                putIntArray(RESULT_LYRIC_TIMES, result.times)
+                putStringArrayList(RESULT_LYRIC_TEXTS, result.texts)
+                putStringArrayList(RESULT_LYRIC_TRANSLATIONS, result.translations)
+                putStringArrayList(RESULT_LYRIC_ROMAS, result.romas)
+                putString(RESULT_LYRIC_WHY, result.why)
+            }
+        }
+        return super.call(method, arg, extras)
+    }
 
     private fun queryLyrics(projection: Array<out String>?): Cursor {
         val columns = projection ?: LYRIC_COLUMNS
@@ -361,6 +392,25 @@ class SettingsAppearanceProvider : ContentProvider() {
         const val COLUMN_LYRIC_ARTIST = "artist"
         const val COLUMN_LYRIC_ALIASES = "aliases"
         const val COLUMN_LYRIC_TYPE = "type"
+        const val METHOD_RESOLVE_REAR_LYRICS = "resolve_rear_lyrics"
+        const val EXTRA_LYRIC_PKG = "pkg"
+        const val EXTRA_LYRIC_TITLE = "title"
+        const val EXTRA_LYRIC_ARTIST = "artist"
+        const val EXTRA_LYRIC_ALBUM = "album"
+        const val EXTRA_LYRIC_DURATION = "duration"
+        const val EXTRA_LYRIC_ID = "id"
+        const val EXTRA_LYRIC_DIR = "dir"
+        const val EXTRA_LYRIC_QQ_ID = "qq_id"
+        const val EXTRA_LYRIC_SESSION_INFO = "session_info"
+        const val EXTRA_LYRIC_NATIVE_RAW = "native_raw"
+        const val EXTRA_LYRIC_MORE_SOURCES = "more_sources"
+        const val EXTRA_LYRIC_WANT_TRANS = "want_trans"
+        const val EXTRA_LYRIC_WANT_ROMA = "want_roma"
+        const val RESULT_LYRIC_TIMES = "times"
+        const val RESULT_LYRIC_TEXTS = "texts"
+        const val RESULT_LYRIC_TRANSLATIONS = "translations"
+        const val RESULT_LYRIC_ROMAS = "romas"
+        const val RESULT_LYRIC_WHY = "why"
         private const val SCHEDULE_LOOKAHEAD_MS = 30L * 24L * 60L * 60L * 1000L
         private val SCHEDULE_COLUMNS = arrayOf(COLUMN_SCHEDULE_TITLE, COLUMN_SCHEDULE_BEGIN, COLUMN_SCHEDULE_ALL_DAY)
         private val LYRIC_COLUMNS = arrayOf(

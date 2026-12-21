@@ -32,7 +32,7 @@ object ShadeHooks {
 
     @JvmStatic
     fun install(loader: ClassLoader) {
-        ShadeBackdropBlur.install(loader)
+        IosShadeBackdropBlur.install(loader)
         try {
             ShadeStackController.deoptimize(
                 Xp.findClass("com.miui.systemui.shade.blur.ShadeBlendBlurController\$BlurProvider", loader),

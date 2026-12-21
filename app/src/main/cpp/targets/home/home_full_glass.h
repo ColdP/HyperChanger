@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 #include "home_effects.h"
+#include "home_compatibility.h"
+#include "home_native_dock.h"
 #include <array>
 #include <span>
 #include <vector>
@@ -175,6 +177,62 @@ inline bool matches(std::span<const uint32_t> code, std::span<const uint32_t> sh
     }
     return true;
 }
+struct Locations {
+    home_compatibility::MatchStatus status = home_compatibility::MatchStatus::missing;
+    const Profile *profile = nullptr;
+    uintptr_t constructor = 0, factory_call = 0, dark_return = 0, light_return = 0;
+};
+
+// Resolve the constructor, factory and both callers independently. Their
+// distances from the V7 getter vary when the AOT compiler reorders functions.
+template<class Ranges, class Read>
+Locations locate(const Ranges &ranges, Read read) {
+    using namespace home_compatibility;
+    struct Found { Result ctor, tail, dark, light; };
+    std::array<Found, kProfiles.size()> found{};
+    for (const auto &range : ranges) {
+        for (size_t i = 0; i < range.words.size(); ++i) {
+            const auto word = range.words[i];
+            if (word != kConstructorShape[0] && word != kFactoryTailShape[0]
+                && word != kDarkCallShape[0] && word != kLightCallShape[0]) continue;
+            const auto at = range.address + i * 4;
+            const auto code = range.words.subspan(i);
+            for (size_t j = 0; j < kProfiles.size(); ++j) {
+                auto &f = found[j];
+                const auto &p = kProfiles[j];
+                if (matches(code, *p.constructor_shape)) f.ctor.add(at);
+                if (matches(code, *p.factory_tail_shape)) f.tail.add(at);
+                if (matches(code, p.dark_shape)) f.dark.add(at);
+                if (matches(code, p.light_shape)) f.light.add(at);
+            }
+        }
+    }
+    Locations result;
+    for (size_t j = 0; j < kProfiles.size(); ++j) {
+        const auto &f = found[j];
+        const auto &p = kProfiles[j];
+        if (f.ctor.status == MatchStatus::missing || f.tail.status == MatchStatus::missing ||
+            f.dark.status == MatchStatus::missing || f.light.status == MatchStatus::missing) continue;
+        if (f.ctor.status != MatchStatus::unique || f.tail.status != MatchStatus::unique ||
+            f.dark.status != MatchStatus::unique || f.light.status != MatchStatus::unique)
+            return {MatchStatus::ambiguous};
+        const auto factory_call = f.tail.offset + (p.factory_call - p.factory_tail);
+        const auto dark = f.dark.offset + (p.dark_return - p.dark_call);
+        const auto light = f.light.offset + (p.light_return - p.light_call);
+        const auto target = [&](uintptr_t pc) -> uintptr_t {
+            const auto code = read(pc, 1);
+            if (code.empty() || (code[0] >> 26) != 0x25) return 0;
+            return home_native_dock::call_target(pc, code[0]);
+        };
+        const auto factory = target(dark - 4);
+        if (!factory || target(light - 4) != factory || target(factory_call) != f.ctor.offset ||
+            factory_call - factory != p.factory_call - p.factory) continue;
+        if (result.profile) return {MatchStatus::ambiguous};
+        result = {MatchStatus::unique, &p, f.ctor.offset, factory_call, dark, light};
+    }
+    return result;
+}
+
 struct Field { size_t index, parameter; uint32_t reg, offset; };
 inline constexpr std::array<Field, 15> kFields{{
     {14, 10, 6, 7},

@@ -98,7 +98,7 @@ internal fun DeviceProfilePresetsPage(
     AppPage(tr("预设库", "预设库"), back) { padding, scroll ->
         AppList(padding, scroll) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                     SharedViewArrowPreference(title = tr("云端预设库", "云端预设库"), onClick = openCloud)
                     ArrowPreference(title = tr("保存当前预设", "保存当前预设"), enabled = !busy, onClick = { showSave = true })
                 }
@@ -136,16 +136,33 @@ internal fun DeviceProfilePresetsPage(
         )
     }
     selected?.let { preset ->
-        WindowDialog(show = true, onDismissRequest = { if (!busy) selected = null }) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(preset.name, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-                Text(deviceInfoPresetSubtitle(preset.id, preset.contributor), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassDialogButton(onClick = {
+        AppActionSheet(
+            show = true,
+            title = preset.name,
+            summary = deviceInfoPresetSubtitle(preset.id, preset.contributor),
+            onDismissRequest = { if (!busy) selected = null },
+            dismissEnabled = !busy,
+            showCloseButton = true,
+        ) {
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("应用", "应用"),
+                    chevron = true,
+                    enabled = !busy,
+                    onClick = {
+                        update { preset.applyTo(it) }
+                        selected = null
+                        devicePresetToast(context, tr("devicePresetApplied", "预设已应用"))
+                    },
+                )
+                MochiSheetListRow(
+                    title = tr("分享", "分享"),
+                    chevron = true,
+                    enabled = !busy,
+                    onClick = {
                         perform {
                             val uri = withContext(Dispatchers.IO) {
                                 val directory = File(context.cacheDir, "device_preset_exports").apply { check(isDirectory || mkdirs()) }
-                                // Unique directories keep an earlier share's content stable until its receiver reads it.
                                 val folder = File(directory, java.util.UUID.randomUUID().toString()).apply { check(mkdirs()) }
                                 val file = File(folder, "${preset.id}.json")
                                 file.writeText(DeviceInfoPresetCodec.encode(preset), Charsets.UTF_8)
@@ -160,27 +177,32 @@ internal fun DeviceProfilePresetsPage(
                             context.startActivity(Intent.createChooser(intent, tr("分享", "分享")))
                             selected = null
                         }
-                    }, modifier = Modifier.weight(1f), enabled = !busy) { Text(tr("分享", "分享")) }
-                    GlassDialogButton(onClick = {
+                    },
+                )
+                MochiSheetListRow(
+                    title = tr("保存", "保存"),
+                    chevron = true,
+                    enabled = !busy,
+                    onClick = {
                         exporting = DeviceInfoPresetCodec.encode(preset)
                         exporter.launch("${preset.id}.json")
                         selected = null
-                    }, modifier = Modifier.weight(1f), enabled = !busy) { Text(tr("保存", "保存")) }
-                }
-                GlassDialogButton(onClick = {
-                    update { preset.applyTo(it) }
-                    selected = null
-                    devicePresetToast(context, tr("devicePresetApplied", "预设已应用"))
-                }, modifier = Modifier.fillMaxWidth(), enabled = !busy, colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("应用", "应用")) }
+                    },
+                )
                 preset.contributorUrl?.let { url ->
-                    GlassDialogButton(
-                        onClick = { openDevicePresetLink(context, url) },
-                        modifier = Modifier.fillMaxWidth(),
+                    MochiSheetListRow(
+                        title = tr("devicePresetContributorHome", "进入上传者主页"),
+                        chevron = true,
                         enabled = !busy,
-                    ) { Text(tr("devicePresetContributorHome", "进入上传者主页")) }
+                        onClick = { openDevicePresetLink(context, url) },
+                    )
                 }
-                GlassDialogButton(onClick = { selected = null; deleting = preset }, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text(tr("删除", "删除")) }
-                GlassDialogButton(onClick = { selected = null }, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text(tr("取消", "取消")) }
+                MochiSheetListRow(
+                    title = tr("删除", "删除"),
+                    destructive = true,
+                    enabled = !busy,
+                    onClick = { selected = null; deleting = preset },
+                )
             }
         }
     }
@@ -212,20 +234,22 @@ private fun SaveDeviceInfoPresetDialog(
     var name by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
     val validId = DeviceInfoPresetCodec.validId(id.trim())
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(tr("保存当前预设", "保存当前预设"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            TextField(value = id, onValueChange = { id = it.take(240) }, label = tr("预设ID", "预设ID"), singleLine = true, cornerRadius = 999.dp, modifier = Modifier.fillMaxWidth())
-            if (id.isNotBlank() && !validId) {
-                Text(tr("devicePresetIdHint", "预设 ID 仅支持小写字母、数字及单个连字符分隔"), style = MiuixTheme.textStyles.body2)
-            }
-            TextField(value = name, onValueChange = { name = it.take(256) }, label = tr("预设名", "预设名"), singleLine = true, cornerRadius = 999.dp, modifier = Modifier.fillMaxWidth())
-            TextField(value = description, onValueChange = { description = it.take(2048) }, label = tr("描述", "描述"), cornerRadius = 999.dp, modifier = Modifier.fillMaxWidth())
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f), enabled = !busy) { Text(tr("取消", "取消")) }
-                GlassDialogButton({ onSave(id.trim(), name.trim(), description.trim()) }, Modifier.weight(1f), enabled = !busy && validId && name.isNotBlank(), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("保存", "保存")) }
-            }
+    AppInputSheet(
+        show = show,
+        title = tr("保存当前预设", "保存当前预设"),
+        onDismissRequest = onDismiss,
+        dismissEnabled = !busy,
+        onConfirm = { onSave(id.trim(), name.trim(), description.trim()) },
+        confirmEnabled = !busy && validId && name.isNotBlank(),
+        confirmLabel = tr("保存", "保存"),
+        initiallyExpanded = true,
+    ) {
+        MochiFormField(value = id, onValueChange = { id = it.take(240) }, label = tr("预设ID", "预设ID"), singleLine = true, enabled = !busy)
+        if (id.isNotBlank() && !validId) {
+            Text(tr("devicePresetIdHint", "预设 ID 仅支持小写字母、数字及单个连字符分隔"), style = MiuixTheme.textStyles.body2, color = Color(0xFFE05353))
         }
+        MochiFormField(value = name, onValueChange = { name = it.take(256) }, label = tr("预设名", "预设名"), singleLine = true, enabled = !busy)
+        MochiFormField(value = description, onValueChange = { description = it.take(2048) }, label = tr("描述", "描述"), singleLine = false, maxLines = 4, enabled = !busy)
     }
 }
 
@@ -292,7 +316,7 @@ internal fun CloudDeviceProfilePresetsPage(
     AppPage(tr("云端预设库", "云端预设库"), back) { padding, scroll ->
         AppList(padding, scroll) {
             if (loading || failed || presets.isEmpty()) item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(when {
                             loading -> tr("devicePresetLoading", "正在加载预设…")
@@ -304,7 +328,7 @@ internal fun CloudDeviceProfilePresetsPage(
                 }
             }
             if (!loading && !failed) items(presets, key = { it.id }) { preset ->
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                     BasicComponent(
                         title = preset.name,
                         summary = deviceInfoPresetSubtitle(preset.id, preset.contributor),
@@ -325,7 +349,7 @@ internal fun CloudDeviceProfilePresetsPage(
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 22.5.dp,
+                    cornerRadius = 26.dp,
                     insideMargin = PaddingValues(16.dp),
                     onClick = { showUpload = true },
                 ) {
@@ -335,20 +359,35 @@ internal fun CloudDeviceProfilePresetsPage(
         }
     }
     if (replacing == null) selected?.let { preset ->
-        WindowDialog(show = true, onDismissRequest = { if (downloading == null) selected = null }) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(preset.name, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-                Text(deviceInfoPresetSubtitle(preset.id, preset.contributor), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassDialogButton({ requestDownload(preset, apply = false) }, Modifier.weight(1f), enabled = downloading == null) { Text(tr("下载", "下载")) }
-                    GlassDialogButton({ requestDownload(preset, apply = true) }, Modifier.weight(1f), enabled = downloading == null, colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("应用", "应用")) }
+        AppActionSheet(
+            show = true,
+            title = preset.name,
+            summary = deviceInfoPresetSubtitle(preset.id, preset.contributor),
+            onDismissRequest = { if (downloading == null) selected = null },
+            dismissEnabled = downloading == null,
+            showCloseButton = true,
+        ) {
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("应用", "应用"),
+                    chevron = true,
+                    enabled = downloading == null,
+                    onClick = { requestDownload(preset, apply = true) },
+                )
+                MochiSheetListRow(
+                    title = tr("下载", "下载"),
+                    chevron = true,
+                    enabled = downloading == null,
+                    onClick = { requestDownload(preset, apply = false) },
+                )
+                if (preset.contributorUrl != null) {
+                    MochiSheetListRow(
+                        title = tr("devicePresetContributorHome", "进入上传者主页"),
+                        chevron = true,
+                        enabled = downloading == null,
+                        onClick = { openDevicePresetLink(context, preset.contributorUrl) },
+                    )
                 }
-                GlassDialogButton(
-                    onClick = { preset.contributorUrl?.let { openDevicePresetLink(context, it) } },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = downloading == null && preset.contributorUrl != null,
-                ) { Text(tr("devicePresetContributorHome", "进入上传者主页")) }
-                GlassDialogButton({ selected = null }, Modifier.fillMaxWidth(), enabled = downloading == null) { Text(tr("取消", "取消")) }
             }
         }
     }
@@ -392,14 +431,15 @@ private fun DevicePresetConfirmationDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    WindowDialog(show = true, onDismissRequest = { if (!busy) onDismiss() }) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            Text(message, style = MiuixTheme.textStyles.body1)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f), enabled = !busy) { Text(tr("取消", "取消")) }
-                GlassDialogButton(onConfirm, Modifier.weight(1f), enabled = !busy, colors = ButtonDefaults.buttonColorsPrimary()) { Text(confirm) }
-            }
+    WindowDialog(
+        show = true,
+        title = title,
+        summary = message,
+        onDismissRequest = { if (!busy) onDismiss() },
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GlassDialogButton(onDismiss, Modifier.weight(1f), enabled = !busy) { Text(tr("取消", "取消")) }
+            GlassDialogButton(onConfirm, Modifier.weight(1f), enabled = !busy, colors = ButtonDefaults.buttonColorsPrimary()) { Text(confirm) }
         }
     }
 }

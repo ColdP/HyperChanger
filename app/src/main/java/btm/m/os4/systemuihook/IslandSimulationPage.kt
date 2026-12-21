@@ -65,7 +65,7 @@ internal fun IslandSimulationPage(onRequestNotificationPermission: () -> Unit, b
         }
         AppList(padding, scroll, 28) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                     OverlayDropdownPreference(
                         title = tr("island_sim_type", "模拟超级岛类型"),
                         items = IslandSimulationType.entries.map { it.title() },
@@ -99,7 +99,7 @@ internal fun IslandSimulationPage(onRequestNotificationPermission: () -> Unit, b
             }
             item {
                 SmallTitle(type.title(), insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp))
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                     if (type == IslandSimulationType.MOVIE_LOGISTICS) {
                         OverlayDropdownPreference(
                             title = tr("island_sim_scenario", "模拟场景"),
@@ -209,31 +209,27 @@ private fun IslandSimulationTextPreference(
         draft = value
         show = true
     })
-    if (show) WindowDialog(show = true, onDismissRequest = { show = false }) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(label, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            TextField(
-                value = draft,
-                onValueChange = { if (!numeric || it.all { char -> char in '0'..'9' }) draft = it.take(limit) },
-                label = label,
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                cornerRadius = 16.dp,
-                keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text),
-                modifier = Modifier.fillMaxWidth(),
+    if (show) AppInputSheet(
+        show = true,
+        title = label,
+        onDismissRequest = { show = false },
+        onConfirm = { onValueChange(draft.trim()); show = false },
+        confirmEnabled = !numeric || draft.toIntOrNull()?.let { it in 0..3599 } == true,
+        confirmLabel = tr("保存", "保存"),
+    ) {
+        MochiFormField(
+            value = draft,
+            onValueChange = { if (!numeric || it.all { char -> char in '0'..'9' }) draft = it.take(limit) },
+            label = label,
+            useLabelAsPlaceholder = true,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text),
+        )
+        AppSheetListCard {
+            MochiSheetListRow(
+                title = tr("island_sim_restore_default", "恢复默认"),
+                onClick = { draft = defaultValue },
             )
-            GlassDialogButton(onClick = { draft = defaultValue }, modifier = Modifier.fillMaxWidth()) {
-                Text(tr("island_sim_restore_default", "恢复默认"))
-            }
-            GlassDialogButton(
-                onClick = { onValueChange(draft.trim()); show = false },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !numeric || draft.toIntOrNull()?.let { it in 0..3599 } == true,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) { Text(tr("保存", "保存")) }
-            GlassDialogButton(onClick = { show = false }, modifier = Modifier.fillMaxWidth()) {
-                Text(tr("取消", "取消"))
-            }
         }
     }
 }

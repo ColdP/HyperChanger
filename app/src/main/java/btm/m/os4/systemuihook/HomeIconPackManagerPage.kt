@@ -281,7 +281,7 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item(key = "pack_header_card") {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(16.dp)) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(16.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -503,7 +503,7 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
 
             if (catalog != null) {
                 item(key = "search_and_filter") {
-                    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(14.dp)) {
+                    Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(14.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             TextField(
                                 value = searchQuery,
@@ -536,7 +536,7 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
 
                 if (gridRows.isEmpty()) {
                     item(key = "no_matching_icons") {
-                        Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(20.dp)) {
+                        Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(20.dp)) {
                             Text(
                                 text = tr("home_custom_icons_no_search_results", "没有找到匹配的图标"),
                                 style = MiuixTheme.textStyles.body2,
@@ -750,25 +750,16 @@ private fun IconPackDetailSheet(
         }
     }
 
-    GlassBottomSheet(
+    WindowDialog(
         show = item != null,
         title = item?.matchedApp?.label ?: item?.drawableName,
-        subtitle = item?.let { target ->
+        summary = item?.let { target ->
             if (target.matchedApp != null) "${target.matchedApp.packageName} · ${target.drawableName}"
             else target.drawableName
         },
         onDismissRequest = onDismiss,
-        headerEndAction = item?.let { target ->
-            {
-                HomeIconSheetPill(
-                    text = tr("home_custom_icons_copy_name", "复制名称"),
-                    highlighted = false,
-                    onClick = { onCopyName(target.drawableName) },
-                )
-            }
-        },
     ) {
-        val target = item ?: return@GlassBottomSheet
+        val target = item ?: return@WindowDialog
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -787,6 +778,12 @@ private fun IconPackDetailSheet(
                     bitmap = renderedBmp,
                     modifier = Modifier.weight(1f),
                 )
+            }
+            GlassDialogButton(
+                onClick = { onCopyName(target.drawableName) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(tr("home_custom_icons_copy_name", "复制名称"))
             }
             if (target.matchedApp != null) {
                 GlassDialogButton(

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package btm.m.os4.systemuihook
 
+import android.app.WallpaperManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.widget.Toast
@@ -25,6 +26,12 @@ import androidx.compose.foundation.layout.Column
 
 private const val PREFIX = "home_shortcut_menu_"
 private const val GLASS = PREFIX + "glass_"
+private const val COLOR_SYSTEM = 0
+private const val COLOR_AUTO = 1
+private const val COLOR_LIGHT = 2
+private const val COLOR_DARK = 3
+// Android's HINT_SUPPORTS_DARK_TEXT, also used by DockMaterialProvider.
+private const val SUPPORTS_DARK_TEXT = 1
 
 internal data class HomeShortcutMenuSettings(
     val blur: Int = 0,
@@ -32,12 +39,14 @@ internal data class HomeShortcutMenuSettings(
     val material: Int = 0,
     val source: Int = 0,
     val glass: SoftGlassSettings = SoftGlassSettings().resetParameters(),
+    val colorMode: Int = 0,
 )
 
 internal data class ShortcutMenuNative(
     val blur: Int = 0,
     val dim: Int = 100,
     val glass: HomeGlassNativeRecord = HomeGlassNativeRecord(),
+    val colorMode: Int = 0,
 )
 
 internal fun readShortcutMenu(p: SharedPreferences) = HomeShortcutMenuSettings(
@@ -46,9 +55,10 @@ internal fun readShortcutMenu(p: SharedPreferences) = HomeShortcutMenuSettings(
     p.getInt(PREFIX + "material", 0).coerceIn(0, 1),
     p.getInt(PREFIX + "source", 0).coerceIn(0, 2),
     readSoftGlassSettings(p, GLASS),
+    p.getInt(PREFIX + "color_mode", 0).takeIf { it in 0..3 } ?: 0,
 )
 
-internal fun resolveShortcutMenu(p: SharedPreferences): ShortcutMenuNative {
+internal fun resolveShortcutMenu(p: SharedPreferences, context: Context? = null): ShortcutMenuNative {
     val s = readShortcutMenu(p)
     val record = when {
         s.material == 0 -> HomeGlassNativeRecord()
@@ -56,7 +66,20 @@ internal fun resolveShortcutMenu(p: SharedPreferences): ShortcutMenuNative {
         s.source == 1 -> resolveHomeGlassNativeSettings(p).desktop.copy(enabled = true)
         else -> readSoftGlassSettings(p).homeNativeRecord(true)
     }
-    return ShortcutMenuNative(s.blur, s.dim, record)
+    val foreground = if (s.colorMode == COLOR_AUTO) {
+        val hints = runCatching {
+            val app = context ?: Class.forName("android.app.ActivityThread")
+                .getMethod("currentApplication").invoke(null) as? Context
+            app?.getSystemService(WallpaperManager::class.java)
+                ?.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.colorHints
+        }.getOrNull()
+        when {
+            hints == null -> COLOR_SYSTEM
+            hints and SUPPORTS_DARK_TEXT != 0 -> COLOR_DARK
+            else -> COLOR_LIGHT
+        }
+    } else s.colorMode
+    return ShortcutMenuNative(s.blur, s.dim, record, foreground)
 }
 
 internal fun shortcutMenuFollowsGlobal(p: SharedPreferences): Boolean {
@@ -69,6 +92,7 @@ private fun HomeShortcutMenuSettings.fields() = buildMap<String, Int> {
     put(PREFIX + "dim", dim)
     put(PREFIX + "material", material)
     put(PREFIX + "source", source)
+    put(PREFIX + "color_mode", colorMode)
     put(GLASS + "refraction_blur", glass.refractionBlur)
     softGlassParameters.forEach {
         put(GLASS + if (it.key == "edge_feather") "edge_feather_inverse" else it.key,
@@ -104,7 +128,9 @@ internal class ShortcutMenuStore(private val context: Context) {
 
     fun update(service: XposedService?, value: HomeShortcutMenuSettings): Boolean {
         write(local, value.copy(glass = value.glass.normalized()))
-        service?.let(::syncRemote)
+        runCatching { service?.let(::syncRemote) }.onFailure {
+            ModuleLog.w("HyperChangerHomeRecents", "Could not sync shortcut menu remote preferences", it)
+        }
         return stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(local))
     }
 }
@@ -137,7 +163,14 @@ internal fun HomeShortcutMenuPage(back: () -> Unit, changed: () -> Unit) {
                 }
             }
             item {
-                Group(tr("菜单背景", "菜单背景")) {
+                Group(tr("菜单背景与文字", "菜单背景与文字")) {
+                    OverlayDropdownPreference(
+                        title = tr("图标与文字颜色模式", "图标与文字颜色模式"),
+                        items = listOf(tr("系统默认", "系统默认"), tr("智能模式", "智能模式"),
+                            tr("浅色模式", "浅色模式"), tr("深色模式", "深色模式")),
+                        selectedIndex = state.colorMode,
+                        onSelectedIndexChange = { v -> save { it.copy(colorMode = v) } },
+                    )
                     OverlayDropdownPreference(
                         title = tr("菜单背景材质", "菜单背景材质"),
                         items = listOf(tr("系统默认", "系统默认"), tr("柔光玻璃", "柔光玻璃")),

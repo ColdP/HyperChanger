@@ -67,7 +67,7 @@ internal fun SettingsEntryIconsPage(openAppearance: () -> Unit, back: () -> Unit
     AppPage(tr("settingsEntryIcons", "自定义系统设置入口图标"), back, restartScopes = setOf(ScopeApplication.SETTINGS)) { padding, scroll ->
         AppList(padding, scroll) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                     ArrowPreference(
                         title = tr("settingsIconsBatchImport", "批量导入"),
                         enabled = loaded && !busy,
@@ -86,7 +86,7 @@ internal fun SettingsEntryIconsPage(openAppearance: () -> Unit, back: () -> Unit
             }
             settingsEntryIconGroups.forEach { group ->
                 item {
-                    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                    Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                         group.forEach { entry ->
                             ArrowPreference(
                                 title = entry.label(),
@@ -121,10 +121,13 @@ internal fun SettingsEntryIconsPage(openAppearance: () -> Unit, back: () -> Unit
             onDismiss = { editing = null },
         )
     }
-    if (confirmReset) WindowDialog(show = true, onDismissRequest = { if (!busy) confirmReset = false }) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(tr("settingsIconsResetAll", "全部恢复默认"), style = MiuixTheme.textStyles.title3)
-            Text(tr("settingsIconsResetConfirm", "确定清除所有已导入的入口图标并恢复系统默认图标？"))
+    if (confirmReset) WindowDialog(
+        show = true,
+        title = tr("settingsIconsResetAll", "全部恢复默认"),
+        summary = tr("settingsIconsResetConfirm", "确定清除所有已导入的入口图标并恢复系统默认图标？"),
+        onDismissRequest = { if (!busy) confirmReset = false },
+    ) {
+        Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassDialogButton(
                 onClick = { save(SettingsEntryIconPack("", emptyMap())) { confirmReset = false } },
                 modifier = Modifier.fillMaxWidth(), enabled = !busy,
@@ -179,35 +182,44 @@ private fun SettingsEntryIconImportDialog(
             } finally { reading = false }
         }
     }
-    WindowDialog(show = true, onDismissRequest = { if (!busy) onDismiss() }) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.Start) {
-            val selected = draft
-            if (selected == null) Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.CenterStart) {
-                Text(tr("settingsIconsPendingFile", "待选择文件"), style = MiuixTheme.textStyles.title3, textAlign = TextAlign.Start)
-            } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.Start)) {
-                // Show the first five imported icons, rather than five fixed entries that may be absent.
-                selected.icons.entries.take(5).forEach { (id, bitmap) ->
-                    SettingsEntryIconPreview(bitmap, settingsEntryIconCatalog.first { it.id == id }.label())
+    AppMochiSheet(show = true, onDismissRequest = { if (!busy) onDismiss() }, dismissEnabled = !busy) {
+        val selected = draft
+        AppMochiSheetHeader(
+            title = selected?.name ?: tr("settingsIconsPendingFile", "待选择文件"),
+            onClose = onDismiss,
+            onConfirm = { draft?.let(onSave) },
+            closeEnabled = !busy,
+            confirmEnabled = !busy && draft != null,
+            confirmLabel = tr("保存", "保存"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (selected != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+                    selected.icons.entries.take(5).forEach { (id, bitmap) ->
+                        SettingsEntryIconPreview(bitmap, settingsEntryIconCatalog.first { it.id == id }.label())
+                    }
                 }
+            } else {
+                Text(
+                    tr("settingsIconsChooseArchive", "请选择文件"),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
             }
-            Text(
-                selected?.name ?: tr("settingsIconsChooseArchive", "请选择文件"),
-                style = MiuixTheme.textStyles.body2,
-                textAlign = TextAlign.Start,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassDialogButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f), enabled = !busy) {
-                    Text(tr("选择文件", "选择文件"))
-                }
-                GlassDialogButton(onClick = { draft = null }, modifier = Modifier.weight(1f), enabled = !busy && draft != null) {
-                    Text(tr("清除", "清除"))
-                }
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("选择文件", "选择文件"),
+                    chevron = true,
+                    enabled = !busy,
+                    onClick = { picker.launch(arrayOf("*/*")) },
+                )
+                MochiSheetListRow(
+                    title = tr("清除", "清除"),
+                    destructive = true,
+                    enabled = !busy && draft != null,
+                    onClick = { draft = null },
+                )
             }
-            GlassDialogButton(
-                onClick = { draft?.let(onSave) }, modifier = Modifier.fillMaxWidth(), enabled = !busy && draft != null,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) { Text(tr("保存", "保存")) }
-            GlassDialogButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text(tr("取消", "取消")) }
         }
     }
 }
@@ -236,22 +248,33 @@ internal fun SettingsEntrySingleIconDialog(
             } finally { reading = false }
         }
     }
-    WindowDialog(show = true, onDismissRequest = { if (!busy) onDismiss() }) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.Start) {
-            Text(title, style = MiuixTheme.textStyles.title3, textAlign = TextAlign.Start)
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) { SettingsEntryIconPreview(draft, title) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassDialogButton(onClick = { picker.launch(arrayOf("image/*")) }, modifier = Modifier.weight(1f), enabled = !busy) {
-                    Text(tr("选择图片", "选择图片"))
-                }
-                GlassDialogButton(onClick = { draft = null }, modifier = Modifier.weight(1f), enabled = !busy && draft != null) {
-                    Text(tr("恢复默认", "恢复默认"))
-                }
+    AppMochiSheet(show = true, onDismissRequest = { if (!busy) onDismiss() }, dismissEnabled = !busy) {
+        AppMochiSheetHeader(
+            title = title,
+            onClose = onDismiss,
+            onConfirm = { onSave(draft) },
+            closeEnabled = !busy,
+            confirmEnabled = !busy,
+            confirmLabel = tr("保存", "保存"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                SettingsEntryIconPreview(draft, title)
             }
-            GlassDialogButton(onClick = { onSave(draft) }, modifier = Modifier.fillMaxWidth(), enabled = !busy, colors = ButtonDefaults.buttonColorsPrimary()) {
-                Text(tr("保存", "保存"))
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("选择图片", "选择图片"),
+                    chevron = true,
+                    enabled = !busy,
+                    onClick = { picker.launch(arrayOf("image/*")) },
+                )
+                MochiSheetListRow(
+                    title = tr("恢复默认", "恢复默认"),
+                    destructive = true,
+                    enabled = !busy && draft != null,
+                    onClick = { draft = null },
+                )
             }
-            GlassDialogButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text(tr("取消", "取消")) }
         }
     }
 }

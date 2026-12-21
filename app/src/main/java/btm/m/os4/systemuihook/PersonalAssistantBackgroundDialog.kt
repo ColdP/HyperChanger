@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -49,25 +50,11 @@ internal fun PersonalAssistantBackgroundDialog(
             } finally { busy = false }
         }
     }
-    WindowDialog(show = true, onDismissRequest = { if (!busy) onDismiss() }) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.Start) {
-            val image = draft
-            if (image == null) {
-                Text(tr("未导入", "未导入"), style = MiuixTheme.textStyles.title3)
-            } else {
-                Image(image.bitmap.asImageBitmap(), contentDescription = tr("负一屏背景预览", "负一屏背景预览"),
-                    modifier = Modifier.size(120.dp, 168.dp).clip(RoundedCornerShape(20.dp)), contentScale = ContentScale.Crop)
-            }
-            Text(image?.name ?: tr("请导入背景文件", "请导入背景文件"), style = MiuixTheme.textStyles.body2)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassDialogButton(onClick = { picker.launch(arrayOf("image/*")) }, modifier = Modifier.weight(1f), enabled = !busy) {
-                    Text(tr("选择文件", "选择文件"))
-                }
-                GlassDialogButton(onClick = { draft = null }, modifier = Modifier.weight(1f), enabled = !busy && draft != null) {
-                    Text(tr("清除文件", "清除文件"))
-                }
-            }
-            GlassDialogButton(onClick = {
+    AppMochiSheet(show = true, onDismissRequest = { if (!busy) onDismiss() }, dismissEnabled = !busy) {
+        AppMochiSheetHeader(
+            title = tr("负一屏背景预览", "负一屏背景预览"),
+            onClose = onDismiss,
+            onConfirm = {
                 val selected = draft
                 scope.launch {
                     busy = true
@@ -81,10 +68,51 @@ internal fun PersonalAssistantBackgroundDialog(
                         Toast.makeText(context, tr("背景文件保存失败，请重试", "背景文件保存失败，请重试"), Toast.LENGTH_SHORT).show()
                     } finally { busy = false }
                 }
-            }, modifier = Modifier.fillMaxWidth(), enabled = !busy, colors = ButtonDefaults.buttonColorsPrimary()) {
-                Text(tr("保存", "保存"))
+            },
+            closeEnabled = !busy,
+            confirmEnabled = !busy,
+            confirmLabel = tr("保存", "保存"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            val image = draft
+            Box(
+                Modifier.fillMaxWidth()
+                    .clip(SmoothRoundedCornerShape(22.dp, smoothing = 0.6f))
+                    .background(MiuixTheme.colorScheme.surfaceContainer)
+                    .padding(vertical = 20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (image == null) {
+                    Text(tr("未导入", "未导入"), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                } else {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Image(
+                            image.bitmap.asImageBitmap(),
+                            contentDescription = tr("负一屏背景预览", "负一屏背景预览"),
+                            modifier = Modifier.size(120.dp, 168.dp).clip(SmoothRoundedCornerShape(20.dp, smoothing = 0.6f)),
+                            contentScale = ContentScale.Crop,
+                        )
+                        Text(image.name, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    }
+                }
             }
-            GlassDialogButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text(tr("取消", "取消")) }
+            if (image == null) {
+                Text(tr("请导入背景文件", "请导入背景文件"), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            }
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("选择文件", "选择文件"),
+                    chevron = true,
+                    enabled = !busy,
+                    onClick = { picker.launch(arrayOf("image/*")) },
+                )
+                MochiSheetListRow(
+                    title = tr("清除文件", "清除文件"),
+                    destructive = true,
+                    enabled = !busy && draft != null,
+                    onClick = { draft = null },
+                )
+            }
         }
     }
 }

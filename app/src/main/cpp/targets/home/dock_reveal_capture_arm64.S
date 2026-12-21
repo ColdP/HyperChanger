@@ -88,6 +88,20 @@ dock_reveal_capture_entry:
     mov x16, x12
     follow 0x13, 4   // RenderStack
     mov x12, x16 // Same Stack owns the glass and original icon row.
+    // On 338 validate both branches locally, independent of outer wrappers.
+    adrp x17, dock_reveal_local_graph
+    ldr w17, [x17, :lo12:dock_reveal_local_graph]
+    cbz w17, .Louter
+    follow_box 0x63, 2, .Louter
+    follow_box 0x5b, 1, .Louter
+    cmp x16, x9
+    b.ne .Louter
+    mov x16, x12
+    follow_box 0x67, 12, .Louter
+    follow_box 0x5b, 13, .Louter
+    b .Lrow
+.Louter:
+    mov x16, x12
     follow 0x13, 5   // _RenderLayoutBuilder
     follow 0x13, 6   // RenderPadding
     follow 0x13, 7   // RenderConstrainedBox
@@ -100,6 +114,7 @@ dock_reveal_capture_entry:
     mov x16, x12
     follow_box 0x67, 12, .Lbackground_bind // Stack.lastChild: Semantics wrapper.
     follow_box 0x5b, 13, .Lbackground_bind // child: original icon row.
+.Lrow:
     follow_box 0x63, 11, .Lbackground_bind // firstChild: RenderHyperTransform.
     mov x12, x16
     follow 7, 14, .Lbackground_bind        // MultiChildLayoutParentData.
@@ -179,6 +194,17 @@ dock_reveal_icon_entry:
     icon_follow 0x13, 12
     icon_follow 0x13, 4
     mov x12, x16 // Common Stack, shared by the icon row and glass sibling.
+    adrp x17, dock_reveal_local_graph
+    ldr w17, [x17, :lo12:dock_reveal_local_graph]
+    cbz w17, .Licon_outer
+    follow_box 0x67, 12, .Licon_outer
+    follow_box 0x5b, 13, .Licon_outer
+    follow_box 0x63, 11, .Licon_outer
+    cmp x16, x9
+    b.ne .Licon_outer
+    b .Lglass_sibling
+.Licon_outer:
+    mov x16, x12
     icon_follow 0x13, 5
     icon_follow 0x13, 6
     icon_follow 0x13, 7
@@ -190,6 +216,7 @@ dock_reveal_icon_entry:
     // transforms deliberately drop LayerHandle.layer, so comparing their old
     // native IDs rejected every icon after a normal unlock. No Dart pointer
     // survives this callback; bind only the verified clip's numeric native ID.
+.Lglass_sibling:
     mov x16, x12
     icon_follow_box 0x63, 2 // Stack.firstChild is the Dock physical shape.
     mov x12, x16

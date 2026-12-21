@@ -28,7 +28,7 @@ internal fun PortalMaterialPage(back: () -> Unit) {
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     OverlayDropdownPreference(
                         title = tr("背景材质", "背景材质"),
                         items = listOf(tr("系统默认", "系统默认"), tr("高级材质", "高级材质"), tr("柔光玻璃", "柔光玻璃")),

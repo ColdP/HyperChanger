@@ -47,31 +47,33 @@ internal fun LockscreenCapsuleNotificationPreference(automatic: Boolean = false)
     )
     if (show) {
         var selected by rememberSaveable { mutableIntStateOf(types) }
-        WindowDialog(show = true, onDismissRequest = { show = false }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title,
-                    style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-                Text(if (automatic) tr("capsuleAutoCollapseHint", "仅选中的通知类型会自动收起，未选中的类型需要手动下滑。仅对允许加入锁屏胶囊的类型生效。")
+        AppMochiSheet(show = true, onDismissRequest = { show = false }) {
+            AppMochiSheetHeader(
+                title = title,
+                onClose = { show = false },
+                onConfirm = {
+                    if (automatic) { behavior.update(service, selected); types = behavior.types }
+                    else { store.update(service, selected); types = store.types }
+                    changed()
+                    show = false
+                },
+                confirmLabel = tr("保存", "保存"),
+            )
+            AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    if (automatic) tr("capsuleAutoCollapseHint", "仅选中的通知类型会自动收起，未选中的类型需要手动下滑。仅对允许加入锁屏胶囊的类型生效。")
                     else tr("capsuleNotificationTypesHint", "仅选中的通知类型会转换为锁屏胶囊，未选中的通知保持系统原样。"),
-                    style = MiuixTheme.textStyles.body2)
-                items.forEach { (bit, title) ->
-                    val toggle = { selected = selected xor bit }
-                    Row(Modifier.fillMaxWidth().clickable(onClick = toggle).padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(state = if (selected and bit != 0) ToggleableState.On else ToggleableState.Off,
-                            onClick = toggle)
-                        Text(title, style = MiuixTheme.textStyles.body1, modifier = Modifier.padding(start = 10.dp))
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                AppSheetListCard {
+                    items.forEach { (bit, label) ->
+                        MochiSheetListRow(
+                            title = label,
+                            checked = selected and bit != 0,
+                            onClick = { selected = selected xor bit },
+                        )
                     }
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassDialogButton({ show = false }, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                    GlassDialogButton({
-                        if (automatic) { behavior.update(service, selected); types = behavior.types }
-                        else { store.update(service, selected); types = store.types }
-                        changed()
-                        show = false
-                    }, Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("保存", "保存")) }
                 }
             }
         }

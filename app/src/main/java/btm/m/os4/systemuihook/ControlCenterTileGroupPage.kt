@@ -125,7 +125,7 @@ internal fun ControlCenterTileGroupPage(back: () -> Unit) = AppPage(
 
     AppList(padding, scroll, 28) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 Column(
                     Modifier.fillMaxWidth().padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1260,39 +1260,22 @@ private fun TileGroupSaveSheet(
     val exists = settings.presets.any { it.name == trimmed }
     val updating = exists && trimmed == editingName
     val canSave = trimmed.isNotEmpty() && (updating || (!exists && settings.presets.size < CC_TILE_GROUP_MAX_PRESETS))
-    GlassBottomSheet(
+    AppInputSheet(
         show = show,
         title = if (updating) tr("cc_tile_group_update", "更新组合") else tr("cc_tile_group_save", "保存组合"),
+        summary = if (exists && !updating) tr("cc_tile_group_name_exists", "已存在同名组合。") else null,
         onDismissRequest = onDismiss,
+        onConfirm = { onSave(trimmed) },
+        confirmEnabled = canSave,
+        confirmLabel = if (updating) tr("cc_tile_group_update", "更新组合") else tr("cc_tile_group_save", "保存组合"),
     ) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextField(
-                value = name,
-                onValueChange = { name = it.take(40) },
-                label = tr("cc_tile_group_name", "组合名称"),
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (exists && !updating) {
-                Text(
-                    tr("cc_tile_group_name_exists", "已存在同名组合。"),
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton(
-                    { onSave(trimmed) },
-                    Modifier.weight(1f),
-                    enabled = canSave,
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) {
-                    Text(if (updating) tr("cc_tile_group_update", "更新组合") else tr("cc_tile_group_save", "保存组合"))
-                }
-            }
-        }
+        MochiFormField(
+            value = name,
+            onValueChange = { name = it.take(40) },
+            label = tr("cc_tile_group_name", "组合名称"),
+            useLabelAsPlaceholder = true,
+            singleLine = true,
+        )
     }
 }
 

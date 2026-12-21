@@ -98,7 +98,7 @@ internal fun LegalReadingCard(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         Card(
             modifier = Modifier.widthIn(max = 840.dp).fillMaxWidth(),
-            cornerRadius = 22.5.dp,
+            cornerRadius = 26.dp,
             insideMargin = PaddingValues(20.dp),
         ) {
             SelectionContainer {

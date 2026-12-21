@@ -156,7 +156,7 @@ internal fun LockscreenClockFontLibraryPage(back: () -> Unit) {
                 item(key = "usage_hint") {
                     Card(
                         Modifier.fillMaxWidth(),
-                        cornerRadius = 22.5.dp,
+                        cornerRadius = 26.dp,
                         insideMargin = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                     ) {
                         Text(
@@ -173,7 +173,7 @@ internal fun LockscreenClockFontLibraryPage(back: () -> Unit) {
                     item(key = "empty") {
                         Card(
                             Modifier.fillMaxWidth(),
-                            cornerRadius = 22.5.dp,
+                            cornerRadius = 26.dp,
                             insideMargin = PaddingValues(horizontal = 20.dp, vertical = 28.dp),
                         ) {
                             Column(
@@ -213,21 +213,39 @@ internal fun LockscreenClockFontLibraryPage(back: () -> Unit) {
 
     // Import dialog referencing DeviceAppearanceAssetPreference's Import LOGO dialog.
     if (showImportDialog) {
-        WindowDialog(
+        val preview = pendingFont
+        AppMochiSheet(
             show = true,
-            insideMargin = DpSize(24.dp, 24.dp),
             onDismissRequest = { if (!busy) showImportDialog = false },
+            dismissEnabled = !busy,
+            initiallyExpanded = preview != null,
         ) {
-            val preview = pendingFont
-            Column(
-                Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.Start,
-            ) {
-                Text(
-                    tr("lockscreen_clock_font_import", "导入时钟字体"),
-                    style = MiuixTheme.textStyles.title3,
-                )
+            AppMochiSheetHeader(
+                title = tr("lockscreen_clock_font_import", "导入时钟字体"),
+                onClose = { if (!busy) showImportDialog = false },
+                onConfirm = {
+                    val chosen = preview ?: return@AppMochiSheetHeader
+                    perform(tr("lockscreen_clock_font_subset_failed", "无法生成纯数字字体，请确认字体包含 0–9 和冒号")) {
+                        withContext(Dispatchers.IO) {
+                            library.importFromUri(chosen.uri, pendingDisplayName)
+                            service?.let { LockscreenClockFontRemote.publish(context, it) }
+                            store.update(service) {
+                                it.copy(fontVersion = System.currentTimeMillis())
+                            }
+                        }
+                        entries = withContext(Dispatchers.IO) { library.list() }
+                        pendingFont = null
+                        pendingDisplayName = ""
+                        showImportDialog = false
+                        changed()
+                        Toast.makeText(context, tr("已导入", "已导入"), Toast.LENGTH_SHORT).show()
+                    }
+                },
+                closeEnabled = !busy,
+                confirmEnabled = preview != null && !busy,
+                confirmLabel = tr("保存", "保存"),
+            )
+            AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 ClockFontDialogPreviewBox(
                     typeface = preview?.typeface,
                     emptyText = tr("未导入", "未导入"),
@@ -247,16 +265,19 @@ internal fun LockscreenClockFontLibraryPage(back: () -> Unit) {
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    TextField(
+                    MochiFormField(
                         value = pendingDisplayName,
                         onValueChange = { pendingDisplayName = it.take(80) },
                         label = tr("lockscreen_clock_font_name_label", "字体名称"),
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy,
                     )
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassDialogButton(
+                AppSheetListCard {
+                    MochiSheetListRow(
+                        title = tr("选择文件", "选择文件"),
+                        chevron = true,
+                        enabled = !busy,
                         onClick = {
                             fontPicker.launch(
                                 arrayOf(
@@ -269,79 +290,36 @@ internal fun LockscreenClockFontLibraryPage(back: () -> Unit) {
                                 ),
                             )
                         },
-                        modifier = Modifier.weight(1f),
-                        enabled = !busy,
-                    ) { Text(tr("选择文件", "选择文件")) }
-                    GlassDialogButton(
+                    )
+                    MochiSheetListRow(
+                        title = tr("清除", "清除"),
+                        destructive = true,
+                        enabled = preview != null && !busy,
                         onClick = {
                             pendingFont = null
                             pendingDisplayName = ""
                         },
-                        modifier = Modifier.weight(1f),
-                        enabled = preview != null && !busy,
-                    ) { Text(tr("清除", "清除")) }
+                    )
                 }
-                GlassDialogButton(
-                    onClick = {
-                        val chosen = preview ?: return@GlassDialogButton
-                        perform(tr("lockscreen_clock_font_subset_failed", "无法生成纯数字字体，请确认字体包含 0–9 和冒号")) {
-                            withContext(Dispatchers.IO) {
-                                library.importFromUri(chosen.uri, pendingDisplayName)
-                                service?.let { LockscreenClockFontRemote.publish(context, it) }
-                                store.update(service) {
-                                    it.copy(fontVersion = System.currentTimeMillis())
-                                }
-                            }
-                            entries = withContext(Dispatchers.IO) { library.list() }
-                            pendingFont = null
-                            pendingDisplayName = ""
-                            showImportDialog = false
-                            changed()
-                            Toast.makeText(context, tr("已导入", "已导入"), Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = preview != null && !busy,
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("保存", "保存")) }
-                GlassDialogButton(
-                    onClick = { showImportDialog = false },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !busy,
-                ) { Text(tr("取消", "取消")) }
             }
         }
     }
 
-    // Card detail & action dialog.
+    // Card detail & action sheet.
     selectedEntry?.let { entry ->
         val typeface by produceState<Typeface?>(null, entry.id, entry.file.lastModified()) {
             value = withContext(Dispatchers.IO) { ClockFontParser.buildTypeface(entry.file) }
         }
-        WindowDialog(
+        AppActionSheet(
             show = deletingEntry == null && renamingEntry == null,
-            insideMargin = DpSize(24.dp, 24.dp),
+            title = entry.name,
+            summary = buildFontMetaLine(entry.fileName, entry.format, entry.sizeBytes, entry.isVariable, entry.hasHeightAxis),
             onDismissRequest = { if (!busy) selectedEntry = null },
+            dismissEnabled = !busy,
+            showCloseButton = true,
+            initiallyExpanded = true,
         ) {
-            Column(
-                Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.Start,
-            ) {
-                Text(
-                    entry.name,
-                    style = MiuixTheme.textStyles.title3,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    buildFontMetaLine(entry.fileName, entry.format, entry.sizeBytes, entry.isVariable, entry.hasHeightAxis),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 ClockFontDialogPreviewBox(
                     typeface = typeface,
                     emptyText = tr("lockscreen_clock_font_preview_unavailable", "预览加载失败"),
@@ -352,94 +330,79 @@ internal fun LockscreenClockFontLibraryPage(back: () -> Unit) {
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
-                if (!entry.digitsOnly) {
-                    GlassDialogButton(
-                        onClick = {
-                            perform(tr("lockscreen_clock_font_subset_failed", "无法生成纯数字字体，请确认字体包含 0–9 和冒号")) {
-                                val converted = withContext(Dispatchers.IO) {
-                                    library.convertToDigits(entry.id).also {
-                                        service?.let { svc -> LockscreenClockFontRemote.publish(context, svc) }
-                                        store.update(service) { s -> s.copy(fontVersion = System.currentTimeMillis()) }
+                AppSheetListCard {
+                    if (!entry.digitsOnly) {
+                        MochiSheetListRow(
+                            title = tr("lockscreen_clock_font_convert_digits", "转换为纯数字字体"),
+                            chevron = true,
+                            enabled = !busy,
+                            onClick = {
+                                perform(tr("lockscreen_clock_font_subset_failed", "无法生成纯数字字体，请确认字体包含 0–9 和冒号")) {
+                                    val converted = withContext(Dispatchers.IO) {
+                                        library.convertToDigits(entry.id).also {
+                                            service?.let { svc -> LockscreenClockFontRemote.publish(context, svc) }
+                                            store.update(service) { s -> s.copy(fontVersion = System.currentTimeMillis()) }
+                                        }
                                     }
+                                    entries = withContext(Dispatchers.IO) { library.list() }
+                                    selectedEntry = converted
+                                    changed()
                                 }
-                                entries = withContext(Dispatchers.IO) { library.list() }
-                                selectedEntry = converted
-                                changed()
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
+                            },
+                        )
+                    }
+                    MochiSheetListRow(
+                        title = tr("lockscreen_clock_font_rename", "重命名"),
+                        chevron = true,
                         enabled = !busy,
-                    ) { Text(tr("lockscreen_clock_font_convert_digits", "转换为纯数字字体")) }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassDialogButton(
                         onClick = {
                             renameInput = entry.name
                             renamingEntry = entry
                         },
-                        modifier = Modifier.weight(1f),
+                    )
+                    MochiSheetListRow(
+                        title = tr("删除", "删除"),
+                        destructive = true,
                         enabled = !busy,
-                    ) { Text(tr("lockscreen_clock_font_rename", "重命名")) }
-                    GlassDialogButton(
                         onClick = { deletingEntry = entry },
-                        modifier = Modifier.weight(1f),
-                        enabled = !busy,
-                    ) { Text(tr("删除", "删除"), color = Color(0xFFD32F2F)) }
+                    )
                 }
-                GlassDialogButton(
-                    onClick = { selectedEntry = null },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !busy,
-                ) { Text(tr("取消", "取消")) }
             }
         }
     }
 
-    // Rename dialog.
+    // Rename sheet.
     renamingEntry?.let { entry ->
-        WindowDialog(
+        AppInputSheet(
             show = true,
-            insideMargin = DpSize(24.dp, 24.dp),
+            title = tr("lockscreen_clock_font_rename", "重命名"),
             onDismissRequest = { if (!busy) renamingEntry = null },
-        ) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    tr("lockscreen_clock_font_rename", "重命名"),
-                    style = MiuixTheme.textStyles.title3,
-                )
-                TextField(
-                    value = renameInput,
-                    onValueChange = { renameInput = it.take(80) },
-                    label = tr("lockscreen_clock_font_name_label", "字体名称"),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                GlassDialogButton(
-                    onClick = {
-                        val trimmed = renameInput.trim()
-                        if (trimmed.isEmpty()) return@GlassDialogButton
-                        perform(tr("操作失败", "操作失败")) {
-                            val updated = withContext(Dispatchers.IO) {
-                                library.rename(entry.id, trimmed).also {
-                                    store.update(service) { s -> s.copy(fontVersion = System.currentTimeMillis()) }
-                                    service?.let { svc -> LockscreenClockFontRemote.publish(context, svc) }
-                                }
-                            }
-                            entries = withContext(Dispatchers.IO) { library.list() }
-                            selectedEntry = updated
-                            renamingEntry = null
+            dismissEnabled = !busy,
+            onConfirm = {
+                val trimmed = renameInput.trim()
+                if (trimmed.isEmpty()) return@AppInputSheet
+                perform(tr("操作失败", "操作失败")) {
+                    val updated = withContext(Dispatchers.IO) {
+                        library.rename(entry.id, trimmed).also {
+                            store.update(service) { s -> s.copy(fontVersion = System.currentTimeMillis()) }
+                            service?.let { svc -> LockscreenClockFontRemote.publish(context, svc) }
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = renameInput.isNotBlank() && !busy,
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("保存", "保存")) }
-                GlassDialogButton(
-                    onClick = { renamingEntry = null },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !busy,
-                ) { Text(tr("取消", "取消")) }
-            }
+                    }
+                    entries = withContext(Dispatchers.IO) { library.list() }
+                    selectedEntry = updated
+                    renamingEntry = null
+                }
+            },
+            confirmEnabled = renameInput.isNotBlank() && !busy,
+            confirmLabel = tr("保存", "保存"),
+        ) {
+            MochiFormField(
+                value = renameInput,
+                onValueChange = { renameInput = it.take(80) },
+                label = tr("lockscreen_clock_font_name_label", "字体名称"),
+                singleLine = true,
+                enabled = !busy,
+            )
         }
     }
 
@@ -447,16 +410,11 @@ internal fun LockscreenClockFontLibraryPage(back: () -> Unit) {
     deletingEntry?.let { entry ->
         WindowDialog(
             show = true,
-            insideMargin = DpSize(24.dp, 24.dp),
+            title = tr("lockscreen_clock_font_delete_confirm", "确定删除这个字体吗？"),
+            summary = entry.name,
             onDismissRequest = { if (!busy) deletingEntry = null },
         ) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    tr("lockscreen_clock_font_delete_confirm", "确定删除这个字体吗？"),
-                    style = MiuixTheme.textStyles.title3,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(entry.name, style = MiuixTheme.textStyles.body2)
+            Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 GlassDialogButton(
                     onClick = {
                         perform(tr("操作失败", "操作失败")) {
@@ -500,7 +458,7 @@ private fun ClockFontLibraryCard(
     val previewTime = remember { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()) }
     Card(
         Modifier.fillMaxWidth(),
-        cornerRadius = 22.5.dp,
+        cornerRadius = 26.dp,
         insideMargin = PaddingValues(16.dp),
         onClick = onClick,
     ) {

@@ -28,13 +28,11 @@ folder_edge_blur_\name:
 .endm
 
 .macro edge_enabled next, fallback
-    adrp x9, folder_edge_blur_image_base
-    add x9, x9, :lo12:folder_edge_blur_image_base
+    adrp x9, folder_edge_continuations
+    add x9, x9, :lo12:folder_edge_continuations
+    add x9, x9, #(\next * 8)
     ldar x9, [x9]
-    movz x10, #(\next & 0xffff)
-    movk x10, #(\next >> 16), lsl #16
-    sub x10, x17, x10
-    cmp x9, x10
+    cmp x9, x17
     b.ne \fallback
     adrp x9, folder_viewport_flags
     add x9, x9, :lo12:folder_viewport_flags
@@ -68,8 +66,8 @@ edge_entry \name
 .size folder_edge_blur_\name, .-folder_edge_blur_\name
 .endm
 
-grid_divider divider,     0x147cd14, 0x01f0d21c
-grid_divider divider_338, 0x16f4f3c, 0x020ee21c
+grid_divider divider,     0, 0x01f0d21c
+grid_divider divider_338, 0, 0x020ee21c
 
 // Each edge is an independent, tightly constrained sibling of the grid.
 // The stock GradientBlurWidget builds its own ClipRect and BackdropFilter.
@@ -217,8 +215,8 @@ edge_entry \name
 .endm
 
 // Pool references mirror the native grid Stack, _buildGridEdge and gradient constructor.
-wrap_grid wrap, 0x147d8c0, 0x6eb8, 0x63, 0x5b, 0x01fe551c, 0x01efc21c, 0x01f3831c, 0x01e8f21c, 0x3b80, 0xa7, 0xbc8, 0x26, 0x8a0, 0x68e0, 0x1c, 0xb80, 0x01f1221c, 0x01ebb31c, 0xd, 0xb18
-wrap_grid wrap_338, 0x16f5ae8, 0x6f80, 0x67, 0x5f, 0x021d351c, 0x020de21c, 0x0211a31c, 0x0206821c, 0x3bb0, 0xb2, 0xd00, 0x2b, 0xdf0, 0x6a18, 0x12, 0x880, 0x020f321c, 0x0209431c, 0x19, 0xec0
+wrap_grid wrap, 1, 0x6eb8, 0x63, 0x5b, 0x01fe551c, 0x01efc21c, 0x01f3831c, 0x01e8f21c, 0x3b80, 0xa7, 0xbc8, 0x26, 0x8a0, 0x68e0, 0x1c, 0xb80, 0x01f1221c, 0x01ebb31c, 0xd, 0xb18
+wrap_grid wrap_338, 1, 0x6f80, 0x67, 0x5f, 0x021d351c, 0x020de21c, 0x0211a31c, 0x0206821c, 0x3bb0, 0xb2, 0xd00, 0x2b, 0xdf0, 0x6a18, 0x12, 0x880, 0x020f321c, 0x0209431c, 0x19, 0xec0
 
 // Normalized local Y coordinates. Never replace the launcher's filter or child.
 edge_entry endpoints
@@ -291,27 +289,6 @@ folder_fullscreen_blur_initial:
 .size folder_fullscreen_blur_initial, .-folder_fullscreen_blur_initial
 
 // Shared fastBlur window. Owner 1 = folder, 2 = recents enter/exit.
-.macro recents_owner page, enter, leave
-    add x10, x17, #\page, lsl #12
-    add x10, x10, #\enter
-    cmp x10, x30
-    b.eq .Lrecent_owner
-    sub x10, x10, #(\enter - \leave)
-    cmp x10, x30
-    b.eq .Lrecent_owner
-.endm
-.p2align 2
-.hidden folder_fullscreen_blur_owner_338
-.global folder_fullscreen_blur_owner_338
-.type folder_fullscreen_blur_owner_338, %function
-folder_fullscreen_blur_owner_338:
-    hint #38
-    stur d0, [x29, #-0x28]
-    recents_owner 0xc31, 0x8d8, 0x794
-    sub x9, x17, #0x20
-    b .Lcheck_blur_owner
-.size folder_fullscreen_blur_owner_338, .-folder_fullscreen_blur_owner_338
-
 .p2align 2
 .hidden folder_fullscreen_blur_owner
 .global folder_fullscreen_blur_owner
@@ -319,10 +296,18 @@ folder_fullscreen_blur_owner_338:
 folder_fullscreen_blur_owner:
     hint #38
     stur d0, [x29, #-0x28]
-    recents_owner 0xa4e, 0x328, 0x1ec
-    add x9, x17, #0xdc, lsl #12
-    add x9, x9, #0xe4c // 0xa7e8d0 - 0x9a1a84.
-.Lcheck_blur_owner:
+    adrp x10, home_blur_callers
+    add x10, x10, :lo12:home_blur_callers
+    add x10, x10, #16
+    ldar x9, [x10]
+    cmp x9, x30
+    b.eq .Lrecent_owner
+    sub x10, x10, #8
+    ldar x9, [x10]
+    cmp x9, x30
+    b.eq .Lrecent_owner
+    sub x10, x10, #8
+    ldar x9, [x10]
     cmp x9, x30
     cset w9, eq
     b .Lstore_owner

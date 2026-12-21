@@ -64,64 +64,76 @@ internal fun DeviceProfileRestoreDialog(show: Boolean, profile: DeviceProfileSet
     val context = LocalContext.current
     val store = remember(context) { DeviceInfoPresetStore(context) }
     val scope = rememberCoroutineScope()
-    WindowDialog(show = show && !saveFailed, onDismissRequest = { if (!busy) onDismiss() }) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                tr("device_profile_restore_parts", "选择要恢复的部分"),
-                modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start,
-                style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold,
-            )
-            RestoreSectionCheckbox(tr("基础参数", "基础参数"), basic, !busy) { basic = !basic }
-            RestoreSectionCheckbox(tr("全部参数与信息", "全部参数与信息"), info, !busy) { info = !info }
-            Spacer(Modifier.height(8.dp))
-            GlassDialogButton(
-                onClick = {
-                    if (!busy && (basic || info)) {
-                        val restoreBasic = basic
-                        val restoreInfo = info
-                        busy = true
-                        scope.launch {
-                            val preset = try {
-                                withContext(Dispatchers.IO) { store.saveRestoreBackup(profile) }
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                saveFailed = true
-                                null
-                            } finally {
-                                busy = false
-                            }
-                            if (preset != null) {
-                                onRestore(restoreBasic, restoreInfo)
-                                savedName = preset.name
+    AppMochiSheet(show = show && !saveFailed, onDismissRequest = { if (!busy) onDismiss() }, dismissEnabled = !busy) {
+        AppMochiSheetHeader(
+            title = tr("device_profile_restore_parts", "选择要恢复的部分"),
+            onClose = onDismiss,
+            onConfirm = { onRestore(basic, info) },
+            closeEnabled = !busy,
+            confirmEnabled = !busy && (basic || info),
+            confirmLabel = tr("device_profile_restore", "恢复"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("基础参数", "基础参数"),
+                    checked = basic,
+                    enabled = !busy,
+                    onClick = { basic = !basic },
+                )
+                MochiSheetListRow(
+                    title = tr("全部参数与信息", "全部参数与信息"),
+                    checked = info,
+                    enabled = !busy,
+                    onClick = { info = !info },
+                )
+            }
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("device_profile_save_then_restore", "保存当前参数后恢复"),
+                    chevron = true,
+                    enabled = !busy && (basic || info),
+                    onClick = {
+                        if (!busy && (basic || info)) {
+                            val restoreBasic = basic
+                            val restoreInfo = info
+                            busy = true
+                            scope.launch {
+                                val preset = try {
+                                    withContext(Dispatchers.IO) { store.saveRestoreBackup(profile) }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    saveFailed = true
+                                    null
+                                } finally {
+                                    busy = false
+                                }
+                                if (preset != null) {
+                                    onRestore(restoreBasic, restoreInfo)
+                                    savedName = preset.name
+                                }
                             }
                         }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(), enabled = !busy && (basic || info),
-            ) { Text(tr("device_profile_save_then_restore", "保存当前参数后恢复")) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f), enabled = !busy) { Text(tr("取消", "取消")) }
-                GlassDialogButton(
-                    onClick = { onRestore(basic, info) }, modifier = Modifier.weight(1f),
-                    enabled = !busy && (basic || info), colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("device_profile_restore", "恢复")) }
+                    },
+                )
             }
         }
     }
-    WindowDialog(show = savedName != null, onDismissRequest = { savedName = null }) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(tr("device_profile_preset_created", "创建成功"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            Text(tr("预设名", "预设名"), style = MiuixTheme.textStyles.body2)
-            Text(savedName.orEmpty(), style = MiuixTheme.textStyles.body1)
-            GlassDialogButton({ savedName = null }, Modifier.fillMaxWidth()) { Text(tr("确定", "确定")) }
-        }
+    WindowDialog(
+        show = savedName != null,
+        title = tr("device_profile_preset_created", "创建成功"),
+        summary = "${tr("预设名", "预设名")}：${savedName.orEmpty()}",
+        onDismissRequest = { savedName = null },
+    ) {
+        GlassDialogButton({ savedName = null }, Modifier.fillMaxWidth().padding(top = 12.dp), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("确定", "确定")) }
     }
-    WindowDialog(show = saveFailed, onDismissRequest = { saveFailed = false }) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(tr("device_profile_backup_failed", "预设保存失败，参数尚未恢复，请重试。"), style = MiuixTheme.textStyles.body1)
-            GlassDialogButton({ saveFailed = false }, Modifier.fillMaxWidth()) { Text(tr("确定", "确定")) }
-        }
+    WindowDialog(
+        show = saveFailed,
+        summary = tr("device_profile_backup_failed", "预设保存失败，参数尚未恢复，请重试。"),
+        onDismissRequest = { saveFailed = false },
+    ) {
+        GlassDialogButton({ saveFailed = false }, Modifier.fillMaxWidth().padding(top = 12.dp), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("确定", "确定")) }
     }
 }
 

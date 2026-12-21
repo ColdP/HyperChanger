@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -51,7 +52,9 @@ import org.json.JSONObject
 import java.io.File
 import kotlin.math.roundToInt
 import btm.m.os4.systemuihook.SeamlessCard as Card
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import btm.m.os4.systemuihook.InterfaceSwitchPreference as SwitchPreference
 
 @Composable
@@ -127,6 +130,12 @@ internal fun NavigationMaterialPage(packageName: String?, back: () -> Unit) {
     val defaults = NavigationMaterialSettings.defaults(style)
     var material by rememberNavigationMaterialDraft(prefs, style, packageName, service)
     var moduleEnabled by remember(revision) { mutableStateOf(NavigationMaterialSettings.moduleEnabled(prefs)) }
+    val appLiquidVersion = LocalAppLiquidGlassVersion.current
+    var globalLiquidVersionIndex by rememberSaveable(packageName) { mutableIntStateOf(appLiquidVersion.ordinal) }
+    val mochi = style == NavigationStyle.LIQUID_GLASS && (
+        if (packageName != null) NavigationLiquidGlassVersionSettings.isV27(prefs, packageName)
+        else AppLiquidGlassVersion.entries.getOrNull(globalLiquidVersionIndex) == AppLiquidGlassVersion.V27
+    )
     var imageRevision by remember { mutableIntStateOf(0) }
     var confirmRestore by remember { mutableStateOf(false) }
     var confirmParameters by remember { mutableStateOf(false) }
@@ -151,7 +160,10 @@ internal fun NavigationMaterialPage(packageName: String?, back: () -> Unit) {
         }
     }
     LaunchedEffect(service) {
-        service?.let { NavigationMaterialSettings.syncPreferences(prefs, it.getRemotePreferences(REMOTE_PREFERENCE_GROUP)) }
+        service?.let {
+            NavigationMaterialSettings.syncPreferences(prefs, it.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+            NavigationLiquidGlassVersionSettings.syncPreferences(prefs, it.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+        }
     }
     fun save() = NavigationMaterialSettings.save(prefs, service, style, material, packageName)
     AppPage(
@@ -175,9 +187,12 @@ internal fun NavigationMaterialPage(packageName: String?, back: () -> Unit) {
         AppList(padding, scroll, 28) {
             item {
                 val backdrop = rememberLayerBackdrop()
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
-                    Box(Modifier.fillMaxWidth().height(310.dp).clip(RoundedCornerShape(22.5.dp))) {
-                        Box(Modifier.fillMaxSize().layerBackdrop(backdrop).pointerInput(imageBusy) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
+                    Box(Modifier.fillMaxWidth().height(310.dp).clip(RoundedCornerShape(26.dp))) {
+                        Box(
+                            Modifier.fillMaxSize()
+                                .then(if (mochi) Modifier.appMochiLayerBackdrop(backdrop) else Modifier.layerBackdrop(backdrop))
+                                .pointerInput(imageBusy) {
                             awaitEachGesture {
                                 val down = awaitFirstDown()
                                 if (imageBusy) return@awaitEachGesture
@@ -194,33 +209,54 @@ internal fun NavigationMaterialPage(packageName: String?, back: () -> Unit) {
                             if (image != null) Image(requireNotNull(image).asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             else Image(painterResource(R.drawable.lockscreen_widget_preview_background), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         }
-                        NavigationMaterialPreview(packageName, prefs, style, material, backdrop)
+                        NavigationMaterialPreview(packageName, prefs, style, material, backdrop, useMochiLiquidGlass = mochi)
                     }
                 }
             }
+            if (mochi) {
+                item {
+                    Text(
+                        tr("nav_material_mochi_scope", "Liquid Glass 27 导航栏支持模糊度、背景不透明度与选中胶囊不透明度调整；折射与阴影由材质引擎内置控制。"),
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
             item {
-                key(packageName, style) {
+                key(packageName, style, mochi) {
                 Group(tr("参数调整", "参数调整")) {
+                    if (packageName == null && style == NavigationStyle.LIQUID_GLASS) {
+                        OverlayDropdownPreference(
+                            title = tr("app_liquid_glass_version", "Liquid Glass 版本"),
+                            items = AppLiquidGlassVersion.entries.map { tr(it.labelKey, it.id) },
+                            selectedIndex = globalLiquidVersionIndex,
+                        ) { globalLiquidVersionIndex = it }
+                    }
                     MaterialPercent(tr("navMaterialBlur", "模糊度"), material.blur, 300, defaults.blur,
                         { material = material.copy(blur = it) }, { save() })
                     MaterialPercent(tr("navMaterialOpacity", "背景不透明度"), material.opacity, 250, defaults.opacity,
                         { material = material.copy(opacity = it) }, { save() })
-                    MaterialPercent(tr("navMaterialRefraction", "折射强度"), material.refraction, 200, defaults.refraction,
-                        { material = material.copy(refraction = it) }, { save() })
-                    MaterialPercent(tr("navMaterialThickness", "折射厚度"), material.thickness, 200, defaults.thickness,
-                        { material = material.copy(thickness = it) }, { save() })
-                    MaterialPercent(tr("navMaterialHighlight", "高光强度"), material.highlight, 200, defaults.highlight,
-                        { material = material.copy(highlight = it) }, { save() })
-                    if (style == NavigationStyle.HYPER_OS_FLOATING) {
+                    if (!mochi) {
+                        MaterialPercent(tr("navMaterialRefraction", "折射强度"), material.refraction, 200, defaults.refraction,
+                            { material = material.copy(refraction = it) }, { save() })
+                        MaterialPercent(tr("navMaterialThickness", "折射厚度"), material.thickness, 200, defaults.thickness,
+                            { material = material.copy(thickness = it) }, { save() })
+                        MaterialPercent(tr("navMaterialHighlight", "高光强度"), material.highlight, 200, defaults.highlight,
+                            { material = material.copy(highlight = it) }, { save() })
+                    }
+                    if (mochi || style == NavigationStyle.HYPER_OS_FLOATING) {
                         MaterialPercent(tr("navMaterialSelectionOpacity", "选中胶囊不透明度"), material.selectionOpacity, 300, defaults.selectionOpacity,
                             { material = material.copy(selectionOpacity = it) }, { save() })
                     } else if (style != NavigationStyle.HYPER_OS) {
                         MaterialPercent(tr("navMaterialPressBoost", "按压折射增强"), material.pressBoost, 200, defaults.pressBoost,
                             { material = material.copy(pressBoost = it) }, { save() })
                     }
-                    SwitchPreference(title = tr("navMaterialDispersion", "色散"),
-                        checked = material.dispersion ?: (style == NavigationStyle.LIQUID_GLASS || style == NavigationStyle.HYPER_OS),
-                        onCheckedChange = { material = material.copy(dispersion = it); save() })
+                    if (!mochi) {
+                        SwitchPreference(title = tr("navMaterialDispersion", "色散"),
+                            checked = material.dispersion ?: (style == NavigationStyle.LIQUID_GLASS || style == NavigationStyle.HYPER_OS),
+                            onCheckedChange = { material = material.copy(dispersion = it); save() })
+                    }
                     SharedViewArrowPreference(title = tr("navMaterialResetParameters", "恢复默认参数"), onClick = { confirmParameters = true })
                     if (packageName == null) {
                         SwitchPreference(
@@ -234,16 +270,32 @@ internal fun NavigationMaterialPage(packageName: String?, back: () -> Unit) {
             }
         }
     }
-    WindowDialog(show = confirmParameters, title = tr("navMaterialResetParameters", "恢复默认参数"), onDismissRequest = { confirmParameters = false }) {
-        Text(tr("navMaterialResetConfirm", "确定恢复当前样式的默认材质参数吗？"))
-        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    WindowDialog(
+        show = confirmParameters,
+        title = tr("navMaterialResetParameters", "恢复默认参数"),
+        summary = tr("navMaterialResetConfirm", "确定恢复当前样式的默认材质参数吗？"),
+        onDismissRequest = { confirmParameters = false },
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             GlassDialogButton(onClick = { confirmParameters = false }, modifier = Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-            GlassDialogButton(onClick = { confirmParameters = false; material = defaults; save() }, modifier = Modifier.weight(1f)) { Text(tr("恢复默认", "恢复默认")) }
+            GlassDialogButton(onClick = {
+                confirmParameters = false
+                material = if (mochi) material.copy(
+                    blur = defaults.blur,
+                    opacity = defaults.opacity,
+                    selectionOpacity = defaults.selectionOpacity,
+                ) else defaults
+                save()
+            }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("恢复默认", "恢复默认")) }
         }
     }
-    WindowDialog(show = confirmRestore, title = tr("navMaterialRestoreImage", "恢复默认预览图"), onDismissRequest = { confirmRestore = false }) {
-        Text(tr("navMaterialRestoreConfirm", "确定移除自定义预览图并恢复默认图片吗？"))
-        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    WindowDialog(
+        show = confirmRestore,
+        title = tr("navMaterialRestoreImage", "恢复默认预览图"),
+        summary = tr("navMaterialRestoreConfirm", "确定移除自定义预览图并恢复默认图片吗？"),
+        onDismissRequest = { confirmRestore = false },
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             GlassDialogButton(onClick = { confirmRestore = false }, modifier = Modifier.weight(1f)) { Text(tr("取消", "取消")) }
             GlassDialogButton(onClick = {
                 confirmRestore = false
@@ -253,7 +305,7 @@ internal fun NavigationMaterialPage(packageName: String?, back: () -> Unit) {
                         check(!file.exists() || file.delete())
                     } }.onSuccess { imageRevision++ }.onFailure { Toast.makeText(context, imageError, Toast.LENGTH_LONG).show() }
                 }
-            }, modifier = Modifier.weight(1f)) { Text(tr("恢复默认", "恢复默认")) }
+            }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("恢复默认", "恢复默认")) }
         }
     }
 }
@@ -299,6 +351,7 @@ private fun saveNavigationPreviewImage(context: Context, uri: Uri) {
 @Composable
 private fun BoxScope.NavigationMaterialPreview(
     packageName: String?, prefs: SharedPreferences, style: NavigationStyle, material: NavigationMaterial, backdrop: com.kyant.backdrop.Backdrop,
+    useMochiLiquidGlass: Boolean = false,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -360,6 +413,7 @@ private fun BoxScope.NavigationMaterialPreview(
             hyperDockedAccentEnabled = packageName != null && HyperDockedNavigationSettings.accentEnabled(prefs, packageName),
             applyNavigationBarInsets = false,
             backdropOverride = backdrop, onHostPreDraw = {},
+            useMochiLiquidGlass = useMochiLiquidGlass,
             tabIconContent = { index, color ->
                 val tab = entries[index]
                 val icon = if (selected.intValue == index) tab.selectedImage ?: tab.image else tab.image

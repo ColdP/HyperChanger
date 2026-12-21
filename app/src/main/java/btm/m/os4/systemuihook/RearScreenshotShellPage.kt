@@ -116,7 +116,7 @@ internal fun RearScreenshotShellPage(back: () -> Unit) {
     ) { padding, scroll ->
         AppList(padding, scroll, 20) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     shellPreview?.let { image ->
                         Box(Modifier.fillMaxWidth().padding(start = 12.dp, top = 12.dp, end = 12.dp), contentAlignment = Alignment.Center) {
                             Image(
@@ -160,12 +160,12 @@ internal fun RearScreenshotShellPage(back: () -> Unit) {
                 Text(tr("rear_screenshot_shell_saved", "已保存的外壳样式"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             }
             if (styles.isEmpty()) item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     Text(tr("rear_screenshot_shell_empty", "暂无已保存样式"), modifier = Modifier.padding(16.dp), style = MiuixTheme.textStyles.body2)
                 }
             } else items(styles.size, key = { styles[it].previewKey }) { index ->
                 val style = styles[index]
-                Card(Modifier.fillMaxWidth().clickable { actionName = style.name; showActions = style }, cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth().clickable { actionName = style.name; showActions = style }, cornerRadius = 26.dp) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Image(BitmapFactory.decodeByteArray(style.image, 0, style.image.size)!!.asImageBitmap(), tr("rear_screenshot_shell_image_preview", "外壳预览"), Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)), contentScale = ContentScale.Crop)
                         Text(style.name, style = MiuixTheme.textStyles.body1, modifier = Modifier.padding(start = 14.dp))
@@ -175,53 +175,91 @@ internal fun RearScreenshotShellPage(back: () -> Unit) {
         }
     }
 
-    if (error != null) WindowDialog(show = true, onDismissRequest = { error = null }) {
-        Text(error.orEmpty(), style = MiuixTheme.textStyles.body1)
-        GlassDialogButton(onClick = { error = null }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) { Text(tr("确定", "确定")) }
+    if (error != null) WindowDialog(
+        show = true,
+        summary = error.orEmpty(),
+        onDismissRequest = { error = null },
+    ) {
+        GlassDialogButton(onClick = { error = null }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("确定", "确定")) }
     }
-    if (showSave) WindowDialog(show = true, onDismissRequest = { showSave = false }) {
-        draft?.let { style ->
-            ShellDialogPreview(style)
-        }
-        TextField(name, { name = it.take(64) }, label = tr("rear_screenshot_shell_name", "样式名"), useLabelAsPlaceholder = true, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GlassDialogButton(onClick = { showSave = false }, modifier = Modifier.weight(1f)) { Text(tr("rear_screenshot_shell_cancel", "取消")) }
-            GlassDialogButton(onClick = {
-                val value = draft ?: return@GlassDialogButton
-                persistStyle(value, name, apply = false)
-                showSave = false
-            }, modifier = Modifier.weight(1f), enabled = name.isNotBlank(), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("rear_screenshot_shell_save", "保存")) }
-        }
+    if (showSave) AppInputSheet(
+        show = true,
+        title = tr("rear_screenshot_shell_save", "保存"),
+        onDismissRequest = { showSave = false },
+        onConfirm = {
+            val value = draft ?: return@AppInputSheet
+            persistStyle(value, name, apply = false)
+            showSave = false
+        },
+        confirmEnabled = name.isNotBlank(),
+        confirmLabel = tr("rear_screenshot_shell_save", "保存"),
+        initiallyExpanded = true,
+    ) {
+        draft?.let { style -> ShellDialogPreview(style) }
+        MochiFormField(
+            value = name,
+            onValueChange = { name = it.take(64) },
+            label = tr("rear_screenshot_shell_name", "样式名"),
+            useLabelAsPlaceholder = true,
+            singleLine = true,
+        )
     }
     showActions?.let { style ->
-        WindowDialog(show = true, onDismissRequest = { showActions = null }) {
-            ShellDialogPreview(style)
-            TextField(actionName, { actionName = it.take(64) }, label = tr("rear_screenshot_shell_name", "样式名"), singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onClick = { confirmDelete = style }, modifier = Modifier.weight(1f)) { Text(tr("rear_screenshot_shell_delete", "删除")) }
-                GlassDialogButton(onClick = { exportedStyle = style; showActions = null; exporter.launch("HyperChanger-shell-${style.mode.key}.png") }, modifier = Modifier.weight(1f)) { Text(tr("rear_screenshot_shell_export", "导出")) }
-            }
-            Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onClick = {
-                    persistStyle(style, actionName)
-                    showActions = null
-                }, modifier = Modifier.fillMaxWidth(), enabled = actionName.isNotBlank(), colors = ButtonDefaults.buttonColorsPrimary()) {
-                    Text(tr("rear_screenshot_shell_apply", "应用"))
+        AppActionSheet(
+            show = true,
+            title = style.name.ifBlank { tr("rear_screenshot_shell_name", "样式名") },
+            onDismissRequest = { showActions = null },
+            showCloseButton = true,
+            initiallyExpanded = true,
+        ) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                ShellDialogPreview(style)
+                MochiFormField(
+                    value = actionName,
+                    onValueChange = { actionName = it.take(64) },
+                    label = tr("rear_screenshot_shell_name", "样式名"),
+                    singleLine = true,
+                )
+                AppSheetListCard {
+                    MochiSheetListRow(
+                        title = tr("rear_screenshot_shell_apply", "应用"),
+                        chevron = true,
+                        enabled = actionName.isNotBlank(),
+                        onClick = {
+                            persistStyle(style, actionName)
+                            showActions = null
+                        },
+                    )
+                    MochiSheetListRow(
+                        title = tr("rear_screenshot_shell_save", "保存"),
+                        chevron = true,
+                        enabled = actionName.isNotBlank(),
+                        onClick = {
+                            persistStyle(style, actionName, apply = false)
+                            showActions = null
+                        },
+                    )
+                    MochiSheetListRow(
+                        title = tr("rear_screenshot_shell_export", "导出"),
+                        chevron = true,
+                        onClick = { exportedStyle = style; showActions = null; exporter.launch("HyperChanger-shell-${style.mode.key}.png") },
+                    )
+                    MochiSheetListRow(
+                        title = tr("rear_screenshot_shell_delete", "删除"),
+                        destructive = true,
+                        onClick = { confirmDelete = style },
+                    )
                 }
-                GlassDialogButton(onClick = {
-                    persistStyle(style, actionName, apply = false)
-                    showActions = null
-                }, modifier = Modifier.fillMaxWidth(), enabled = actionName.isNotBlank(), colors = ButtonDefaults.buttonColorsPrimary()) {
-                    Text(tr("rear_screenshot_shell_save", "保存"))
-                }
-                GlassDialogButton(onClick = { showActions = null }, modifier = Modifier.fillMaxWidth()) { Text(tr("rear_screenshot_shell_cancel", "取消")) }
             }
         }
     }
     confirmDelete?.let { style ->
-        WindowDialog(show = true, onDismissRequest = { confirmDelete = null }) {
-            Text(tr("rear_screenshot_shell_delete_confirm", "确定删除此外壳样式吗？"), style = MiuixTheme.textStyles.body1)
-            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        WindowDialog(
+            show = true,
+            title = tr("rear_screenshot_shell_delete_confirm", "确定删除此外壳样式吗？"),
+            onDismissRequest = { confirmDelete = null },
+        ) {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GlassDialogButton(onClick = { confirmDelete = null }, modifier = Modifier.weight(1f)) { Text(tr("rear_screenshot_shell_cancel", "取消")) }
                 GlassDialogButton(onClick = {
                     store.delete(style, service)

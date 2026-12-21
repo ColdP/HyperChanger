@@ -30,7 +30,7 @@ internal fun RearMiniPlayerPage(back: () -> Unit) = AppPage(
     }
     AppList(padding, scroll, 28) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 Text(tr("rear_mini_player_scope", "需要同时勾选“网易云音乐”和“背屏”作用域。首次使用请在勾选后重新打开两个应用，或手动重启设备。"),
                     modifier = Modifier.padding(16.dp), style = MiuixTheme.textStyles.body2)
                 SwitchPreference(

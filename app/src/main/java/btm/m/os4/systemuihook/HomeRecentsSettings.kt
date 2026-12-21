@@ -149,13 +149,14 @@ internal fun stageHomeRecentsNativeConfig(
     val safety = readModuleSafety(local)
     val desktopAllowed = safety.allows(SafetySection.DESKTOP)
     val glassAllowed = safety.allows(SafetySection.GLASS)
+    val menu = if (desktopAllowed) resolveShortcutMenu(local, context) else ShortcutMenuNative()
     val blob = if (!desktopAllowed) buildHomeLauncherBlob(0, 0, fullGlass = HomeGlassNativeSettings())
     else buildHomeLauncherBlob(settings.clearMode.value, folderSettings.effectiveColumns, folderSettings.rowSpacing, folderSettings.rowSpacingEnabled,
         if (glassAllowed) materialSettings else HomeMaterialSettings(), nativeDock, multiSplitSettings.enabled,
         if (glassAllowed) resolveHomeGlassNativeSettings(local) else HomeGlassNativeSettings(),
         readWidgetSettings(local).let { it.copy(androidGlass = glassAllowed && it.androidGlass) },
         readHomeFolderViewport(local), readHomeAppearance(local),
-        resolveShortcutMenu(local).let { if (glassAllowed) it else it.copy(glass = HomeGlassNativeRecord()) })
+        if (glassAllowed) menu else menu.copy(glass = HomeGlassNativeRecord()))
     // The Rust launcher cannot reliably read /data/adb, and its native startup
     // can precede Java package callbacks. Stage the complete config directly in
     // its own data directory with the launcher's UID and SELinux file context.
@@ -183,7 +184,13 @@ internal fun stageHomeRecentsNativeConfig(
     val exitCode = process.waitFor()
     check(exitCode == 0) { "Root config transport for $launcherDataDir exited $exitCode: $output" }
     transfer.getOrThrow()
-    runCatching { File(context.filesDir, "home-config-write.log").writeText("${System.currentTimeMillis()}: Config staged successfully\n") }
+    runCatching {
+        val requested = readShortcutMenu(local).colorMode
+        File(context.filesDir, "home-config-write.log").writeText(
+            "${System.currentTimeMillis()}: Config staged successfully\n" +
+                "Shortcut menu foreground requested=$requested resolved=${menu.colorMode}\n",
+        )
+    }
     true
 }.onFailure {
     Log.w("HyperChangerHomeRecents", "Could not stage native launcher config", it)

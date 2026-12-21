@@ -50,6 +50,10 @@ struct EngineProfile {
 // Keep the contribution engine ABI alongside the independently checked system
 // engine. Vtable addresses include the two-word Itanium ABI prefix.
 inline constexpr std::array kEngineProfiles{
+    // System engine observed with 8.01.03.338. Vtables include the ABI prefix.
+    EngineProfile{"ce1868383434083edd372df2179d20e751c40724",
+        0xb5c47c, 0xb552b8, 0xe665cc, 0xb60f78, 0xb5fd64, 0xb61078, 0xb602d0,
+        0x11d29a8, 0x11d1c58, 0x11d19a8},
     // OS4.0.4.0.XPBCNXM: RVAs recovered from the engine's GNU mini symbols.
     // Runtime entry guards and unlock following verified on Xiaomi 17 Pro Max.
     EngineProfile{"c014a14bb9ddab4431a887c98c6d56ce305b0573",

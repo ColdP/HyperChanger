@@ -26,7 +26,7 @@ internal fun WidgetsPage(back: () -> Unit) {
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SwitchPreference(
                         title = tr("解锁 HyperOS 小部件白名单限制", "解锁 HyperOS 小部件白名单限制"),
                         checked = settings.unlockHyperOs,

@@ -1,7 +1,7 @@
 package btm.m.os4.systemuihook.hypermusiccover;
 
 import btm.m.os4.systemuihook.newnotificationcenter.ImmersiveShadeController;
-import btm.m.os4.systemuihook.newnotificationcenter.ShadeGlassView;
+import btm.m.os4.systemuihook.newnotificationcenter.IosShadeGlassView;
 
 import android.content.Context;
 import android.graphics.Rect;
@@ -211,7 +211,7 @@ public final class ShadeLayer {
             // never touched still costs a traversal if it is merely invisible.
             frame.setVisibility(View.GONE);
 
-            final ShadeGlassView glass = new ShadeGlassView(ctx);
+            final IosShadeGlassView glass = new IosShadeGlassView(ctx);
             sBackdrop = glass.backdropView();
             frame.addView(glass, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));

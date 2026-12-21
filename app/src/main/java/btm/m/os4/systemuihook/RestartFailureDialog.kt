@@ -26,17 +26,21 @@ internal fun RestartFailureDialog() {
         titleTextAlign = TextAlign.Start,
         onDismissRequest = dismiss,
     ) {
-        key(displayed) {
-            Text(
-                text = displayed?.message.orEmpty(),
-                modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                textAlign = TextAlign.Start,
-            )
-        }
-        Spacer(Modifier.height(16.dp))
-        GlassDialogButton(onClick = dismiss, modifier = Modifier.fillMaxWidth()) {
-            Text(tr("确定", "确定"))
+        androidx.compose.foundation.layout.Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp),
+        ) {
+            key(displayed) {
+                Text(
+                    text = displayed?.message.orEmpty(),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = DialogTextHorizontalInset).heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    textAlign = TextAlign.Start,
+                )
+            }
+            GlassDialogButton(onClick = dismiss, modifier = Modifier.fillMaxWidth(), colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.buttonColorsPrimary()) {
+                Text(tr("确定", "确定"))
+            }
         }
     }
 }

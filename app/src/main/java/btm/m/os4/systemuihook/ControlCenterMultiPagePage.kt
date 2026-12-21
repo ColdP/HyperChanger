@@ -65,7 +65,7 @@ internal fun ControlCenterMultiPagePage(back: () -> Unit) = AppPage(
 
     AppList(padding, scroll, 28) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SwitchPreference(
                     title = tr("cc_multi_page_enable", "启用多页控制中心"),
                     summary = tr("cc_multi_page_enable_desc", "上下滑动切换多个页面，并在右侧显示可点按与滑动的页面指示条"),

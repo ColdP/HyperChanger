@@ -49,6 +49,7 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
         btm.m.liquidglass.HyperFloatingAccentSettings.isEnabled(p, it.packageName)
     }
     readSidebarSettings(p)
+    readSidebarToolboxGlassSettings(p)
     readSidebarAppearanceSettings(p)
     readSidebarColumnSpacingSettings(p)
     readSidebarShapeSettings(p)

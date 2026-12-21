@@ -98,6 +98,9 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-material-android:0.9.5-rc03")
     implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc03")
     implementation("io.github.kyant0:backdrop:2.0.0")
+    implementation("io.github.feice11:mochi-compose:0.3.0") {
+        exclude(group = "io.github.kyant0", module = "backdrop")
+    }
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("io.github.kyant0:shapes:1.2.0")
     implementation("org.jetbrains.compose.ui:ui:1.13.0-rc01")

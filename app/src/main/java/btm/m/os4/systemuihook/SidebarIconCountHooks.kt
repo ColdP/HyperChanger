@@ -27,10 +27,10 @@ internal class SidebarIconCountHooks(
             val edit = helper.getDeclaredMethod("c", List::class.java, Int::class.javaPrimitiveType)
             val add = helper.getDeclaredMethod("d", List::class.java,
                 loader.loadClass("com.miui.gamebooster.windowmanager.newbox.y"), loader.loadClass(targets.item), Int::class.javaPrimitiveType)
-            val viewModel = loader.loadClass("com.miui.dock.allapps.g0")
+            val viewModel = loader.loadClass(targets.allAppsViewModel)
             val count = viewModel.getDeclaredMethod("J")
             val callers = listOf("x", "y", "z").map { viewModel.getDeclaredMethod(it, List::class.java) } +
-                loader.loadClass("com.miui.dock.allapps.g0\$i").getDeclaredMethod("invokeSuspend", Any::class.java)
+                loader.loadClass("${targets.allAppsViewModel}\$i").getDeclaredMethod("invokeSuspend", Any::class.java)
             val app = loader.loadClass(targets.app)
             val shortcut = loader.loadClass(targets.shortcut)
             val getApp = app.getDeclaredMethod("g")

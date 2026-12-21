@@ -315,7 +315,7 @@ object ShadePresentation {
         }
         if (host == null && (clockUnavailable || !create())) return
 
-        clock?.let { ShadeMaterialManager.registerClock(it) }
+        clock?.let { IosShadeMaterial.registerClock(it) }
         host?.let { h -> if (h.alpha != progress) h.alpha = progress }
         val statusAlpha = progress * progress * (3f - 2f * progress)
         status?.let { s ->
@@ -539,7 +539,6 @@ object ShadePresentation {
             val candidate = ShadeReflect.dismissController(controller).dismissView?.get(controller) as? View ?: return
             nativeDismissController = WeakReference(controller)
             captureNativeClearAction(candidate)
-            ShadeMaterialManager.onDismissViewAvailable(candidate)
             if (hideClearButton) {
                 enforceHideOnClearView(candidate)
             }
@@ -805,7 +804,7 @@ object ShadePresentation {
             )
             panel = target
             host = container
-            ShadeMaterialManager.registerClock(nativeClock)
+            IosShadeMaterial.registerClock(nativeClock)
             depth = foreground
             status = statusMirror
 

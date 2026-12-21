@@ -86,7 +86,7 @@ internal fun PrivacyGuardPage(back: () -> Unit) {
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SwitchPreference(
                         title = tr("privacyGuardMaster", "拦截总开关"),
                         summary = tr("privacyGuardMasterSummary", "仅对系统助手与系统安全组件生效，关闭后全部放开"),
@@ -107,7 +107,7 @@ internal fun PrivacyGuardPage(back: () -> Unit) {
                             tr("privacyGuardGroup", "拦截项目"),
                             insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp),
                         )
-                        Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                        Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                             SwitchPreference(
                                 title = tr("privacyGuardReports", "阻断上报端点"),
                                 summary = tr(

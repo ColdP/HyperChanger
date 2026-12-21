@@ -124,7 +124,7 @@ internal fun CameraShutterPage(settings: CameraShutterSettings,
             contentPadding = PaddingValues(16.dp, padding.calculateTopPadding() + 4.dp, 16.dp, padding.calculateBottomPadding() + 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SharedViewArrowPreference(title = tr("camera_shutter_import", "导入快门声"),
                         summary = tr("camera_shutter_import_hint", "支持 WAV、MP3、OGG、M4A、FLAC，最长 10 秒、最大 4 MB"), onClick = { if (!busy) choose() })
                     if (tab == 1) SharedViewArrowPreference(title = tr("camera_shutter_refresh", "刷新在线预设"), onClick = { if (!busy) loadPresets() })
@@ -136,7 +136,7 @@ internal fun CameraShutterPage(settings: CameraShutterSettings,
             if (tab == 0) {
                 if (entries.isEmpty()) item { Text(tr("camera_shutter_empty", "还没有导入快门声"), Modifier.padding(16.dp)) }
                 items(entries, key = { it.id }) { entry ->
-                    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                    Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                         BasicComponent(title = entry.name, summary =
                             String.format(Locale.ROOT, "%.2f s", entry.durationMs / 1000.0),
                             onClick = { if (!busy) { stop(); selected = entry } }, endActions = {
@@ -148,7 +148,7 @@ internal fun CameraShutterPage(settings: CameraShutterSettings,
                 }
             } else {
                 items(presets, key = { it.hash }) { preset ->
-                    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                    Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                         BasicComponent(title = preset.name, summary = if (entries.any { it.id == preset.hash }) tr("camera_shutter_downloaded", "已下载") else tr("camera_shutter_download", "下载"),
                             onClick = { perform {
                                 val bytes = withContext(Dispatchers.IO) { CameraShutterDownloads.download(preset) }
@@ -164,87 +164,140 @@ internal fun CameraShutterPage(settings: CameraShutterSettings,
             }
         }
     }
-    if (downloadAll) WindowDialog(show = true, insideMargin = DpSize(24.dp, 24.dp), onDismissRequest = { downloadAll = false }) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Text(tr("camera_shutter_download_all_confirm", "即将从仓库下载所有快门声"), fontWeight = FontWeight.Bold)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassDialogButton({ downloadAll = false }, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton({
-                    downloadAll = false
-                    perform {
-                        stop()
-                        try {
-                            withContext(Dispatchers.IO) {
-                                val existing = library.list().map { it.id }.toMutableSet()
-                                presets.forEach { preset -> if (preset.hash !in existing) {
-                                    library.save(preset.name, CameraShutterDownloads.download(preset), preset.attribution)
-                                    existing.add(preset.hash)
-                                } }
-                            }
-                        } finally {
-                            entries = withContext(Dispatchers.IO) { library.list() }
-                            withContext(Dispatchers.IO) { service?.let { CameraShutterRemote.publish(context, it) } }
+    if (downloadAll) WindowDialog(
+        show = true,
+        title = tr("camera_shutter_download_all_confirm", "即将从仓库下载所有快门声"),
+        onDismissRequest = { downloadAll = false },
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlassDialogButton({ downloadAll = false }, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
+            GlassDialogButton({
+                downloadAll = false
+                perform {
+                    stop()
+                    try {
+                        withContext(Dispatchers.IO) {
+                            val existing = library.list().map { it.id }.toMutableSet()
+                            presets.forEach { preset -> if (preset.hash !in existing) {
+                                library.save(preset.name, CameraShutterDownloads.download(preset), preset.attribution)
+                                existing.add(preset.hash)
+                            } }
                         }
+                    } finally {
+                        entries = withContext(Dispatchers.IO) { library.list() }
+                        withContext(Dispatchers.IO) { service?.let { CameraShutterRemote.publish(context, it) } }
                     }
-                }, Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("确定", "确定")) }
-            }
+                }
+            }, Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("确定", "确定")) }
         }
     }
     pending?.let { sound ->
-        WindowDialog(show = true, insideMargin = DpSize(24.dp, 24.dp), onDismissRequest = { if (!busy) { stop(); pending = null } }) {
-            Column(Modifier.fillMaxWidth().heightIn(max = 600.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                BasicComponent(title = tr("camera_shutter_confirm", "确认导入快门声"), summary = sound.name, endActions = {
-                    IconButton(enabled = !busy, onClick = { perform { previewBytes(sound.bytes) } }) {
-                        Icon(rememberSymbolPainter(MiuixIcons.Symbol.Play), tr("camera_shutter_preview", "试听"))
-                    }
-                })
-                TextField(value = name, onValueChange = { name = it.take(80) }, label = tr("camera_shutter_name", "名称"))
-                if (sound.attribution.isNotBlank()) Text(sound.attribution)
-                GlassDialogButton({ choose() }, Modifier.fillMaxWidth(), enabled = !busy) { Text(tr("camera_watermark_reselect", "重新选择")) }
-                GlassDialogButton({ perform {
+        AppInputSheet(
+            show = true,
+            title = tr("camera_shutter_confirm", "确认导入快门声"),
+            summary = sound.attribution.ifBlank { sound.name },
+            onDismissRequest = { if (!busy) { stop(); pending = null } },
+            dismissEnabled = !busy,
+            onConfirm = {
+                perform {
                     stop()
-                    val saved = withContext(Dispatchers.IO) {
+                    withContext(Dispatchers.IO) {
                         library.save(name.trim(), sound.bytes, sound.attribution).also { service?.let { CameraShutterRemote.publish(context, it) } }
                     }
                     update { it }
                     entries = withContext(Dispatchers.IO) { library.list() }; pending = null; tab = 0
-                } }, Modifier.fillMaxWidth(), enabled = !busy && name.isNotBlank(), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("camera_shutter_save_use", "保存并使用")) }
-                GlassDialogButton({ stop(); pending = null }, Modifier.fillMaxWidth(), enabled = !busy) { Text(tr("取消", "取消")) }
+                }
+            },
+            confirmEnabled = !busy && name.isNotBlank(),
+            confirmLabel = tr("camera_shutter_save_use", "保存并使用"),
+        ) {
+            MochiFormField(
+                value = name,
+                onValueChange = { name = it.take(80) },
+                label = tr("camera_shutter_name", "名称"),
+                singleLine = true,
+                enabled = !busy,
+            )
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("camera_shutter_preview", "试听"),
+                    subtitle = sound.name,
+                    enabled = !busy,
+                    trailing = {
+                        Icon(rememberSymbolPainter(MiuixIcons.Symbol.Play), tr("camera_shutter_preview", "试听"))
+                    },
+                    onClick = { perform { previewBytes(sound.bytes) } },
+                )
+                MochiSheetListRow(
+                    title = tr("camera_watermark_reselect", "重新选择"),
+                    chevron = true,
+                    enabled = !busy,
+                    onClick = { choose() },
+                )
             }
         }
     }
     selected?.let { entry ->
-        WindowDialog(show = !deleting, insideMargin = DpSize(24.dp, 24.dp), onDismissRequest = { if (!busy) { stop(); selected = null } }) {
-            Column(Modifier.fillMaxWidth().heightIn(max = 600.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                BasicComponent(title = entry.name, summary = String.format(Locale.ROOT, "%.2f s", entry.durationMs / 1000.0), endActions = {
-                    IconButton(enabled = !busy, onClick = { perform { preview(entry.file) } }) {
+        AppActionSheet(
+            show = !deleting,
+            title = entry.name,
+            summary = listOfNotNull(
+                String.format(Locale.ROOT, "%.2f s", entry.durationMs / 1000.0),
+                entry.attribution.takeIf { it.isNotBlank() },
+            ).joinToString(" · "),
+            onDismissRequest = { if (!busy) { stop(); selected = null } },
+            dismissEnabled = !busy,
+            showCloseButton = true,
+        ) {
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("camera_shutter_preview", "试听"),
+                    enabled = !busy,
+                    trailing = {
                         Icon(rememberSymbolPainter(MiuixIcons.Symbol.Play), tr("camera_shutter_preview", "试听"))
-                    }
-                })
-                if (entry.attribution.isNotBlank()) Text(entry.attribution)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassDialogButton({ exporting = entry; exporter.launch("shutter-${entry.id.take(12)}.wav") }, Modifier.weight(1f), enabled = !busy) { Text(tr("导出", "导出")) }
-                    GlassDialogButton({ perform {
-                        val uri = withContext(Dispatchers.IO) {
-                            val directory = File(context.cacheDir, "camera_shutter_exports").apply { mkdirs() }
-                            val file = File(directory, "${entry.id}.wav"); entry.file.copyTo(file, overwrite = true)
-                            FileProvider.getUriForFile(context, "${context.packageName}.devicepresets", file)
+                    },
+                    onClick = { perform { preview(entry.file) } },
+                )
+                MochiSheetListRow(
+                    title = tr("导出", "导出"),
+                    chevron = true,
+                    enabled = !busy,
+                    onClick = { exporting = entry; exporter.launch("shutter-${entry.id.take(12)}.wav") },
+                )
+                MochiSheetListRow(
+                    title = tr("分享", "分享"),
+                    chevron = true,
+                    enabled = !busy,
+                    onClick = {
+                        perform {
+                            val uri = withContext(Dispatchers.IO) {
+                                val directory = File(context.cacheDir, "camera_shutter_exports").apply { mkdirs() }
+                                val file = File(directory, "${entry.id}.wav"); entry.file.copyTo(file, overwrite = true)
+                                FileProvider.getUriForFile(context, "${context.packageName}.devicepresets", file)
+                            }
+                            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                                type = "audio/wav"; putExtra(Intent.EXTRA_STREAM, uri)
+                                clipData = ClipData.newRawUri(entry.name, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                if (entry.attribution.isNotBlank()) putExtra(Intent.EXTRA_TEXT, entry.attribution)
+                            }, tr("分享", "分享")))
                         }
-                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                            type = "audio/wav"; putExtra(Intent.EXTRA_STREAM, uri)
-                            clipData = ClipData.newRawUri(entry.name, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            if (entry.attribution.isNotBlank()) putExtra(Intent.EXTRA_TEXT, entry.attribution)
-                        }, tr("分享", "分享")))
-                    } }, Modifier.weight(1f), enabled = !busy) { Text(tr("分享", "分享")) }
-                }
-                GlassDialogButton({ stop(); deleting = true }, Modifier.fillMaxWidth(), enabled = !busy) { Text(tr("删除", "删除"), color = Color(0xFFD32F2F)) }
-                GlassDialogButton({ stop(); selected = null }, Modifier.fillMaxWidth(), enabled = !busy) { Text(tr("取消", "取消")) }
+                    },
+                )
+                MochiSheetListRow(
+                    title = tr("删除", "删除"),
+                    destructive = true,
+                    enabled = !busy,
+                    onClick = { stop(); deleting = true },
+                )
             }
         }
-        if (deleting) WindowDialog(show = true, insideMargin = DpSize(24.dp, 24.dp), onDismissRequest = { if (!busy) deleting = false }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(tr("camera_shutter_delete_confirm", "确定删除这个快门声吗？"), fontWeight = FontWeight.Bold)
-                Text(entry.name)
+        if (deleting) WindowDialog(
+            show = true,
+            title = tr("camera_shutter_delete_confirm", "确定删除这个快门声吗？"),
+            summary = entry.name,
+            onDismissRequest = { if (!busy) deleting = false },
+        ) {
+            Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 GlassDialogButton({ perform {
                     withContext(Dispatchers.IO) { library.delete(entry.id); service?.let { CameraShutterRemote.publish(context, it) } }
                     entries = withContext(Dispatchers.IO) { library.list() }; selected = null; deleting = false

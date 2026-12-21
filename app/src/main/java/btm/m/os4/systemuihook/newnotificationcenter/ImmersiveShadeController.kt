@@ -44,7 +44,7 @@ object ImmersiveShadeController {
     }
 
     private val ui = Handler(Looper.getMainLooper())
-    private val state = ShadeGestureState()
+    private val state = IosShadeState()
 
     @Volatile private var host: Host? = null
     @Volatile private var enabled = false
@@ -58,11 +58,8 @@ object ImmersiveShadeController {
     private var switchDriver = false
     private var settleAnimator: ValueAnimator? = null
     private var settleTarget = 0f
-    private var wallpaperReveal: ShadeWallpaperReveal? = null
+    private var wallpaperReveal: IosShadeWallpaperReveal? = null
     private var lastWpBlur = -1
-    private var lastCurtainProgress = Float.NaN
-    private var lastCurtainWidth = -1
-    private var lastCurtainHeight = -1
 
     private var boundPrefs: SharedPreferences? = null
     private val prefsChanged = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
@@ -112,7 +109,7 @@ object ImmersiveShadeController {
     /** Single entry point called during SystemUI package load. */
     @JvmStatic
     fun install(loader: ClassLoader, prefs: SharedPreferences?) {
-        ShadeMaterialManager.install()
+        IosShadeMaterial.install()
         try {
             val glass = Xp.findClass(
                 "com.android.systemui.statusbar.notification.style.vieweffect.MediaViewGlassEffect",
@@ -120,7 +117,7 @@ object ImmersiveShadeController {
             )
             Xp.hookAll(glass, "apply") { chain ->
                 val arg0 = chain.args.firstOrNull()
-                if (arg0 is View) ShadeMaterialManager.registerMedia(arg0)
+                if (arg0 is View) IosShadeMaterial.registerMedia(arg0)
                 chain.proceed()
             }
         } catch (error: Throwable) {
@@ -136,13 +133,10 @@ object ImmersiveShadeController {
     }
 
     @JvmStatic
-    fun onHostViewsCreated(root: ViewGroup, wp: ImageView, glass: ShadeGlassView) {
-        wallpaperReveal = ShadeWallpaperReveal(wp, glass)
+    fun onHostViewsCreated(root: ViewGroup, wp: ImageView, glass: IosShadeGlassView) {
+        wallpaperReveal = IosShadeWallpaperReveal(wp, glass)
         lastWpBlur = -1
         lastAppliedDimPercent = -1
-        lastCurtainProgress = Float.NaN
-        lastCurtainWidth = -1
-        lastCurtainHeight = -1
         ShadePresentation.attach(root)
     }
 
@@ -152,14 +146,10 @@ object ImmersiveShadeController {
         wallpaperReveal = null
         lastWpBlur = -1
         lastAppliedDimPercent = -1
-        lastCurtainProgress = Float.NaN
-        lastCurtainWidth = -1
-        lastCurtainHeight = -1
     }
 
     @JvmStatic
     fun onHostLayoutChanged() {
-        lastCurtainProgress = Float.NaN
         if (enabled && state.progress > 0f) applyProgress()
     }
 
@@ -307,15 +297,14 @@ object ImmersiveShadeController {
 
     @JvmStatic
     fun resetAll() {
-        ShadeBackdropBlur.release()
+        IosShadeBackdropBlur.release()
         cancelSettle()
         wallpaperReveal?.reset()
         state.clear()
         ShadePresentation.update(0f, 0f, false, null)
         ShadeHooks.finishDeferredHide()
-        ShadeMaterialManager.setActive(false, host?.root())
+        IosShadeMaterial.setActive(false, host?.root())
         lastWpBlur = -1
-        lastCurtainProgress = Float.NaN
     }
 
     @JvmStatic
@@ -331,7 +320,7 @@ object ImmersiveShadeController {
         val showWallpaper = isWallpaperEnabled()
         val staged = stagedExpansion
         val root = h.root()
-        ShadeBackdropBlur.update(root, staged && !state.switching, state.progress * state.switchFraction)
+        IosShadeBackdropBlur.update(root, staged && !state.switching, state.progress * state.switchFraction)
         ShadePresentation.setWallpaperEnabled(showWallpaper)
 
         val visual = state.progress * state.switchFraction
@@ -352,13 +341,8 @@ object ImmersiveShadeController {
             applyWallpaperDim(wp)
         }
 
-        if (lastCurtainProgress != state.progress || lastCurtainWidth != fw || lastCurtainHeight != fh) {
-            lastCurtainProgress = state.progress
-            lastCurtainWidth = fw
-            lastCurtainHeight = fh
-            h.applyCurtain(state.progress)
-        }
-        ShadeMaterialManager.setActive(showWallpaper || staged, root)
+        h.applyCurtain(state.progress)
+        IosShadeMaterial.setActive(showWallpaper || staged, root)
 
         wallpaperReveal?.let { reveal ->
             reveal.setRefractionEnabled(bottomRefraction)
@@ -410,10 +394,10 @@ object ImmersiveShadeController {
 
     private fun hideLayer() {
         val h = host
-        ShadeBackdropBlur.release()
+        IosShadeBackdropBlur.release()
         h?.setEffectOn(false)
         ShadePresentation.update(0f, 0f, false, null)
-        ShadeMaterialManager.setActive(false, h?.root())
+        IosShadeMaterial.setActive(false, h?.root())
         h?.frame()?.let { frame ->
             if (frame.alpha != 0f) frame.alpha = 0f
             if (frame.visibility != View.INVISIBLE) frame.visibility = View.INVISIBLE
@@ -429,7 +413,6 @@ object ImmersiveShadeController {
             wp.setRenderEffect(null)
         }
         lastWpBlur = -1
-        lastCurtainProgress = Float.NaN
         ShadeHooks.finishDeferredHide()
     }
 

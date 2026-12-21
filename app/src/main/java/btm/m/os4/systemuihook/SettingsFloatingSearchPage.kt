@@ -20,6 +20,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlin.math.roundToInt
 import btm.m.os4.systemuihook.SeamlessCard as Card
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import btm.m.os4.systemuihook.InterfaceSwitchPreference as SwitchPreference
 
@@ -50,8 +51,8 @@ internal fun SettingsFloatingSearchPage(back: () -> Unit) {
             item {
                 val backdrop = rememberLayerBackdrop()
                 val dark = isSystemInDarkTheme()
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
-                    BoxWithConstraints(Modifier.fillMaxWidth().height(310.dp).clip(RoundedCornerShape(22.5.dp))) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
+                    BoxWithConstraints(Modifier.fillMaxWidth().height(310.dp).clip(RoundedCornerShape(26.dp))) {
                         Image(painterResource(R.drawable.lockscreen_widget_preview_background), null,
                             Modifier.fillMaxSize().layerBackdrop(backdrop), contentScale = ContentScale.Crop)
                         val density = LocalDensity.current
@@ -93,14 +94,18 @@ internal fun SettingsFloatingSearchPage(back: () -> Unit) {
             }
         }
     }
-    WindowDialog(show = confirmReset, title = tr("navMaterialResetParameters", "恢复默认参数"), onDismissRequest = { confirmReset = false }) {
-        Text(tr("settingsFloatingSearchResetConfirm", "确定恢复搜索框的默认材质和尺寸参数吗？"))
-        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    WindowDialog(
+        show = confirmReset,
+        title = tr("navMaterialResetParameters", "恢复默认参数"),
+        summary = tr("settingsFloatingSearchResetConfirm", "确定恢复搜索框的默认材质和尺寸参数吗？"),
+        onDismissRequest = { confirmReset = false },
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             GlassDialogButton(onClick = { confirmReset = false }, modifier = Modifier.weight(1f)) { Text(tr("取消", "取消")) }
             GlassDialogButton(onClick = {
                 confirmReset = false
                 save(SettingsFloatingSearchSettings(enabled = settings.enabled))
-            }, modifier = Modifier.weight(1f)) { Text(tr("恢复默认", "恢复默认")) }
+            }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("恢复默认", "恢复默认")) }
         }
     }
 }

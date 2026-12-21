@@ -278,7 +278,7 @@ internal fun GalleryPhotoUiPage(onChanged: () -> Unit = {}, back: () -> Unit) = 
 
     AppList(p, scroll, 28) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SwitchPreference(
                     title = tr("galleryPhotoUiEnable", "启用悬浮胶囊照片详情与信息页"),
                     summary = tr(
@@ -294,7 +294,7 @@ internal fun GalleryPhotoUiPage(onChanged: () -> Unit = {}, back: () -> Unit) = 
         if (s.enabled) {
             item {
                 SmallTitle(text = tr("galleryTopBarSection", "顶部导航与操作栏"))
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SwitchPreference(
                         title = tr("galleryTopBarMoreReplacesMotion", "右上角「更多」替换动态播放并互换旋转位置"),
                         summary = tr(
@@ -350,7 +350,7 @@ internal fun GalleryPhotoUiPage(onChanged: () -> Unit = {}, back: () -> Unit) = 
 
             item {
                 SmallTitle(text = tr("galleryDynamicBadgeSection", "动态照片标签交互"))
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     OverlayDropdownPreference(
                         title = tr("galleryDynamicBadgeClickMode", "点击左上角「动态照片」标签"),
                         summary = tr(
@@ -370,7 +370,7 @@ internal fun GalleryPhotoUiPage(onChanged: () -> Unit = {}, back: () -> Unit) = 
 
             item {
                 SmallTitle(text = tr("galleryBottomBarSection", "底部操作栏与图标"))
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SwitchPreference(
                         title = tr("galleryBottomSplitLayout", "三段式分离悬浮底部栏"),
                         summary = tr(
@@ -450,7 +450,7 @@ internal fun GalleryPhotoUiPage(onChanged: () -> Unit = {}, back: () -> Unit) = 
 
             item {
                 SmallTitle(text = tr("galleryInfoSheetSection", "照片信息卡片"))
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SwitchPreference(
                         title = tr("galleryInfoSheetEnabled", "启用圆角卡片照片信息页"),
                         summary = tr(
@@ -529,7 +529,7 @@ internal fun GalleryPhotoUiPage(onChanged: () -> Unit = {}, back: () -> Unit) = 
             }
 
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SharedViewArrowPreference(
                         title = tr("galleryPhotoUiResetDefaults", "恢复相册美化默认参数"),
                         summary = tr("galleryPhotoUiResetDefaultsSummary", "保留当前总开关状态，仅重置外观与排布参数。"),

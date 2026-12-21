@@ -31,6 +31,12 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
             runCatching {
                 AppGlassMaterialSettings.sync(getSharedPreferences(REMOTE_PREFERENCE_GROUP, MODE_PRIVATE),
                     service.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+                AppLiquidGlassVersionSettings.sync(getSharedPreferences(REMOTE_PREFERENCE_GROUP, MODE_PRIVATE),
+                    service.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+                btm.m.liquidglass.NavigationLiquidGlassVersionSettings.syncPreferences(
+                    getSharedPreferences(REMOTE_PREFERENCE_GROUP, MODE_PRIVATE),
+                    service.getRemotePreferences(REMOTE_PREFERENCE_GROUP),
+                )
             }.onFailure { ModuleLog.w("AppGlassMaterial", "Could not sync app glass material", it) }
             runCatching { CameraVersionCompatibility.enforce(this, service) }
                 .onFailure { ModuleLog.w("CameraCompat", "Could not enforce camera compatibility", it) }
@@ -48,6 +54,8 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
                 .onFailure { ModuleLog.w("WidgetGlass", "Could not sync widget settings", it) }
             runCatching { SidebarSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("Sidebar", "Could not sync sidebar settings", it) }
+            runCatching { SidebarToolboxGlassSettingsStore(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("SidebarToolboxGlass", "Could not sync sidebar toolbox glass settings", it) }
             runCatching { SidebarAppearanceSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("SidebarAppearance", "Could not sync sidebar appearance settings", it) }
             runCatching { SidebarShapeSettingsStore(this).syncRemote(service) }
@@ -80,6 +88,8 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
                 .onFailure { ModuleLog.w("HyperMusicCover", "Could not sync capsule behavior", it) }
             runCatching { MusicLockscreenSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("HyperMusicCover", "Could not sync music lockscreen master", it) }
+            runCatching { RearScreenLyricsSettingsStore(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("RearScreenLyrics", "Could not sync rear screen lyrics settings", it) }
             runCatching { ScreenshotSettings.syncRemote(this, service) }
                 .onFailure { ModuleLog.w("Screenshot", "Could not sync screenshot settings", it) }
         }, "hc-remote-sync").start()

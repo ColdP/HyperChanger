@@ -507,7 +507,7 @@ internal fun HomeCustomIconsPage(
                     }
                     if (settings.apps.isEmpty()) {
                         item(key = "empty_apps_hint") {
-                            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(18.dp)) {
+                            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(18.dp)) {
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalAlignment = Alignment.Start,
@@ -1006,10 +1006,10 @@ internal fun HomeCustomIconsPage(
         onDismiss = { packPickerTargetPkg = null },
     )
 
-    GlassBottomSheet(
+    WindowDialog(
         show = confirmRestore,
         title = tr("home_custom_icons_restore", "恢复系统图标"),
-        subtitle = tr("home_custom_icons_restore_confirm", "确定恢复系统默认桌面图标？您的自定义应用卡片和已上传图片将被保留。"),
+        summary = tr("home_custom_icons_restore_confirm", "确定恢复系统默认桌面图标？您的自定义应用卡片和已上传图片将被保留。"),
         onDismissRequest = { if (!busy) confirmRestore = false },
     ) {
         Row(
@@ -1035,41 +1035,34 @@ internal fun HomeCustomIconsPage(
 
     pendingDeleteApp?.let { target ->
         val displayName = target.appLabel.ifBlank { target.packageName }
-        WindowDialog(show = true, onDismissRequest = { if (!busy) pendingDeleteApp = null }) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    tr("home_custom_icons_delete_card_title", "删除自定义应用"),
-                    style = MiuixTheme.textStyles.title3,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    tr("home_custom_icons_delete_card_confirm", "确定删除「%s」的自定义图标卡片及已上传的图片？").format(displayName),
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    GlassDialogButton(
-                        onClick = { pendingDeleteApp = null },
-                        modifier = Modifier.weight(1f),
-                        enabled = !busy,
-                    ) { Text(tr("取消", "取消")) }
-                    GlassDialogButton(
-                        onClick = {
-                            target.customImages.forEach { store.deleteAsset(it.id) }
-                            expandedOverridePkgs = expandedOverridePkgs - target.packageName
-                            update { current ->
-                                current.copy(apps = current.apps.filterNot { it.packageName == target.packageName })
-                            }
-                            pendingDeleteApp = null
-                        },
-                        modifier = Modifier.weight(1f),
-                        enabled = !busy,
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                    ) { Text(tr("删除", "删除")) }
-                }
+        WindowDialog(
+            show = true,
+            title = tr("home_custom_icons_delete_card_title", "删除自定义应用"),
+            summary = tr("home_custom_icons_delete_card_confirm", "确定删除「%s」的自定义图标卡片及已上传的图片？").format(displayName),
+            onDismissRequest = { if (!busy) pendingDeleteApp = null },
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GlassDialogButton(
+                    onClick = { pendingDeleteApp = null },
+                    modifier = Modifier.weight(1f),
+                    enabled = !busy,
+                ) { Text(tr("取消", "取消")) }
+                GlassDialogButton(
+                    onClick = {
+                        target.customImages.forEach { store.deleteAsset(it.id) }
+                        expandedOverridePkgs = expandedOverridePkgs - target.packageName
+                        update { current ->
+                            current.copy(apps = current.apps.filterNot { it.packageName == target.packageName })
+                        }
+                        pendingDeleteApp = null
+                    },
+                    modifier = Modifier.weight(1f),
+                    enabled = !busy,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) { Text(tr("删除", "删除")) }
             }
         }
     }
@@ -1094,7 +1087,7 @@ private fun HomeCustomIconsStatusCard(
         }
     }
     val usePackIcon = settings.iconPackEnabled && activePackIcon != null
-    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(16.dp)) {
+    Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(16.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1271,7 +1264,7 @@ private fun HomeCustomAppIconCard(
     }
     val previewShape = remember { RoundedRectangle(14.dp, RoundedCornerStyle.Continuous) }
 
-    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(14.dp)) {
+    Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(14.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1762,7 +1755,7 @@ private fun HomeCustomIconsRenderPreviewCard(
         }
     }
 
-    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(16.dp)) {
+    Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(16.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 text = tr("home_custom_icons_preview_title", "实时渲染预览"),

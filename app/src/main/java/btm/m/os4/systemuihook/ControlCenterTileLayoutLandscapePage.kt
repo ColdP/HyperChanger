@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -95,7 +96,7 @@ internal fun ControlCenterTileLayoutLandscapePage(back: () -> Unit) = AppPage(
     }
     AppList(padding, scroll, 28, state = listState) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 ArrowPreference(
                     title = tr("cc_layout_landscape_sync_portrait", "同步竖屏布局"),
                     onClick = { confirmSyncPortrait = true },
@@ -127,45 +128,41 @@ internal fun ControlCenterTileLayoutLandscapePage(back: () -> Unit) = AppPage(
         }
     }
 
-    if (confirmSyncPortrait) WindowDialog(show = true, onDismissRequest = { confirmSyncPortrait = false }) {
-        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Text(
-                tr("cc_layout_landscape_sync_confirm", "即将使用当前竖屏布局覆盖横屏布局，是否确认？"),
-                modifier = Modifier.fillMaxWidth(), style = MiuixTheme.textStyles.title3, textAlign = TextAlign.Start,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassDialogButton(onClick = { confirmSyncPortrait = false }, modifier = Modifier.weight(1f)) {
-                    Text(tr("取消", "取消"))
-                }
-                GlassDialogButton(onClick = {
-                    val portrait = readCcTileLayoutSettings(local)
-                    settings = settings.copy(tiles = portrait.tiles, rememberedSizes = portrait.rememberedSizes)
-                    store.update(service, settings)
-                    confirmSyncPortrait = false
-                }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) {
-                    Text(tr("确认", "确认"))
-                }
+    if (confirmSyncPortrait) WindowDialog(
+        show = true,
+        title = tr("cc_layout_landscape_sync_confirm", "即将使用当前竖屏布局覆盖横屏布局，是否确认？"),
+        onDismissRequest = { confirmSyncPortrait = false },
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlassDialogButton(onClick = { confirmSyncPortrait = false }, modifier = Modifier.weight(1f)) {
+                Text(tr("取消", "取消"))
+            }
+            GlassDialogButton(onClick = {
+                val portrait = readCcTileLayoutSettings(local)
+                settings = settings.copy(tiles = portrait.tiles, rememberedSizes = portrait.rememberedSizes)
+                store.update(service, settings)
+                confirmSyncPortrait = false
+            }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) {
+                Text(tr("确认", "确认"))
             }
         }
     }
 
-    if (confirmReset) WindowDialog(show = true, onDismissRequest = { confirmReset = false }) {
-        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Text(
-                tr("cc_layout_landscape_reset_confirm", "即将恢复初始横屏控制中心布局，是否确认？"),
-                modifier = Modifier.fillMaxWidth(), style = MiuixTheme.textStyles.title3, textAlign = TextAlign.Start,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassDialogButton(onClick = { confirmReset = false }, modifier = Modifier.weight(1f)) {
-                    Text(tr("取消", "取消"))
-                }
-                GlassDialogButton(onClick = {
-                    settings = settings.copy(tiles = CcTileLayouts.initial, rememberedSizes = emptyMap())
-                    store.update(service, settings)
-                    confirmReset = false
-                }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) {
-                    Text(tr("确认", "确认"))
-                }
+    if (confirmReset) WindowDialog(
+        show = true,
+        title = tr("cc_layout_landscape_reset_confirm", "即将恢复初始横屏控制中心布局，是否确认？"),
+        onDismissRequest = { confirmReset = false },
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlassDialogButton(onClick = { confirmReset = false }, modifier = Modifier.weight(1f)) {
+                Text(tr("取消", "取消"))
+            }
+            GlassDialogButton(onClick = {
+                settings = settings.copy(tiles = CcTileLayouts.initial, rememberedSizes = emptyMap())
+                store.update(service, settings)
+                confirmReset = false
+            }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) {
+                Text(tr("确认", "确认"))
             }
         }
     }

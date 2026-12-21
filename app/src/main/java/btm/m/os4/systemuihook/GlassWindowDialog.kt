@@ -1,91 +1,252 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright 2026 btm_m
+@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
+
 package btm.m.os4.systemuihook
 
-import android.os.Build
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.captionBar
-import androidx.compose.foundation.layout.captionBarPadding
-import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.NavigationEventTransitionState
-import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventState
+import androidx.compose.ui.unit.offset
+import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.highlight.Highlight
-import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.anim.DecelerateEasing
+import com.kyant.shapes.RoundedRectangle
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import top.yukonga.miuix.kmp.basic.ButtonColors
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialogDefaults
 import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.layout.DialogDefaults
-import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.material.GlassShape
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.LocalDismissState
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.DialogLayout
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonDefaults
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiDialog
+import ui.feice.mochi.basic.MochiDialogAction
+import ui.feice.mochi.basic.MochiDialogActionRole
+import ui.feice.mochi.basic.MochiDialogDefaults
+import ui.feice.mochi.basic.Text as MochiText
+import ui.feice.mochi.effect.glass.GlassSource
+import ui.feice.mochi.effect.glass.LocalGlassSources
+import ui.feice.mochi.shape.MochiRoundedRectangle
+import ui.feice.mochi.theme.LocalContentColor as MochiContentColor
+import ui.feice.mochi.theme.MochiGlassDefaults
+import ui.feice.mochi.theme.MochiMaterialsScope
+import ui.feice.mochi.theme.MochiTheme
 
-/**
- * MIUIX dialog rendered in the current Compose tree.
- *
- * The moving surface and drawBackdrop share this content layer. An Android
- * Dialog would sample the backdrop from a different window and visibly lag.
- */
+private val LocalMochiDialogContent = staticCompositionLocalOf { false }
+private val DialogBodyInset = 24.dp
+internal val DialogTextHorizontalInset = DialogBodyInset - MochiDialogDefaults.ButtonInset
+private val DialogActionSpacing = 20.dp
+
+@Composable
+private fun AppMochiDialog(
+    show: Boolean,
+    title: String,
+    summary: String?,
+    onDismissRequest: () -> Unit,
+    dismissOnOutsideTap: Boolean,
+    dismissEnabled: Boolean = true,
+    actions: ImmutableList<MochiDialogAction> = persistentListOf(),
+    modifier: Modifier = Modifier,
+    content: (@Composable () -> Unit)? = null,
+) {
+    val density = LocalDensity.current
+    val backdrop = LocalDialogBackdrop.current.takeIf { isRuntimeShaderSupported() }
+    val nativeGlass = backdrop != null && usesMochiGlass()
+    AppMochiTheme {
+        CompositionLocalProvider(LocalDensity provides density) {
+            val sources = LocalGlassSources.current
+            val materials = MochiTheme.materials
+            if (backdrop != null && !nativeGlass) {
+                MochiDialog(
+                    visible = show,
+                    onDismissRequest = onDismissRequest,
+                    title = "",
+                    actions = persistentListOf(),
+                    modifier = modifier,
+                    dismissOnOutsideTap = dismissOnOutsideTap,
+                    dismissOnBack = dismissEnabled,
+                    colors = MochiDialogDefaults.colors(container = Color.Transparent),
+                ) {
+                    DialogMaterialContent(backdrop, title, summary, content, actions, onDismissRequest)
+                }
+            } else {
+                val dialogSources = if (nativeGlass && backdrop != null && sources.window == null) {
+                    remember(sources, backdrop) { sources.copy(window = GlassSource(backdrop, backdrop)) }
+                } else {
+                    sources
+                }
+                CompositionLocalProvider(LocalGlassSources provides dialogSources) {
+                    MochiMaterialsScope(materials.copy(alert = if (nativeGlass) MochiGlassDefaults.Thick else null)) {
+                        MochiDialog(
+                            visible = show,
+                            onDismissRequest = onDismissRequest,
+                            title = title,
+                            message = summary,
+                            actions = actions,
+                            modifier = modifier,
+                            dismissOnOutsideTap = dismissOnOutsideTap,
+                            dismissOnBack = dismissEnabled,
+                            content = content?.let { body ->
+                                {
+                                    Column(Modifier.fillMaxWidth().dialogBodyInsets(), content = { body() })
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun Modifier.dialogBodyInsets() = layout { measurable, constraints ->
+    // Match Mochi's action insets when the caller provides its own buttons in the body slot.
+    val side = (DialogBodyInset - MochiDialogDefaults.ButtonInset).roundToPx()
+    val bottom = DialogActionSpacing.roundToPx()
+    val body = measurable.measure(constraints.offset(horizontal = side * 2, vertical = bottom))
+    layout(constraints.constrainWidth(body.width - side * 2), constraints.constrainHeight(body.height - bottom)) {
+        body.placeRelative(-side, 0)
+    }
+}
+
+@Composable
+private fun DialogMaterialContent(
+    backdrop: Backdrop,
+    title: String,
+    summary: String?,
+    content: (@Composable () -> Unit)?,
+    actions: ImmutableList<MochiDialogAction>,
+    onDismissRequest: () -> Unit,
+) {
+    val colors = MochiDialogDefaults.colors()
+    val inset = MochiDialogDefaults.ButtonInset
+    val cornerRadius = MochiDialogDefaults.ButtonHeight / 2 + inset
+    val lensShape = remember(cornerRadius) { RoundedRectangle(cornerRadius) }
+    val miuixBackdrop = LocalMiuixBackdrop.current
+    val glass = if (isHyperOsGlassEnabled()) {
+        val glassShape = remember(cornerRadius) { GlassShape(cornerRadius) }
+        Modifier.glassPanel(
+            backdrop = miuixBackdrop,
+            shape = glassShape,
+            material = GlassDialogDefaults.material().translucentHyperGlass(),
+            stroke = GlassDialogDefaults.stroke(),
+            shadow = null,
+            shading = false,
+            fallback = Modifier.background(colors.container, RoundedCornerShape(cornerRadius)),
+        )
+    } else {
+        Modifier.drawAppGlassBackdrop(
+            backdrop = backdrop,
+            shape = { lensShape },
+            thick = true,
+            shadow = null,
+            effects = {
+                vibrancy()
+                blur(14.dp.toPx())
+                lens(16.dp.toPx(), 16.dp.toPx(), chromaticAberration = true)
+            },
+            onDrawSurface = { drawRect(colors.container.copy(alpha = .52f)) },
+        )
+    }
+    // Mochi v0.3 gives the content slot 24 dp at the top and sides, and reserves
+    // 20 dp plus the button inset below an empty action list. Paint through those margins.
+    val bottomInset = DialogActionSpacing + inset
+    Column(
+        Modifier.fillMaxWidth().layout { measurable, constraints ->
+            val side = DialogBodyInset.roundToPx()
+            val bottom = bottomInset.roundToPx()
+            val width = constraints.maxWidth + side * 2
+            val surface = measurable.measure(
+                Constraints.fixedWidth(width).copy(
+                    maxHeight = if (constraints.hasBoundedHeight) constraints.maxHeight + side + bottom else Constraints.Infinity,
+                ),
+            )
+            val contentHeight = constraints.constrainHeight((surface.height - side - bottom).coerceAtLeast(0))
+            layout(constraints.maxWidth, contentHeight) { surface.placeRelative(-side, -side) }
+        }.then(glass).padding(start = inset, end = inset, top = DialogBodyInset, bottom = inset),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val textMargin = Modifier.padding(horizontal = DialogBodyInset - inset)
+        if (title.isNotEmpty()) MochiText(title, textMargin, style = MochiTheme.textStyles.navTitle, color = colors.title)
+        summary?.let {
+            MochiText(
+                it,
+                textMargin,
+                style = MochiTheme.textStyles.bodyLarge.copy(
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    letterSpacing = 0.sp,
+                ),
+                color = colors.message,
+            )
+        }
+        content?.invoke()
+        if (actions.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = DialogActionSpacing - 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (action in actions) {
+                    val style = if (action.role == MochiDialogActionRole.Primary) MochiButtonStyle.Filled else MochiButtonStyle.Tonal
+                    MochiButton(
+                        onClick = { action.onClick(); onDismissRequest() },
+                        modifier = Modifier.weight(1f),
+                        enabled = action.enabled,
+                        style = style,
+                        cornerRadius = MochiDialogDefaults.ButtonHeight / 2,
+                        minHeight = MochiDialogDefaults.ButtonHeight,
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        behavior = MochiButtonDefaults.behavior(follow = 0.dp, maxGrow = 3.dp),
+                    ) {
+                        val color = if (action.role == MochiDialogActionRole.Destructive) colors.destructive else MochiContentColor.current
+                        MochiText(action.label, color = color, style = MochiTheme.textStyles.navTitle, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun WindowDialog(
     show: Boolean,
@@ -107,235 +268,103 @@ fun WindowDialog(
     summaryTextAlign: TextAlign = TextAlign.Center,
     content: @Composable () -> Unit,
 ) {
-    val backdrop = LocalDialogBackdrop.current
-    val activeBackdrop = if (Build.VERSION.SDK_INT >= 33) backdrop else null
-    val windowInfo = LocalWindowInfo.current
-    val density = LocalDensity.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val isLargeScreen = windowInfo.containerDpSize.height >= 480.dp && windowInfo.containerDpSize.width >= 840.dp
-    val animationProgress = remember { Animatable(0f, visibilityThreshold = 0.0001f) }
-    val dimProgress = remember { Animatable(0f) }
-    val internalVisible = remember { mutableStateOf(false) }
+    val windowHeight = LocalWindowInfo.current.containerDpSize.height
+    val keyboard = LocalSoftwareKeyboardController.current
+    val currentShow by rememberUpdatedState(show)
     val currentOnDismissFinished by rememberUpdatedState(onDismissFinished)
-    val imeInsets = WindowInsets.ime
-
-    LaunchedEffect(show) {
-        if (show) {
-            internalVisible.value = true
-            if (enableWindowDim) {
-                launch { dimProgress.animateTo(1f, tween(340, easing = DecelerateEasing(1.5f))) }
-            }
-            animationProgress.animateTo(
-                1f,
-                if (isLargeScreen) {
-                    spring(dampingRatio = 0.9f, stiffness = 438.6f, visibilityThreshold = 0.0001f)
-                } else {
-                    spring(dampingRatio = 0.88f, stiffness = 450f, visibilityThreshold = 0.0001f)
-                },
-            )
-        } else {
-            if (!internalVisible.value) return@LaunchedEffect
-            if (imeInsets.getBottom(density) > 0) keyboardController?.hide()
-            if (enableWindowDim) {
-                launch { dimProgress.animateTo(0f, tween(340, easing = DecelerateEasing(1.5f))) }
-            }
-            animationProgress.animateTo(0f, tween(340, easing = DecelerateEasing(1.5f)))
-            dimProgress.snapTo(0f)
-            internalVisible.value = false
-            currentOnDismissFinished?.invoke()
+    val requestDismiss: () -> Unit = {
+        if (onDismissRequest != null) {
+            keyboard?.hide()
+            onDismissRequest()
         }
     }
-
-    if (!show && !internalVisible.value) return
-
-    val coroutineScope = rememberCoroutineScope()
-    val dimAlpha = remember { Animatable(1f) }
-    val dialogHeightPx = remember { mutableIntStateOf(0) }
-    val backProgress = remember { Animatable(0f) }
-    val dialogOffsetPx = with(density) { 6.dp.toPx() }
-    val navigationBottomInsetPx = with(density) {
-        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().toPx()
-    }
-    val currentOnDismissRequest by rememberUpdatedState(onDismissRequest)
-    val requestDismiss: () -> Unit = remember {
-        { currentOnDismissRequest?.invoke() }
-    }
-    val resetGesture: suspend () -> Unit = remember {
-        {
-            backProgress.animateTo(0f, tween(150))
-            dimAlpha.animateTo(1f, tween(150))
-        }
-    }
-
-    DialogLayout(
-        visible = internalVisible,
-        enableWindowDim = false,
-        enterTransition = EnterTransition.None,
-        exitTransition = ExitTransition.None,
-        enableAutoLargeScreen = false,
-    ) {
-        val navigationEventState = rememberNavigationEventState(currentInfo = NavigationEventInfo.None)
-        NavigationBackHandler(
-            state = navigationEventState,
-            isBackEnabled = show,
-            onBackCancelled = { coroutineScope.launch { resetGesture() } },
-            onBackCompleted = requestDismiss,
+    val imeModifier = Modifier
+        .then(if (defaultWindowInsetsPadding && includeImePadding) Modifier.imePadding() else Modifier)
+        .then(
+            if (imeBottomSafetyFraction > 0f) {
+                Modifier.padding(bottom = windowHeight * imeBottomSafetyFraction.coerceIn(0f, 1f))
+            } else Modifier,
         )
-        LaunchedEffect(Unit) {
-            snapshotFlow { navigationEventState.transitionState }.collect { transitionState ->
-                if (
-                    transitionState is NavigationEventTransitionState.InProgress &&
-                    transitionState.direction == NavigationEventTransitionState.TRANSITIONING_BACK
-                ) {
-                    val progress = transitionState.latestEvent.progress
-                    backProgress.snapTo(progress)
-                    dimAlpha.snapTo(1f - progress)
-                }
+    AppMochiDialog(
+        show = show,
+        title = title.orEmpty(),
+        summary = summary,
+        onDismissRequest = requestDismiss,
+        dismissOnOutsideTap = onDismissRequest != null && enableWindowDim,
+        dismissEnabled = onDismissRequest != null,
+        modifier = modifier.then(imeModifier),
+        content = {
+            DisposableEffect(Unit) {
+                onDispose { if (!currentShow) currentOnDismissFinished?.invoke() }
             }
-        }
+            CompositionLocalProvider(
+                LocalDismissState provides requestDismiss,
+                LocalMochiDialogContent provides true,
+            ) {
+                Box(Modifier.fillMaxWidth()) { content() }
+            }
+        },
+    )
+}
 
-        if (enableWindowDim) {
-            val baseColor = MiuixTheme.colorScheme.windowDimming
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .drawBehind {
-                        drawRect(baseColor.copy(alpha = baseColor.alpha * 0.28f * dimAlpha.value * dimProgress.value))
-                    },
-            )
-        }
+@Composable
+internal fun AppNoticeDialog(
+    show: Boolean,
+    title: String,
+    summary: String?,
+    onDismissRequest: () -> Unit,
+) {
+    AppMochiDialog(
+        show = show,
+        title = title,
+        summary = summary,
+        onDismissRequest = onDismissRequest,
+        dismissOnOutsideTap = false,
+        actions = persistentListOf(MochiDialogAction(tr("确定", "确定"), MochiDialogActionRole.Primary)),
+    )
+}
 
-        val topInset = maxOf(
-            WindowInsets.statusBars.asPaddingValues().calculateTopPadding(),
-            WindowInsets.captionBar.asPaddingValues().calculateTopPadding(),
-            WindowInsets.displayCutout.asPaddingValues().calculateTopPadding(),
+@Composable
+internal fun AppConfirmationDialog(
+    show: Boolean,
+    title: String,
+    summary: String?,
+    confirmLabel: String,
+    onDismissRequest: () -> Unit,
+    destructive: Boolean = false,
+    cancelLabel: String = tr("取消", "取消"),
+    confirmEnabled: Boolean = true,
+    blurTransition: Boolean = false,
+    onConfirm: () -> Unit,
+) {
+    val motion = if (blurTransition) {
+        val blur by animateFloatAsState(
+            targetValue = if (show) 0f else 8f,
+            animationSpec = tween(215, delayMillis = if (show) 48 else 0),
+            label = "confirmationBlur",
         )
-        val dialogShape = RoundedCornerShape(40.dp)
-        val contentAlignment = if (isLargeScreen) Alignment.Center else Alignment.BottomCenter
-        val imeBottomSafetyOffsetPx = if (imeInsets.getBottom(density) > 0) {
-            with(density) {
-                (windowInfo.containerDpSize.height * imeBottomSafetyFraction.coerceIn(0f, 1f)).toPx()
-            }
-        } else {
-            0f
+        Modifier.graphicsLayer {
+            val radius = blur.dp.toPx()
+            renderEffect = if (radius > .5f) BlurEffect(radius, radius, TileMode.Clamp) else null
         }
-        val hyperOsGlass = isHyperOsGlassEnabled()
-        val miuixBackdrop = LocalMiuixBackdrop.current
-        val dialogSurfaceModifier = if (hyperOsGlass) {
-            val glassShape = remember { GlassShape(40.dp) }
-            val fallbackColor = GlassDialogDefaults.containerColor()
-            Modifier.glassPanel(
-                backdrop = miuixBackdrop,
-                shape = glassShape,
-                material = GlassDialogDefaults.material().translucentHyperGlass(),
-                stroke = GlassDialogDefaults.stroke(),
-                shadow = GlassShadows.Float,
-                shading = false,
-                fallback = Modifier.clip(glassShape).background(fallbackColor, glassShape),
-            )
-        } else {
-            Modifier
-                .clip(dialogShape)
-                .then(
-                    if (activeBackdrop != null) {
-                        Modifier.drawBackdrop(
-                            backdrop = activeBackdrop,
-                            shape = { dialogShape },
-                            effects = {
-                                vibrancy()
-                                blur(8.dp.toPx())
-                                lens(16.dp.toPx(), 16.dp.toPx(), chromaticAberration = true)
-                            },
-                            highlight = {
-                                Highlight.Default.copy(alpha = .70f)
-                            },
-                        )
-                    } else Modifier
-                )
-                .background(
-                    color = backgroundColor.copy(alpha = 0.87f),
-                    shape = dialogShape,
-                )
-        }
-        val contentModifier = modifier
-            .widthIn(max = DialogDefaults.MaxWidth)
-            .heightIn(
-                max = if (isLargeScreen) windowInfo.containerDpSize.height * (2f / 3f)
-                else androidx.compose.ui.unit.Dp.Unspecified,
-            )
-            .onGloballyPositioned { dialogHeightPx.intValue = it.size.height }
-            .graphicsLayer {
-                val progress = animationProgress.value
-                if (isLargeScreen) {
-                    val scale = 0.8f + 0.2f * progress
-                    scaleX = scale
-                    scaleY = scale
-                    alpha = progress
-                    val backScale = 1f - backProgress.value * 0.2f
-                    scaleX *= backScale
-                    scaleY *= backScale
-                    translationY = dialogOffsetPx
-                } else {
-                    val maxOffset = if (dialogHeightPx.intValue > 0) {
-                        dialogHeightPx.intValue.toFloat() + with(density) {
-                            navigationBottomInsetPx + outsideMargin.height.toPx()
-                        }
-                    } else {
-                        windowInfo.containerDpSize.height.toPx()
-                    }
-                    translationY = (1f - progress) * windowInfo.containerDpSize.height.toPx() +
-                        backProgress.value * maxOffset + dialogOffsetPx + imeBottomSafetyOffsetPx
-                }
-            }
-            .pointerInput(Unit) { detectTapGestures { /* Consume taps inside the dialog. */ } }
-            .then(dialogSurfaceModifier)
-            .padding(horizontal = insideMargin.width, vertical = insideMargin.height)
-
-        Box(
-            Modifier
-                .then(
-                    if (defaultWindowInsetsPadding) {
-                        Modifier
-                            .then(if (includeImePadding) Modifier.imePadding() else Modifier)
-                            .navigationBarsPadding()
-                            .captionBarPadding()
-                    } else Modifier
-                )
-                .fillMaxSize()
-                .pointerInput(Unit) { detectTapGestures(onTap = { requestDismiss() }) }
-                .semantics {
-                    onClick {
-                        requestDismiss()
-                        true
-                    }
-                }
-                .padding(horizontal = outsideMargin.width)
-                .padding(top = topInset, bottom = outsideMargin.height),
-        ) {
-            Column(modifier = contentModifier.align(contentAlignment)) {
-                title?.let {
-                    Text(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                        text = it,
-                        fontSize = MiuixTheme.textStyles.title4.fontSize,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = titleTextAlign,
-                        color = titleColor,
-                    )
-                }
-                summary?.let {
-                    Text(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                        text = it,
-                        fontSize = MiuixTheme.textStyles.body1.fontSize,
-                        textAlign = summaryTextAlign,
-                        color = summaryColor,
-                    )
-                }
-                CompositionLocalProvider(LocalDismissState provides requestDismiss) { content() }
-            }
-        }
-    }
+    } else Modifier
+    AppMochiDialog(
+        show = show,
+        title = title,
+        summary = summary,
+        onDismissRequest = onDismissRequest,
+        dismissOnOutsideTap = true,
+        modifier = motion,
+        actions = persistentListOf(
+            MochiDialogAction(cancelLabel, MochiDialogActionRole.Cancel),
+            MochiDialogAction(
+                label = confirmLabel,
+                role = if (destructive) MochiDialogActionRole.Destructive else MochiDialogActionRole.Primary,
+                enabled = confirmEnabled,
+                onClick = onConfirm,
+            ),
+        ),
+    )
 }
 
 @Composable
@@ -344,8 +373,37 @@ fun GlassDialogButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     colors: ButtonColors = ButtonDefaults.buttonColors(),
-    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+    content: @Composable RowScope.() -> Unit,
 ) {
+    if (LocalMochiDialogContent.current) {
+        val primary = colors == ButtonDefaults.buttonColorsPrimary()
+        val style = if (primary) MochiButtonStyle.Filled else MochiButtonStyle.Tonal
+        val defaults = MochiButtonDefaults.colors(style)
+        val mochiColors = if (primary || colors == ButtonDefaults.buttonColors()) {
+            defaults
+        } else {
+            defaults.copy(
+                container = colors.color,
+                content = colors.contentColor,
+                disabledContainer = colors.disabledColor,
+                disabledContent = colors.disabledContentColor,
+            )
+        }
+        MochiButton(
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled,
+            style = style,
+            colors = mochiColors,
+            cornerRadius = MochiDialogDefaults.ButtonHeight / 2,
+            minHeight = MochiDialogDefaults.ButtonHeight,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+            behavior = MochiButtonDefaults.behavior(follow = 0.dp, maxGrow = 3.dp, yieldToScroll = true),
+        ) {
+            CompositionLocalProvider(LocalContentColor provides MochiContentColor.current) { content() }
+        }
+        return
+    }
     top.yukonga.miuix.kmp.basic.Button(
         onClick = onClick,
         modifier = modifier,

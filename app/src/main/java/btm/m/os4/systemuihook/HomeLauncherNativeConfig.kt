@@ -104,13 +104,14 @@ internal fun buildHomeLauncherBlob(
         u32(appearance.radius)
         u32(appearance.blur)
     }
-    if (menu.blur != 0 || menu.dim != 100 || menu.glass.enabled) {
+    if (menu.blur != 0 || menu.dim != 100 || menu.glass.enabled || menu.colorMode != 0) {
         require(menu.glass.isValid())
-        u32(0x554e454d) // MENU v1
-        u32(1)
+        require(menu.colorMode in 0..3)
+        u32(0x554e454d) // MENU v2 stores the foreground mode in flag bits 1..2.
+        u32(if (menu.colorMode == 0) 1 else 2)
         u32(menu.blur)
         u32(menu.dim)
-        u32(if (menu.glass.enabled) 1 else 0)
+        u32((menu.colorMode shl 1) or (if (menu.glass.enabled) 1 else 0))
         menu.glass.values.forEach(::u32)
     }
     u32(0x47444957) // WIDG: independent widget capabilities.

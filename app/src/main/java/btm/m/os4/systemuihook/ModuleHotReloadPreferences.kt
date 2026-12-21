@@ -100,7 +100,11 @@ internal fun ModuleHotReloadPreferences(enabled: Boolean) {
     WindowDialog(show = message != null, title = tr("hotReloadSwitch", "进程热重载"),
         onDismissRequest = { message = null }) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(message.orEmpty(), Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()), textAlign = TextAlign.Left)
+            Text(
+                message.orEmpty(),
+                Modifier.fillMaxWidth().padding(horizontal = DialogTextHorizontalInset).heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                textAlign = TextAlign.Left,
+            )
             GlassDialogButton({ message = null }, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("确认", "确认")) }
         }
     }
@@ -109,25 +113,26 @@ internal fun ModuleHotReloadPreferences(enabled: Boolean) {
 @Composable
 private fun ProcessReloadPicker(targets: List<HookedTarget>, dismiss: () -> Unit, reload: (List<HookedTarget>) -> Unit) {
     var selected by remember(targets) { mutableStateOf(emptySet<Int>()) }
-    WindowDialog(show = true, title = tr("hotReloadChoose", "选择重载进程"),
-        titleTextAlign = TextAlign.Left, onDismissRequest = dismiss) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+    AppMochiSheet(show = true, onDismissRequest = dismiss) {
+        AppMochiSheetHeader(
+            title = tr("hotReloadChoose", "选择重载进程"),
+            onClose = dismiss,
+            onConfirm = { reload(targets.filterIndexed { index, _ -> index in selected }) },
+            confirmEnabled = selected.isNotEmpty(),
+            confirmLabel = tr("hotReloadAction", "重载"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            AppSheetListCard {
                 targets.forEachIndexed { index, target ->
-                    val toggle = { selected = if (index in selected) selected - index else selected + index }
-                    Row(Modifier.fillMaxWidth().clickable(onClick = toggle).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(state = if (index in selected) ToggleableState.On else ToggleableState.Off, onClick = toggle)
-                        Text(tr("hotReloadProcessLabel", "%s (PID %d / UID %d)").format(target.processName, target.pid, target.uid),
-                            Modifier.padding(start = 12.dp).weight(1f), textAlign = TextAlign.Left)
-                    }
+                    MochiSheetListRow(
+                        title = target.processName,
+                        subtitle = tr("hotReloadProcessLabel", "%s (PID %d / UID %d)").format(target.processName, target.pid, target.uid),
+                        checked = index in selected,
+                        onClick = { selected = if (index in selected) selected - index else selected + index },
+                    )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton({ selected = targets.indices.toSet() }, Modifier.weight(1f)) { Text(tr("全选", "全选")) }
-                GlassDialogButton({ reload(targets.filterIndexed { index, _ -> index in selected }) }, Modifier.weight(1f),
-                    enabled = selected.isNotEmpty(), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("hotReloadAction", "重载")) }
-            }
-            GlassDialogButton(dismiss, Modifier.fillMaxWidth()) { Text(tr("取消", "取消")) }
+            GlassDialogButton({ selected = targets.indices.toSet() }, Modifier.fillMaxWidth()) { Text(tr("全选", "全选")) }
         }
     }
 }

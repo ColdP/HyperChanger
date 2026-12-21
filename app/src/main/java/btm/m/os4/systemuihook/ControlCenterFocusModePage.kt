@@ -88,6 +88,7 @@ import com.kyant.backdrop.effects.vibrancy
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -295,7 +296,7 @@ internal fun ControlCenterFocusModePage(
     }
 
     val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
-    val cardRadius = 22.5.dp
+    val cardRadius = 26.dp
     val cardShape = RoundedCornerShape(cardRadius)
     val surfaceBg = MiuixTheme.colorScheme.surface
     val cardContainerColor = MiuixTheme.colorScheme.surfaceContainer
@@ -746,7 +747,7 @@ internal fun ControlCenterFocusModeEditorPage(
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1097,13 +1098,30 @@ private fun FocusIconImportDialog(
     val displayName = selected?.let { appearanceAssetDisplayName(context, it) }
         ?: if (imported && !cleared) existingName else ""
 
-    WindowDialog(show = true, onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.Start,
-        ) {
-            Text(title, style = MiuixTheme.textStyles.title3)
+    AppMochiSheet(show = true, onDismissRequest = onDismiss) {
+        AppMochiSheetHeader(
+            title = title,
+            onClose = onDismiss,
+            onConfirm = {
+                runCatching {
+                    when {
+                        cleared -> onSaved("", "")
+                        selected != null -> {
+                            val uri = selected!!
+                            val encoded = CcFocusIcons.encodeCustomIconFromUri(context, uri)
+                                ?: error("Cannot decode icon")
+                            val fileName = appearanceAssetDisplayName(context, uri)
+                            onSaved(encoded, fileName)
+                        }
+                        else -> onDismiss()
+                    }
+                }.onFailure {
+                    Toast.makeText(context, tr("导入失败", "导入失败"), Toast.LENGTH_SHORT).show()
+                }
+            },
+            confirmLabel = tr("保存", "保存"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             AssetPreview(preview)
             Text(
                 displayName.ifBlank {
@@ -1111,69 +1129,43 @@ private fun FocusIconImportDialog(
                         .format("PNG / JPG / WebP / SVG / XML")
                 },
                 style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlassDialogButton(
-                    onClick = {
-                        picker.launch(arrayOf("image/*", "image/svg+xml", "application/xml", "text/xml"))
-                    },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(tr("选择文件", "选择文件"))
-                }
-                GlassDialogButton(
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("选择文件", "选择文件"),
+                    chevron = true,
+                    onClick = { picker.launch(arrayOf("image/*", "image/svg+xml", "application/xml", "text/xml")) },
+                )
+                MochiSheetListRow(
+                    title = tr("清除", "清除"),
+                    destructive = true,
+                    enabled = selected != null || (imported && !cleared),
                     onClick = {
                         selected = null
                         cleared = true
                     },
-                    modifier = Modifier.weight(1f),
-                    enabled = selected != null || (imported && !cleared),
-                ) {
-                    Text(tr("清除", "清除"))
-                }
-            }
-            GlassDialogButton(
-                onClick = {
-                    runCatching {
-                        when {
-                            cleared -> onSaved("", "")
-                            selected != null -> {
-                                val uri = selected!!
-                                val encoded = CcFocusIcons.encodeCustomIconFromUri(context, uri)
-                                    ?: error("Cannot decode icon")
-                                val fileName = appearanceAssetDisplayName(context, uri)
-                                onSaved(encoded, fileName)
-                            }
-                            else -> onDismiss()
-                        }
-                    }.onFailure {
-                        Toast.makeText(context, tr("导入失败", "导入失败"), Toast.LENGTH_SHORT).show()
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(tr("保存", "保存"))
-            }
-            GlassDialogButton(
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(tr("取消", "取消"))
+                )
             }
         }
     }
 
     replacement?.let { uri ->
         val nextPreview = remember(uri) { previewBitmap(context, uri) }
-        WindowDialog(show = true, onDismissRequest = { replacement = null }) {
+        WindowDialog(
+            show = true,
+            title = tr("appearance_replace_confirm", "替换已导入的文件？"),
+            summary = appearanceAssetDisplayName(context, uri),
+            onDismissRequest = { replacement = null },
+        ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.Start,
             ) {
-                Text(tr("appearance_replace_confirm", "替换已导入的文件？"), style = MiuixTheme.textStyles.title3)
-                AssetPreview(nextPreview)
-                Text(appearanceAssetDisplayName(context, uri), style = MiuixTheme.textStyles.body2)
+                Box(Modifier.padding(horizontal = DialogTextHorizontalInset)) {
+                    AssetPreview(nextPreview)
+                }
                 GlassDialogButton(
                     onClick = {
                         selected = uri
@@ -1181,6 +1173,7 @@ private fun FocusIconImportDialog(
                         replacement = null
                     },
                     modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColorsPrimary(),
                 ) {
                     Text(tr("确认", "确认"))
                 }

@@ -94,7 +94,7 @@ internal class SidebarRailInsetsHooks(
                 }
         }
 
-        hook(loader.loadClass(targets.adapter).getDeclaredMethod("H", ViewGroup::class.java,
+        hook(loader.loadClass(targets.adapter).getDeclaredMethod(targets.adapterCreateHolder, ViewGroup::class.java,
             Int::class.javaPrimitiveType), "register-item") { chain ->
             val result = chain.proceed()
             runCatching {

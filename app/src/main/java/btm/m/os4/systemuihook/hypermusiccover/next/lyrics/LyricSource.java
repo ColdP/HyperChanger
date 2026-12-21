@@ -745,6 +745,7 @@ public final class LyricSource {
 
     /** Whether a newer lookup has started, i.e. nothing this one finds will be shown. */
     private static boolean superseded(int gen) {
+        if (gen == 0) return false;
         return gen < 0 ? gen != sWarmGen : gen != sLoadGen;
     }
 
@@ -988,7 +989,21 @@ public final class LyricSource {
      */
     private static void borrow(int gen, String pkg, android.content.Context ctx, String id,
                                String dir, NcmLyrics.Query q, Rows r, Callback cb) {
-        if (r.lines.isEmpty() || (id == null && q == null) || superseded(gen)) return;
+        Borrowed b = borrowInto(gen, pkg, ctx, id, dir, q, r, LockLyrics.sTrans, LockLyrics.sRoma);
+        if (b == null || superseded(gen)) return;
+        if (b.lines == r.lines) {
+            Xp.log("[MCLyric] " + pkg + ": nothing to borrow: " + b.why);
+            return;
+        }
+        String why = r.why + " + " + b.why;
+        Xp.log("[MCLyric] " + pkg + " -> " + why);
+        onMain(cb, b.lines, why, r.source);
+    }
+
+    private static Borrowed borrowInto(int gen, String pkg, android.content.Context ctx, String id,
+                                       String dir, NcmLyrics.Query q, Rows r,
+                                       boolean wantTrans, boolean wantRoma) {
+        if (r.lines.isEmpty() || (id == null && q == null) || superseded(gen)) return null;
         boolean hasTrans = false;
         boolean hasRoma = false;
         for (LyricLine l : r.lines) {
@@ -996,10 +1011,10 @@ public final class LyricSource {
             hasRoma |= l.roma != null;
         }
         boolean[] want = {
-                LockLyrics.sTrans && !hasTrans && LyricParse.foreign(r.lines),
-                LockLyrics.sRoma && !hasRoma && LyricParse.romanisable(r.lines),
+                wantTrans && !hasTrans && LyricParse.foreign(r.lines),
+                wantRoma && !hasRoma && LyricParse.romanisable(r.lines),
         };
-        if (!want[0] && !want[1]) return;
+        if (!want[0] && !want[1]) return null;
         final int own = r.source;
         // The lenders in the order their copies are preferred: the database and the hub (by id,
         // hand-checked), the first two catalogues - all at once - then one search by a sung line,
@@ -1044,14 +1059,7 @@ public final class LyricSource {
             l.run();
             b.lend(l.lines, l.why, want);
         }
-        if (superseded(gen)) return;
-        if (b.lines == r.lines) {
-            Xp.log("[MCLyric] " + pkg + ": nothing to borrow: " + b.why);
-            return;
-        }
-        String why = r.why + " + " + b.why;
-        Xp.log("[MCLyric] " + pkg + " -> " + why);
-        onMain(cb, b.lines, why, r.source);
+        return b;
     }
 
     /** The lines as borrowing has left them so far, and the account of what each lender gave. */
@@ -1822,6 +1830,173 @@ public final class LyricSource {
         } catch (Throwable ignored) {
         }
         return "(empty or of another type)";
+    }
+
+    /** Metadata extracted from a MediaController for cross-process lyric resolution. */
+    public static final class SyncRequest {
+        public final String pkg;
+        public final String title;
+        public final String artist;
+        public final String album;
+        public final long durationMs;
+        public final String id;
+        public final String dir;
+        public final String qqId;
+        public final String sessionInfo;
+        public final String nativeRawLyric;
+        public final boolean moreSources;
+        public final boolean wantTranslation;
+        public final boolean wantRomanization;
+
+        public SyncRequest(String pkg, String title, String artist, String album, long durationMs,
+                           String id, String dir, String qqId, String sessionInfo,
+                           String nativeRawLyric, boolean moreSources,
+                           boolean wantTranslation, boolean wantRomanization) {
+            this.pkg = pkg;
+            this.title = title;
+            this.artist = artist;
+            this.album = album;
+            this.durationMs = durationMs;
+            this.id = id;
+            this.dir = dir;
+            this.qqId = qqId;
+            this.sessionInfo = sessionInfo;
+            this.nativeRawLyric = nativeRawLyric;
+            this.moreSources = moreSources;
+            this.wantTranslation = wantTranslation;
+            this.wantRomanization = wantRomanization;
+        }
+    }
+
+    /** Serializable lyric lines returned by resolveSync(). */
+    public static final class SyncResult {
+        public final int[] times;
+        public final ArrayList<String> texts;
+        public final ArrayList<String> translations;
+        public final ArrayList<String> romas;
+        public final String why;
+
+        SyncResult(int[] times, ArrayList<String> texts, ArrayList<String> translations,
+                   ArrayList<String> romas, String why) {
+            this.times = times;
+            this.texts = texts;
+            this.translations = translations;
+            this.romas = romas;
+            this.why = why;
+        }
+    }
+
+    /** Extracts track metadata & session lyric payloads using the lockscreen lyrics' own rules. */
+    public static SyncRequest extractSyncRequest(MediaController c, String fallbackPkg,
+                                                 String fallbackTitle, String fallbackArtist,
+                                                 String fallbackAlbum, long fallbackDuration,
+                                                 String nativeRawLyric, boolean moreSources,
+                                                 boolean wantTranslation, boolean wantRomanization) {
+        String pkg = c != null && c.getPackageName() != null ? c.getPackageName() : fallbackPkg;
+        String dir = c != null ? dirFor(c) : dirForPackage(pkg);
+        String id = c != null && dir != null ? idOf(c) : null;
+        String sessionInfo = c != null ? infoFor(c) : null;
+        NcmLyrics.Query q = c != null ? NcmLyrics.queryOf(c) : null;
+        if (q == null) {
+            q = NcmLyrics.build(fallbackTitle, fallbackArtist, fallbackAlbum, fallbackDuration);
+        }
+        return new SyncRequest(
+                pkg != null ? pkg : "",
+                q != null ? q.title : (fallbackTitle != null ? fallbackTitle : ""),
+                q != null ? q.artist : (fallbackArtist != null ? fallbackArtist : ""),
+                q != null ? q.album : (fallbackAlbum != null ? fallbackAlbum : ""),
+                q != null ? q.durationMs : fallbackDuration,
+                id,
+                dir,
+                q != null ? q.qqId : null,
+                sessionInfo,
+                nativeRawLyric,
+                moreSources,
+                wantTranslation,
+                wantRomanization
+        );
+    }
+
+    /**
+     * Synchronous waterfall reusing the exact lockscreen lyric sources (library, session,
+     * AMLL, TTML Hub, QQ, NetEase, Kuwo, KuGou, LrcLib, and translation/romanization borrowing).
+     * Intended to be called on a worker thread (e.g. from the host ContentProvider).
+     */
+    public static SyncResult resolveSync(android.content.Context ctx, SyncRequest req) {
+        if (req == null) {
+            return new SyncResult(new int[0], new ArrayList<>(), new ArrayList<>(),
+                    new ArrayList<>(), "empty request");
+        }
+        String pkg = req.pkg != null ? req.pkg : "";
+        NcmLyrics.Query base = NcmLyrics.build(req.title, req.artist, req.album, req.durationMs);
+        NcmLyrics.Query q = base != null && req.qqId != null && !req.qqId.isEmpty()
+                ? new NcmLyrics.Query(base.title, base.artist, base.album, base.durationMs, req.qqId)
+                : base;
+        String dir = req.dir != null && !req.dir.isEmpty() ? req.dir : dirForPackage(pkg);
+        String id = dir != null && req.id != null && !req.id.isEmpty() ? req.id : null;
+
+        Rows r = new Rows();
+        if (req.moreSources && q != null && ctx != null) {
+            r.lines = HostLyricLibrary.load(ctx, q);
+            if (!r.lines.isEmpty()) {
+                r.source = SRC_LOCAL;
+                r.why = "HyperChanger lyric library";
+            }
+        }
+        if (r.lines.isEmpty() && req.sessionInfo != null && !req.sessionInfo.isEmpty()) {
+            session(req.sessionInfo, r);
+        }
+        if (r.lines.isEmpty() && req.nativeRawLyric != null && !req.nativeRawLyric.trim().isEmpty()
+                && !placeholder(req.nativeRawLyric)) {
+            List<LyricLine> parsed = LyricParse.parse(req.nativeRawLyric);
+            if (parsed.size() >= MIN_SESSION_LINES) {
+                r.lines = parsed;
+                r.source = SRC_LYRIC_INFO;
+                r.why = parsed.size() + " lines from native metadata";
+            }
+        }
+        if (req.moreSources && r.source == SRC_LYRIC_INFO) {
+            dropPlaceholder(r);
+        }
+        if (r.lines.isEmpty() && req.moreSources && (id != null || q != null)) {
+            race(0, pkg, ctx, id, dir, q, r);
+        }
+        boolean instrumental = dropPlaceholder(r);
+        if (r.lines.isEmpty() && req.moreSources && q != null && !instrumental) {
+            web(pkg, q, r);
+            dropPlaceholder(r);
+        }
+        r.lines = LyricParse.splitInlineTranslations(r.lines);
+        if (!r.lines.isEmpty() && (req.wantTranslation || req.wantRomanization)) {
+            try {
+                Borrowed b = borrowInto(0, pkg, ctx, id, dir, q, r,
+                        req.wantTranslation, req.wantRomanization);
+                if (b != null && b.lines != r.lines) {
+                    r.lines = b.lines;
+                    r.why = r.why + " + " + b.why;
+                }
+            } catch (Throwable t) {
+                Xp.w("[MCLyric] sync borrow failed: " + t);
+            }
+        }
+        return toSyncResult(r.lines, r.why);
+    }
+
+    /** Formats already-parsed lines (e.g. from Lyricon) into a SyncResult. */
+    public static SyncResult toSyncResult(List<LyricLine> lines, String why) {
+        int n = lines == null ? 0 : lines.size();
+        int[] times = new int[n];
+        ArrayList<String> texts = new ArrayList<>(n);
+        ArrayList<String> translations = new ArrayList<>(n);
+        ArrayList<String> romas = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            LyricLine l = lines.get(i);
+            times[i] = l.start;
+            texts.add(l.text != null ? l.text : "");
+            translations.add(l.translation != null ? l.translation : "");
+            romas.add(l.roma != null ? l.roma : "");
+        }
+        return new SyncResult(times, texts, translations, romas, why != null ? why : "");
     }
 
     private static String read(InputStream in) throws Exception {

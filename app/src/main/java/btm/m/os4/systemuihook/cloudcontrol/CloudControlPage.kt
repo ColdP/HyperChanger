@@ -86,7 +86,7 @@ internal fun CloudControlPage(back: () -> Unit) {
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SwitchPreference(
                         title = tr("cloudControlMasterSwitch", "云控总开关"),
                         summary = tr("cloudControlMasterSummary", "统一控制各应用的云控拦截，关闭后下方开关失效"),
@@ -107,7 +107,7 @@ internal fun CloudControlPage(back: () -> Unit) {
                             tr("cloudControlGroup", "云控相关设置"),
                             insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp),
                         )
-                        Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                        Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                             SwitchPreference(
                                 title = tr("htmlViewerTitle", "HTML 查看器"),
                                 summary = tr("htmlViewerDisableCloudControlSummary", "阻止 HTML 查看器向云端同步任务数据"),

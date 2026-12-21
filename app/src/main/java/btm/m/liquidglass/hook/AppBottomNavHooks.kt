@@ -1238,6 +1238,8 @@ object AppBottomNavHooks {
         private val navigationCorners = NavigationCornerSettings.effective(
             module.getRemotePreferences(btm.m.os4.systemuihook.REMOTE_PREFERENCE_GROUP),
             config.packageName, NavigationStyle.fromPreference(navigationStyle))
+        private val navigationLiquidGlassV27 = btm.m.liquidglass.NavigationLiquidGlassVersionSettings.isV27(
+            module.getRemotePreferences(btm.m.os4.systemuihook.REMOTE_PREFERENCE_GROUP), config.packageName)
         private val hyperFloatingAccentEnabled = btm.m.liquidglass.HyperFloatingAccentSettings.isEnabled(
             module.getRemotePreferences(btm.m.os4.systemuihook.REMOTE_PREFERENCE_GROUP), config.packageName)
         private val hyperDockedAccentEnabled = btm.m.liquidglass.HyperDockedNavigationSettings.accentEnabled(
@@ -1654,6 +1656,7 @@ object AppBottomNavHooks {
                                 material = navigationMaterial,
                                 dimensionScale = navigationScale,
                                 cornerSettings = navigationCorners,
+                                useMochiLiquidGlass = navigationLiquidGlassV27,
                                 tabImageVector = when (config) {
                                     appleMusic -> ::appleMusicTabIcon
                                     weibo -> { index ->

@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import io.github.libxposed.api.XposedInterface
@@ -28,6 +29,13 @@ internal class MediaEditorHooks(
         preferences()?.getBoolean(CameraModuleConfig.KEY_GALLERY_ALL_WATERMARKS, true) ?: true
     private fun aiAndPaletteEnabled() =
         preferences()?.getBoolean(CameraModuleConfig.KEY_GALLERY_PALETTE_UNLOCKED, false) == true
+    private fun legendaryEnabled(): Boolean {
+        val prefs = preferences()
+        val master = prefs?.getBoolean(CameraModuleConfig.KEY_MASTER_ENABLED, true) ?: true
+        if (!master) return false
+        val xiaomi18 = prefs?.getBoolean(CameraModuleConfig.KEY_ALL_XIAOMI18_FEATURES, true) ?: true
+        return xiaomi18 || aiAndPaletteEnabled()
+    }
 
     fun install(loader: ClassLoader) {
         appearance.install()
@@ -36,6 +44,9 @@ internal class MediaEditorHooks(
         if (aiAndPaletteEnabled()) {
             installAdjustments(loader)
             installAi(loader)
+        }
+        if (legendaryEnabled()) {
+            installLegendary(loader)
         }
     }
 
@@ -229,16 +240,177 @@ internal class MediaEditorHooks(
             val result = chain.proceed()
             if (aiAndPaletteEnabled() && action in AI_PHOTO_ACTIONS) true else result
         }
+        installGalleryProviderHook(loader)
+    }
+
+    private fun installGalleryProviderHook(loader: ClassLoader) {
         method(
             loader, "com.miui.mediaeditor.provider.MediaEditorProviderForGallery", "call", Bundle::class.java,
             String::class.java, String::class.java, Bundle::class.java,
         ) { chain ->
             val result = chain.proceed() as? Bundle
-            val key = GALLERY_DEVICE_QUERIES[chain.getArg(0) as? String]
-            if (aiAndPaletteEnabled() && result != null && key != null && result.containsKey(key)) {
-                result.putBoolean(key, true)
+            val methodName = chain.getArg(0) as? String
+            if (result != null) {
+                val aiKey = GALLERY_DEVICE_QUERIES[methodName]
+                if (aiAndPaletteEnabled() && aiKey != null && result.containsKey(aiKey)) {
+                    result.putBoolean(aiKey, true)
+                }
+                if (legendaryEnabled()) {
+                    when (methodName) {
+                        "method_is_xm_legend_available" -> {
+                            result.putBoolean("key_common_is_available", true)
+                        }
+                        "method_is_device_support_capabilities" -> {
+                            if (result.containsKey("method_is_xm_legend_available")) {
+                                result.putBoolean("method_is_xm_legend_available", true)
+                            }
+                        }
+                    }
+                }
             }
             result
+        }
+    }
+
+    private fun installLegendary(loader: ClassLoader) {
+        // 1. Unlock XM_LEGEND ("传奇一瞬") availability check (ht.t.a), which gates Gallery
+        //    badge/provider queries, LegendaryActivity branding, and recent-tasks registration.
+        register("ht.t.a") {
+            val isLeicaPhone = runCatching {
+                loader.resolve("tt.a").getDeclaredMethod("g")
+            }.getOrNull()
+            val target = loader.resolve("ht.t").getDeclaredMethod("a")
+            check(target.returnType == booleanType)
+            bind(target) { chain ->
+                val result = chain.proceed()
+                if (!legendaryEnabled()) return@bind result
+                val nativeLeicaPhone = runCatching { isLeicaPhone?.invoke(null) as? Boolean == true }.getOrDefault(false)
+                if (nativeLeicaPhone) result else true
+            }
+        }
+
+        // 2. Ensure Gallery queries receive method_is_xm_legend_available=true even when AI unlock is off.
+        installGalleryProviderHook(loader)
+
+        // 3. Adapt non-Xiaomi-18 Build.DEVICE in CreateLegendV2TaskParams and PreCheckBillingParam
+        //    to "madrid" so both Xiaomi's billing pre-check (which unlocks the cloud render button
+        //    for M9/M10-R in LegendaryMiFragment) and cloud Legendary V2 task creation accept requests
+        //    from emulated Legendary photos.
+        register("CreateLegendV2TaskParams.<init>") {
+            val str = String::class.java
+            val ctor = loader.resolve("com.miui.mediaeditor.aigc.cloud.internal.legend.api.entity.CreateLegendV2TaskParams")
+                .getDeclaredConstructor(
+                    str, str, str, str, str, intType,
+                    Float::class.javaObjectType, Integer::class.javaObjectType, Integer::class.javaObjectType,
+                )
+            bind(ctor) { chain ->
+                if (!legendaryEnabled()) return@bind chain.proceed()
+                val deviceName = chain.getArg(4) as? String
+                if (deviceName != null && deviceName in LEGEND_V2_SUPPORTED_DEVICES) {
+                    chain.proceed()
+                } else {
+                    val args = chain.args.toTypedArray()
+                    args[4] = "madrid"
+                    chain.proceed(args)
+                }
+            }
+        }
+        register("PreCheckBillingParam.<init>") {
+            val str = String::class.java
+            val ctor = loader.resolve("com.miui.mediaeditor.aicr.ai_points.internal.api.entity.PreCheckBillingParam")
+                .getDeclaredConstructor(str, str, intType, str)
+            bind(ctor) { chain ->
+                if (!legendaryEnabled()) return@bind chain.proceed()
+                val taskType = chain.getArg(3) as? String
+                val deviceName = chain.getArg(1) as? String
+                if (taskType == "legendV2" && (deviceName == null || deviceName !in LEGEND_V2_SUPPORTED_DEVICES)) {
+                    val args = chain.args.toTypedArray()
+                    args[1] = "madrid"
+                    chain.proceed(args)
+                } else {
+                    chain.proceed()
+                }
+            }
+        }
+
+        // 4. For emulated Legendary V2 photos (MomentVersion>=2, MomentSubMode in 1..3) without
+        //    dual-file XMP LegendInfo, synthesize a main-image LegendInfo (meta=null) so:
+        //    - M3 (subMode=2) passes LegendaryActivity's m3-check and decodes the main JPEG locally;
+        //    - M9 (subMode=1) and M10-R (subMode=3) expose their exact Legend.M9 / Legend.M10R type
+        //      for UI & telemetry while meta=null keeps V2RefineRenderProcess uploading the main JPEG
+        //      directly and returning the cloud-rendered bitmap cleanly.
+        register("com.miui.gallery.editor.photo.app.a.p") {
+            val draftManager = loader.resolve("com.miui.gallery.editor.photo.app.a")
+            val getExtraInfo = draftManager.getDeclaredMethod("p")
+            val getExif = draftManager.getDeclaredMethod("m")
+            val xmpInfoClass = loader.resolve("sw.u")
+            val legendInfoField = xmpInfoClass.getDeclaredField("l").apply { isAccessible = true }
+            val legendInfoClass = loader.resolve("d30.g")
+            val legendInfoCtor = legendInfoClass.getDeclaredConstructor(
+                intType, intType, intType, intType, String::class.java,
+                intType, booleanType, intType, String::class.java,
+                loader.resolve("d30.i"), loader.resolve("d30.h"),
+            ).apply { isAccessible = true }
+            val exifGetMakerNote = loader.resolve("qc.b").getDeclaredMethod("B")
+            val makerNoteGet = loader.resolve("qc.g").getDeclaredMethod("a", String::class.java)
+            bind(getExtraInfo) { chain ->
+                val info = chain.proceed()
+                if (!legendaryEnabled() || info == null) return@bind info
+                runCatching {
+                    if (legendInfoField.get(info) != null) return@runCatching
+                    val exif = getExif.invoke(chain.thisObject) ?: return@runCatching
+                    val makerNote = exifGetMakerNote.invoke(exif) ?: return@runCatching
+                    val ver = (makerNoteGet.invoke(makerNote, "MomentVersion") as? String)?.toIntOrNull() ?: 0
+                    val sub = (makerNoteGet.invoke(makerNote, "MomentSubMode") as? String)?.toIntOrNull() ?: 0
+                    val legendType = if (ver >= 2) {
+                        when (sub) {
+                            1 -> "Legend.M9"
+                            2 -> "Legend.MONOPAN"
+                            3 -> "Legend.M10R"
+                            else -> null
+                        }
+                    } else null
+                    if (legendType != null) {
+                        val synthetic = legendInfoCtor.newInstance(
+                            0, 0, 0, 0, legendType, 0, true, 0, "", null, null,
+                        )
+                        legendInfoField.set(info, synthetic)
+                    }
+                }
+                info
+            }
+        }
+
+        // 5. Wrap emulated M9 / M10-R photos (missing Xiaomi 18 MiContainer XMP + M9Msg protobuf)
+        //    into a spec-compliant container JPEG (with go_backup=true) right before uploading to
+        //    Xiaomi's `/aiPhotoCloud/api/legendV2/create` backend so the server accepts the main JPEG
+        //    instead of failing with errCode=21 ("该图片暂不支持").
+        register("vv.d0.k") {
+            val refineProcess = loader.resolve("vv.d0")
+            val cloudUpload = refineProcess.getDeclaredMethod("k", Uri::class.java)
+            val getCameraMode = loader.resolve("vv.a").getDeclaredMethod("n")
+            bind(cloudUpload) { chain ->
+                if (!legendaryEnabled()) return@bind chain.proceed()
+                val uploadUri = chain.getArg(0) as? Uri ?: return@bind chain.proceed()
+                val mode = runCatching { getCameraMode.invoke(chain.thisObject) as? Int }.getOrNull() ?: 0
+                if (mode != 2 && mode != 3) return@bind chain.proceed()
+                val context = runCatching {
+                    Class.forName("android.app.ActivityThread")
+                        .getMethod("currentApplication").invoke(null) as? Context
+                }.getOrNull() ?: return@bind chain.proceed()
+                val wrapped = runCatching {
+                    MediaEditorLegendaryContainer.wrapForCloudUpload(context, uploadUri, mode) { msg ->
+                        HookModuleLogger.log(module, ModuleLog.INFO, TAG, msg)
+                    }
+                }.onFailure { err ->
+                    HookModuleLogger.log(module, ModuleLog.WARN, TAG, "LegendV2 upload wrap failed", err)
+                }.getOrNull()
+                if (wrapped != null) {
+                    chain.proceed(arrayOf(wrapped))
+                } else {
+                    chain.proceed()
+                }
+            }
         }
     }
 
@@ -308,6 +480,7 @@ internal class MediaEditorHooks(
             "method_is_device_support_id_photo" to "key_common_is_support",
             "method_is_device_support_art_still" to "key_common_is_support",
         )
+        private val LEGEND_V2_SUPPORTED_DEVICES = setOf("madrid", "hongkong", "nezha")
 
         @JvmStatic
         fun matches(info: ApplicationInfo): Boolean {

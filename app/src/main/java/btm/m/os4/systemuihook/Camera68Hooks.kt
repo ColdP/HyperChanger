@@ -22,6 +22,12 @@ internal class Camera68Hooks(
     private val installed = mutableSetOf<Method>()
     private val providerLock = Any()
     private var portedProvider: Any? = null
+    @Volatile private var nativeStylizationBit3: Boolean? = null
+    @Volatile private var cvTypeClassRef: Class<*>? = null
+    @Volatile private var dataRepoMethodRef: Method? = null
+    @Volatile private var resolveComponentMethodRef: Method? = null
+    @Volatile private var cvTypeGetValueMethodRef: Method? = null
+    @Volatile private var cvTypeCurrentModeFieldRef: java.lang.reflect.Field? = null
     private fun pref(key: String, default: Boolean) = preferences.get()?.getBoolean(key, default) ?: default
     private fun enabled() = pref(CameraModuleConfig.KEY_MASTER_ENABLED, true)
     private fun featuresEnabled() = enabled() && pref(CameraModuleConfig.KEY_ALL_XIAOMI18_FEATURES, true)
@@ -35,6 +41,7 @@ internal class Camera68Hooks(
         watermarkCatalog.install(loader)
         shutterHooks.install(loader)
         livePhotoHooks.install(loader)
+        legendaryHooks.install(loader)
         installLeicaNaturalExifFix(loader)
         val capability = Class.forName("l9.g", false, loader)
         val pe = Class.forName("Pe.b", false, loader)
@@ -68,17 +75,32 @@ internal class Camera68Hooks(
             booleanGate(Class.forName("com.android.camera.features.mode.$name", false, loader), "support", id)
         }
         val util = Class.forName("l9.h", false, loader)
-        for ((name, id) in listOf("E2" to "color-style", "A2" to "picture-style-vibrance")) {
+        for ((name, id) in listOf(
+            "E2" to "color-style",
+            "A2" to "picture-style-vibrance",
+            "l4" to "video-bokeh-pro",
+        )) {
             optional(id) {
                 hook(util.getDeclaredMethod(name, capability), id) { result, _, args ->
                     if (featuresEnabled() && args[0] != null) true else result
                 }
             }
         }
-        // Only color-style bit 3; all other hardware bits keep their native result.
+        // Stylization bitmask (xiaomi.capabilities.stylizationTypeMask):
+        // bit 0 hides the Portrait style selector when true; bits 1/2/3 unlock
+        // Leica Portrait, Master Portrait, and Natural Portrait / Leica Original Color.
         hook(capability.getDeclaredMethod("J0", Int::class.javaPrimitiveType), "color-style-bit") { result, _, args ->
-            if (featuresEnabled() && args[0] == 3) true else result
+            if (args[0] == 3 && result is Boolean && nativeStylizationBit3 == null) {
+                nativeStylizationBit3 = result
+            }
+            if (!featuresEnabled()) return@hook result
+            when (args[0]) {
+                0 -> false
+                1, 2, 3 -> true
+                else -> result
+            }
         }
+        installPortraitNaturalNoiseFix(loader)
         // Version 2 enables the camera's own mode/intent checks and complete
         // picture-style list. Do not replace r2/v2 component switches or lists.
         hook(pe.getDeclaredMethod("m"), "picture-style-version") { result, _, _ ->
@@ -274,6 +296,7 @@ internal class Camera68Hooks(
     private val livePhotoHooks = CameraLivePhotoHooks(module, {
         featuresEnabled() && modelBypass() && Build.DEVICE.equals("pandora", true)
     }, ::log)
+    private val legendaryHooks = CameraLegendaryHooks(module, ::featuresEnabled, ::log)
     private val watermarkLeicaSlots = java.util.WeakHashMap<Any, Boolean>()
     private val watermarkSuffixMargins = java.util.WeakHashMap<Any, Float>()
     private val watermarkCatalog = CameraWatermarkCatalogHooks(module, { enabled() }, {
@@ -537,11 +560,57 @@ internal class Camera68Hooks(
     }
 
     /**
-     * Leica Original Color uses the normal camera pipeline, but 2090 can leave
-     * the legacy XiaomiCvSessionkeyType value that Gallery classifies as
-     * Master Portrait. Normalize that metadata at the same EXIF boundaries as
-     * the camera's native writer. This changes only the classification tag;
-     * the EffectController values and rendered pixels remain native.
+     * On devices whose Camera HAL lacks native bit 3 in `xiaomi.capabilities.stylizationTypeMask`
+     * (e.g. Xiaomi 17 Pro), sending `stylizationType = 2` (Natural Portrait) into Portrait mode
+     * (0xab) bypasses Portrait MFNR tuning and produces heavy noise. Keep the UI selection at "2"
+     * while routing the HAL session parameter to 0 (clean Portrait MFNR + bokeh), and write the
+     * proper EXIF classification in `normalizeLeicaNaturalCvType`.
+     */
+    private fun installPortraitNaturalNoiseFix(loader: ClassLoader) = optional("portrait-natural-noise-fix") {
+        val cvTypeClass = Class.forName("r2.m", false, loader)
+        val dataRepo = Class.forName("g2.a", false, loader).getDeclaredMethod("a")
+        val resolveComp = dataRepo.returnType.getMethod("x", Class::class.java)
+        val getValue = cvTypeClass.getMethod("getComponentValue", Int::class.javaPrimitiveType)
+        val currentModeField = generateSequence(cvTypeClass as Class<*>?) { it.superclass }
+            .mapNotNull { runCatching { it.getDeclaredField("mCurrentMode") }.getOrNull() }
+            .firstOrNull()?.apply { isAccessible = true }
+        cvTypeClassRef = cvTypeClass
+        dataRepoMethodRef = dataRepo
+        resolveComponentMethodRef = resolveComp
+        cvTypeGetValueMethodRef = getValue
+        cvTypeCurrentModeFieldRef = currentModeField
+
+        val dataClass = Class.forName("com.android.camera.data.data.i", false, loader)
+        hook(dataClass.getDeclaredMethod("o"), "portrait-natural-hal-stylization") { result, _, _ ->
+            if (!featuresEnabled() || nativeStylizationBit3 == true) return@hook result
+            val value = (result as? Number)?.toInt() ?: return@hook result
+            if (value != 2) return@hook result
+            val mode = currentCvTypeMode()
+            if (mode == 171) 0 else result
+        }
+    }
+
+    private fun currentCvTypeMode(): Int = runCatching {
+        val repo = dataRepoMethodRef?.invoke(null) ?: return -1
+        val comp = resolveComponentMethodRef?.invoke(repo, cvTypeClassRef) ?: return -1
+        cvTypeCurrentModeFieldRef?.getInt(comp) ?: -1
+    }.getOrDefault(-1)
+
+    private fun currentCvTypeValue(mode: Int): String? = runCatching {
+        val repo = dataRepoMethodRef?.invoke(null) ?: return null
+        val comp = resolveComponentMethodRef?.invoke(repo, cvTypeClassRef) ?: return null
+        cvTypeGetValueMethodRef?.invoke(comp, mode) as? String
+    }.getOrNull()
+
+    /**
+     * Normalize `XiaomiCvSessionkeyType` (EXIF 0x889f) across Photo and Portrait modes:
+     * - Gallery mapping: 0=Leica Vibrant, 1=Leica Authentic, 2=Master Portrait,
+     *   3=Leica Portrait, 4=Leica Original Color, 5=Natural Portrait.
+     * - In non-Portrait modes (e.g. Photo 163, Pro 167, Night 173), selecting Original Color ("2")
+     *   leaves legacy value 2 in EXIF (which Gallery displays as Master Portrait) -> normalize 2 -> 4.
+     * - In Portrait mode (171), Master Portrait ("0") legitimately writes 0+2=2 and Leica Portrait
+     *   ("1") writes 1+2=3 (keep untouched!). Natural Portrait ("2") maps to 5 so Gallery never
+     *   mislabels it as Original Color (4) or Master Portrait (2).
      */
     private fun installLeicaNaturalExifFix(loader: ClassLoader) = optional("leica-natural-exif") {
         val exifBuilder = Class.forName("l7.e" + '$' + "a", false, loader)
@@ -575,27 +644,42 @@ internal class Camera68Hooks(
     private fun normalizeLeicaNaturalCvType(value: Any?, start: Int, end: Int, source: String) {
         if (value == null) return
         runCatching {
-            val mode = value.javaClass.getMethod("f", String::class.java).invoke(value, "mode") as? String
-            val modeStart = modeNumber(mode, start)
-            val modeEnd = modeNumber(mode, end)
-            // Keep the reference boundary: portrait/AI-style EXIF objects are
-            // the ones whose legacy value is later shown as Master Portrait.
-            if (modeStart != 171 && modeEnd != 171 && mode != "171" &&
-                modeStart != 256 && modeEnd != 256 && mode != "256") return
+            val modeStr = value.javaClass.getMethod("f", String::class.java).invoke(value, "mode") as? String
+            val resolvedMode = modeStr?.toIntOrNull()
+                ?: start.takeIf { it > 0 }
+                ?: end.takeIf { it > 0 }
+                ?: -1
+            if (resolvedMode == 256) return // Legendary mode uses Xiaomi MakerNote Moment* tags.
 
             val tag = value.javaClass.getMethod("j", String::class.java)
                 .invoke(value, "XiaomiCvSessionkeyType") ?: return
             val bytes = tag.javaClass.getDeclaredField("d").apply { isAccessible = true }
                 .get(tag) as? ByteArray
-            val legacyBytes = bytes?.firstOrNull()?.toInt()?.and(0xff) == 2 ||
-                bytes?.firstOrNull()?.toInt()?.and(0xff) == 0x32
+            val rawByte = bytes?.firstOrNull()?.toInt()?.and(0xff)
             val text = value.javaClass.getMethod("f", String::class.java)
                 .invoke(value, "XiaomiCvSessionkeyType") as? String
-            val legacyText = text?.startsWith("2") == true || text == "2"
-            if (!legacyBytes && !legacyText) return
+            val currentType = when {
+                rawByte != null && rawByte in 0..9 -> rawByte
+                rawByte != null && rawByte in 0x30..0x39 -> rawByte - 0x30
+                else -> text?.trim()?.toIntOrNull()
+            } ?: return
 
+            val targetType: Int = if (resolvedMode == 171) {
+                // Portrait mode (0xab): Master Portrait ("0") -> 2, Leica Portrait ("1") -> 3,
+                // Natural Portrait ("2") -> 5. Never rewrite Master Portrait (2) to Original Color (4)!
+                val selected = currentCvTypeValue(171)
+                if (selected == "2" && (currentType == 2 || currentType == 4)) 5 else return
+            } else if (resolvedMode > 0) {
+                // Non-Portrait modes (Photo 163, Pro 167, Night 173, Street 225, etc.):
+                // Original Color ("2") echoed as 2 by legacy HAL -> normalize to 4.
+                if (currentType == 2) 4 else return
+            } else {
+                return
+            }
+
+            if (targetType == currentType) return
             value.javaClass.getMethod("V", String::class.java, ByteArray::class.java)
-                .invoke(value, "XiaomiCvSessionkeyType", byteArrayOf(4))
+                .invoke(value, "XiaomiCvSessionkeyType", byteArrayOf(targetType.toByte()))
             val holder = value.javaClass.getDeclaredField("h").apply { isAccessible = true }.get(value)
             val entries = holder?.javaClass?.getDeclaredField("a")?.apply { isAccessible = true }
                 ?.get(holder) as? Map<*, *> ?: return
@@ -604,14 +688,12 @@ internal class Camera68Hooks(
                 val keyHolder = entry.javaClass.getDeclaredField("a").apply { isAccessible = true }.get(entry)
                 val map = keyHolder?.javaClass?.getDeclaredField("b")?.apply { isAccessible = true }
                     ?.get(keyHolder) as? MutableMap<Any?, Any?>
-                map?.set("889f", "\u0004")
+                map?.set("889f", targetType.toChar().toString())
                 entry.javaClass.getDeclaredField("b").apply { isAccessible = true }.set(entry, null)
             }
-            log("Normalized Leica Original Color EXIF type at $source")
-        }.onFailure { log("Leica Original Color EXIF normalization skipped at $source: ${it.javaClass.simpleName}") }
+            log("Normalized EXIF XiaomiCvSessionkeyType mode=$resolvedMode $currentType->$targetType at $source")
+        }.onFailure { log("EXIF XiaomiCvSessionkeyType normalization skipped at $source: ${it.javaClass.simpleName}") }
     }
-
-    private fun modeNumber(mode: String?, fallback: Int): Int = mode?.toIntOrNull() ?: fallback
 
     private fun installProviderType(type: Class<*>) {
         optional("master-live-focal-profiles") {
@@ -626,6 +708,7 @@ internal class Camera68Hooks(
         for ((name, id) in listOf(
             "o2" to "ai-help-provider", "c3" to "legendary-provider",
             "b3" to "legendary-m10r", "l3" to "master-live-provider",
+            "D2" to "portrait-style-provider",
         )) optional(id) { booleanGate(type, name, id, inherited = true) }
         optional("motion-capture-provider") {
             hook(type.getMethod("V0"), "motion-capture-provider") { result, _, _ ->

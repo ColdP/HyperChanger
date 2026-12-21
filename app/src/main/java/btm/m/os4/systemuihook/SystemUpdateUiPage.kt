@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import btm.m.os4.systemuihook.InterfaceSwitchPreference as SwitchPreference
 import java.io.File
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -118,7 +119,7 @@ internal fun SystemUpdateUiPage(back: () -> Unit) = AppPage(
 
     AppList(padding, scroll, 24) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SwitchPreference(
                     title = tr("sys_update_ui_enabled", "启用自定义系统更新界面"),
                     summary = tr(
@@ -643,25 +644,27 @@ internal fun SystemUpdateUiPage(back: () -> Unit) = AppPage(
     }
 
     if (confirmReset) {
-        WindowDialog(show = true, onDismissRequest = { confirmReset = false }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(tr("sys_update_ui_reset", "恢复当前样式默认参数"), style = MiuixTheme.textStyles.title3)
-                Text(tr("sys_update_ui_reset_confirm", "确定将系统更新界面的外观与排版参数重置为默认值？"), style = MiuixTheme.textStyles.body2)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassDialogButton(onClick = { confirmReset = false }, modifier = Modifier.weight(1f)) {
-                        Text(tr("取消", "取消"))
-                    }
-                    GlassDialogButton(
-                        onClick = {
-                            val keepEnabled = settings.enabled
-                            val keepStyle = settings.style
-                            update { SystemUpdateUiSettings(enabled = keepEnabled, style = keepStyle) }
-                            confirmReset = false
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(tr("确认", "确认"))
-                    }
+        WindowDialog(
+            show = true,
+            title = tr("sys_update_ui_reset", "恢复当前样式默认参数"),
+            summary = tr("sys_update_ui_reset_confirm", "确定将系统更新界面的外观与排版参数重置为默认值？"),
+            onDismissRequest = { confirmReset = false },
+        ) {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassDialogButton(onClick = { confirmReset = false }, modifier = Modifier.weight(1f)) {
+                    Text(tr("取消", "取消"))
+                }
+                GlassDialogButton(
+                    onClick = {
+                        val keepEnabled = settings.enabled
+                        val keepStyle = settings.style
+                        update { SystemUpdateUiSettings(enabled = keepEnabled, style = keepStyle) }
+                        confirmReset = false
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) {
+                    Text(tr("确认", "确认"))
                 }
             }
         }
@@ -720,7 +723,7 @@ private fun SystemUpdateUiPreviewCard(
         }
     }
 
-    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+    Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
@@ -1106,9 +1109,32 @@ private fun UpdaterAssetRow(
         }
         val displayName = selected?.let { appearanceAssetDisplayName(context, it) }
             ?: if (imported && !cleared) savedName else ""
-        WindowDialog(show = true, onDismissRequest = { open = false }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(title, style = MiuixTheme.textStyles.title3)
+        AppMochiSheet(show = true, onDismissRequest = { open = false }) {
+            AppMochiSheetHeader(
+                title = title,
+                onClose = { open = false },
+                onConfirm = {
+                    runCatching {
+                        if (cleared) {
+                            check(!file.exists() || file.delete())
+                            nameFile.delete()
+                            update { it.withAsset(slot, "", System.currentTimeMillis()) }
+                        } else {
+                            selected?.let { uri ->
+                                val detectedMime = detectAppearanceMime(context, uri)
+                                val copied = copyAppearanceFile(context, slot, uri)
+                                update { it.withAsset(slot, detectedMime, copied.lastModified()) }
+                            }
+                        }
+                        revision++
+                        open = false
+                    }.onFailure {
+                        Toast.makeText(context, tr("导入失败", "导入失败"), Toast.LENGTH_SHORT).show()
+                    }
+                },
+                confirmLabel = tr("保存", "保存"),
+            )
+            AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (preview != null) {
                     Image(
                         bitmap = preview.asImageBitmap(),
@@ -1116,7 +1142,7 @@ private fun UpdaterAssetRow(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(140.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(SmoothRoundedCornerShape(18.dp, smoothing = 0.6f))
                             .background(MiuixTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
                         contentScale = ContentScale.Fit,
                     )
@@ -1127,47 +1153,25 @@ private fun UpdaterAssetRow(
                             .format(if (isLogo) "PNG / JPG / WebP / SVG / XML" else "PNG / JPG / WebP")
                     },
                     style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassDialogButton(
+                AppSheetListCard {
+                    MochiSheetListRow(
+                        title = tr("选择文件", "选择文件"),
+                        chevron = true,
                         onClick = {
                             picker.launch(
                                 if (isLogo) arrayOf("image/*", "image/svg+xml", "application/xml", "text/xml")
                                 else arrayOf("image/*"),
                             )
                         },
-                        modifier = Modifier.weight(1f),
-                    ) { Text(tr("选择文件", "选择文件")) }
-                    GlassDialogButton(
-                        onClick = { selected = null; cleared = true },
-                        modifier = Modifier.weight(1f),
+                    )
+                    MochiSheetListRow(
+                        title = tr("清除", "清除"),
+                        destructive = true,
                         enabled = selected != null || (imported && !cleared),
-                    ) { Text(tr("清除", "清除")) }
-                }
-                GlassDialogButton(
-                    onClick = {
-                        runCatching {
-                            if (cleared) {
-                                check(!file.exists() || file.delete())
-                                nameFile.delete()
-                                update { it.withAsset(slot, "", System.currentTimeMillis()) }
-                            } else {
-                                selected?.let { uri ->
-                                    val detectedMime = detectAppearanceMime(context, uri)
-                                    val copied = copyAppearanceFile(context, slot, uri)
-                                    update { it.withAsset(slot, detectedMime, copied.lastModified()) }
-                                }
-                            }
-                            revision++
-                            open = false
-                        }.onFailure {
-                            Toast.makeText(context, tr("导入失败", "导入失败"), Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(tr("保存", "保存")) }
-                GlassDialogButton(onClick = { open = false }, modifier = Modifier.fillMaxWidth()) {
-                    Text(tr("取消", "取消"))
+                        onClick = { selected = null; cleared = true },
+                    )
                 }
             }
         }

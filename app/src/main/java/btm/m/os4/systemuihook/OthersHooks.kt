@@ -56,6 +56,7 @@ internal class OthersHooks(
     @Volatile private var cachedModuleLabel: String? = null
     private val rearMiniPlayerHooks by lazy { RearMiniPlayerHooks(module) }
     private val rearMusicWhitelistHooks by lazy { RearMusicWhitelistHooks(module, hookDeoptimized, logTag) }
+    private val rearScreenLyricsHooks by lazy { RearScreenLyricsHooks(module, hookDeoptimized, logTag) }
     private val screenshotHooks by lazy { ScreenshotHooks(module, hookDeoptimized, logTag) }
     private val miSmartCardHooks by lazy { MiSmartCardHooks(module, hookDeoptimized) }
     private val contactsDialerHooks by lazy { ContactsDialerHooks(module, hookDeoptimized, logTag) }
@@ -89,6 +90,11 @@ internal class OthersHooks(
         sogouImeXiaomiHooks.install(param, preferences)
 
     private val settingsLayoutHooks by lazy { SettingsLayoutHooks(module, hookDeoptimized) }
+
+    private val stackedSignalSettingsHook by lazy { Os4100StackedSignalSettingsHook(module, logTag) }
+
+    fun installSettingsStackedSignalStyleHook(classLoader: ClassLoader, preferences: SharedPreferences) =
+        stackedSignalSettingsHook.install(classLoader, preferences)
 
     fun installSettingsDualPaneHooks(param: PackageLoadedParam, preferences: SharedPreferences) =
         settingsLayoutHooks.installDualPane(param, preferences)
@@ -758,8 +764,43 @@ internal class OthersHooks(
         }
     }
 
+    private fun installLegacyVolumeEntryHook(loader: ClassLoader, prefs: SharedPreferences) {
+        if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
+        runCatching {
+            val controller = loader.loadClass("com.miui.misound.playervolume.a")
+            if (controller.declaredFields.none {
+                    it.type.name == "com.miui.misound.playervolume.MediaVolumePageView"
+                }
+            ) return
+            // MiSound moved showFloatButtonView from z() to A() between these builds.
+            // Match the adjacent ImageView helper too, since z() now opens the full panel.
+            val (showName, callerName) = when {
+                controller.declaredMethods.any { it.name == "B" && it.parameterTypes.contentEquals(arrayOf(ImageView::class.java)) } ->
+                    "A" to "C" // 261013
+                controller.declaredMethods.any { it.name == "A" && it.parameterTypes.contentEquals(arrayOf(ImageView::class.java)) } ->
+                    "z" to "B" // 260903
+                else -> return
+            }
+            val show = controller.getDeclaredMethod(showName)
+            val caller = controller.getDeclaredMethod(callerName)
+            if (show.returnType != Void.TYPE || caller.returnType != Void.TYPE) return
+            hookDeoptimized(show)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("hyperchanger:misound-volume-entry")
+                .intercept { chain ->
+                    if (prefs.getBoolean(KEY_OS4100_MULTI_APP_VOLUME_OPT, false) &&
+                        prefs.getBoolean(KEY_OS4100_HIDE_VOLUME_ENTRY, true)
+                    ) null else chain.proceed()
+                }
+            module.deoptimize(caller)
+        }.onFailure { error ->
+            HookModuleLogger.log(module, Log.WARN, logTag, "MiSound volume entry hook unavailable", error)
+        }
+    }
+
     /** Sound effect support for com.miui.misound: unlock BOSE and rebrand its badge. */
     fun installSoundEffectHooks(loader: ClassLoader, prefs: SharedPreferences) {
+        installLegacyVolumeEntryHook(loader, prefs)
         val nativeBosePrefs = module.getRemotePreferences(NATIVE_BOSE_PREFERENCES)
         if (!isNativeBoseDevice(nativeBosePrefs)) {
             runCatching {
@@ -1045,6 +1086,9 @@ internal class OthersHooks(
 
     fun installMusicControlWhitelistHook(param: PackageLoadedParam, preferences: SharedPreferences) =
         rearMusicWhitelistHooks.install(param, preferences)
+
+    fun installRearScreenLyricsHooks(classLoader: ClassLoader, preferences: SharedPreferences) =
+        rearScreenLyricsHooks.install(classLoader, preferences)
 
     /** Virtually enables the same two gates as the root script, scoped to the three target apps. */
     fun installRearScreenAppWidgetUnlockHooks(classLoader: ClassLoader) {

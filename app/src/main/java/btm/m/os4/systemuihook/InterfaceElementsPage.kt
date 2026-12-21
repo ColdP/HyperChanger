@@ -456,57 +456,84 @@ private fun InterfacePreviewDialogs(
     var draftColor by rememberSaveable { mutableIntStateOf(paletteDefault) }
     val messageOnly = preview == InterfacePreview.MESSAGE
 
-    WindowDialog(show = messageOnly, onDismissRequest = onDismiss) {
-        InterfaceMessageContent(title, message, confirm, cancel, onDismiss)
-    }
     WindowDialog(
+        show = messageOnly,
+        title = title,
+        summary = message,
+        onDismissRequest = onDismiss,
+    ) {
+        Box(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            InterfaceDialogActions(confirm, cancel, onDismiss, onDismiss)
+        }
+    }
+    AppInputSheet(
         show = preview == InterfacePreview.INPUT,
         title = tr("interfaceInputDialog", "输入弹窗"),
         onDismissRequest = onDismiss,
         onDismissFinished = { draftInput = input },
+        onConfirm = {
+            onInputChange(draftInput)
+            onDismiss()
+        },
+        confirmLabel = confirm,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            InterfacePreviewField(tr("interfaceTextField", "文本输入框"), draftInput, { draftInput = it })
-            InterfaceDialogActions(confirm, cancel, onDismiss) {
-                onInputChange(draftInput)
-                onDismiss()
-            }
-        }
+        MochiFormField(
+            value = draftInput,
+            onValueChange = { draftInput = it },
+            label = tr("interfaceTextField", "文本输入框"),
+            singleLine = true,
+        )
     }
-    WindowDialog(
+    AppMochiSheet(
         show = preview == InterfacePreview.SELECTION,
-        title = tr("interfaceSelectionDialog", "多选弹窗"),
         onDismissRequest = onDismiss,
     ) {
-        options.forEachIndexed { index, label ->
-            InterfacePreviewCheckbox(label, (draftSelection and (1 shl index)) != 0) {
-                draftSelection = draftSelection xor (1 shl index)
+        AppMochiSheetHeader(
+            title = tr("interfaceSelectionDialog", "多选弹窗"),
+            onClose = onDismiss,
+            onConfirm = onDismiss,
+            confirmLabel = confirm,
+        )
+        AppMochiSheetContent {
+            AppSheetListCard {
+                options.forEachIndexed { index, label ->
+                    val checked = (draftSelection and (1 shl index)) != 0
+                    MochiSheetListRow(
+                        title = label,
+                        checked = checked,
+                        onClick = { draftSelection = draftSelection xor (1 shl index) },
+                    )
+                }
             }
         }
-        InterfaceDialogActions(confirm, cancel, onDismiss, onDismiss)
     }
-    WindowDialog(
+    AppMochiSheet(
         show = preview == InterfacePreview.COLOR,
-        title = tr("选择颜色", "选择颜色"),
         onDismissRequest = onDismiss,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        AppMochiSheetHeader(
+            title = tr("选择颜色", "选择颜色"),
+            onClose = onDismiss,
+            onConfirm = onDismiss,
+            confirmLabel = confirm,
+        )
+        AppMochiSheetContent {
             ColorPalette(
                 color = Color(draftColor),
                 onColorChanged = { draftColor = it.toArgb() },
                 modifier = Modifier.fillMaxWidth(),
             )
-            InterfaceDialogActions(confirm, cancel, onDismiss, onDismiss)
         }
     }
-    GlassBottomSheet(
+    AppActionSheet(
         show = preview == InterfacePreview.SHEET,
         title = title,
+        summary = message,
         onDismissRequest = onDismiss,
+        showCloseButton = true,
     ) {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(message)
-            InterfaceDialogActions(confirm, cancel, onDismiss, onDismiss)
+        AppSheetListCard {
+            MochiSheetListRow(title = confirm, onClick = onDismiss)
         }
     }
     GlassProgressiveBlurBottomSheet(

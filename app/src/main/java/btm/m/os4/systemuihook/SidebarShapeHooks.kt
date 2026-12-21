@@ -34,6 +34,7 @@ internal class SidebarShapeHooks(
     private val logTag: String,
 ) {
     private lateinit var targets: SidebarTargets
+    private var cardTypes: Set<String> = emptySet()
     private var settings = SidebarShapeSettings()
     private val cards = Collections.synchronizedMap(WeakHashMap<View, CardState>())
     private val capsules = Collections.synchronizedMap(WeakHashMap<ImageView, Boolean>())
@@ -47,6 +48,7 @@ internal class SidebarShapeHooks(
         settings = readSidebarShapeSettings(preferences)
         if (!settings.radiusEnabled && !settings.capsuleButton) return
         targets = SidebarTargets.resolve(loader)
+        cardTypes = setOf(NEWBOX + "p0", targets.gameMainView, targets.brightnessView, targets.allAppsPanel)
         attempt("native card outlines") {
             hook(loader.loadClass("com.miui.common.utils.n").getDeclaredMethod("a", View::class.java,
                 Float::class.javaPrimitiveType), "native-radius") { chain ->
@@ -60,11 +62,16 @@ internal class SidebarShapeHooks(
             }
         }
         if (settings.radiusEnabled) {
-            installToolCard(loader, targets.video, "t", "b")
-            installToolCard(loader, targets.conversation, "E", "d")
+            installToolCard(loader, targets.video, targets.videoMaterialMethod, "b")
+            installToolCard(loader, targets.conversation, targets.conversationMaterialMethod, "d")
             attempt("all-apps card outline") {
-                val material = loader.loadClass("com.miui.dock.allapps.f0")
-                listOf(material.getDeclaredMethod("c", ViewGroup::class.java, Context::class.java),
+                val material = loader.loadClass(targets.allAppsMaterialHelper)
+                val applyMaterial = if (targets.allAppsMaterialHasDockMode) {
+                    material.getDeclaredMethod("c", ViewGroup::class.java, Context::class.java, Boolean::class.javaPrimitiveType)
+                } else {
+                    material.getDeclaredMethod("c", ViewGroup::class.java, Context::class.java)
+                }
+                listOf(applyMaterial,
                     material.getDeclaredMethod("e", View::class.java, android.content.res.Resources::class.java)).forEach { method ->
                     hook(method, "all-apps:${method.name}") { chain ->
                         val view = chain.getArg(0) as View
@@ -76,7 +83,7 @@ internal class SidebarShapeHooks(
                 }
             }
             attempt("brightness card outline") {
-                hook(loader.loadClass(NEWBOX + "w1").getDeclaredMethod("e"), "brightness") { chain ->
+                hook(loader.loadClass(targets.brightnessView).getDeclaredMethod("e"), "brightness") { chain ->
                     val result = chain.proceed()
                     val view = chain.thisObject as View
                     register(view)
@@ -94,7 +101,7 @@ internal class SidebarShapeHooks(
                     result
                 }
                 val getDock = turbo.getDeclaredMethod("getDockLayout")
-                hook(turbo.getDeclaredMethod("S"), "dock-material-refresh") { chain ->
+                hook(turbo.getDeclaredMethod(targets.turboMaterialRefreshMethod), "dock-material-refresh") { chain ->
                     val result = chain.proceed()
                     (getDock.invoke(chain.thisObject) as? View)?.let { register(it); applyRadius(it) }
                     result
@@ -104,7 +111,7 @@ internal class SidebarShapeHooks(
         if (settings.capsuleButton) installCapsule(loader)
     }
 
-    private fun isCard(view: View) = view.javaClass.name in CARD_TYPES || cards.containsKey(view)
+    private fun isCard(view: View) = view.javaClass.name in cardTypes || cards.containsKey(view)
 
     private fun register(view: View): CardState = synchronized(cards) {
         cards.getOrPut(view) {
@@ -196,7 +203,7 @@ internal class SidebarShapeHooks(
                 attempt("native capsule material and bloom") { applyCapsuleMaterial(button, loader) }
             }
         }
-        listOf("s", "M", "L").forEach { name ->
+        listOf(targets.dockInitBottomMethod, targets.dockBottomIconMethod, targets.dockBottomMaterialMethod).forEach { name ->
             hook(dock.getDeclaredMethod(name), "capsule:$name") { chain ->
                 val result = chain.proceed()
                 attempt("capsule style refresh") { style(chain.thisObject!!, true) }
@@ -237,7 +244,8 @@ internal class SidebarShapeHooks(
     }
 
     private fun applyCapsuleMaterial(view: View, loader: ClassLoader) {
-        loader.loadClass("com.miui.common.utils.n").getDeclaredMethod("k", View::class.java, Boolean::class.javaPrimitiveType)
+        loader.loadClass("com.miui.common.utils.n")
+            .getDeclaredMethod(targets.blurPassWindowMethod, View::class.java, Boolean::class.javaPrimitiveType)
             .invoke(null, view, true)
         View::class.java.getMethod("clearMiBackgroundBlendColor").invoke(view)
         val bloom = loader.loadClass("miuix.theme.token.b").getField(targets.bloom).get(null) as FloatArray
@@ -307,7 +315,6 @@ internal class SidebarShapeHooks(
 
     private companion object {
         const val NEWBOX = "com.miui.gamebooster.windowmanager.newbox."
-        val CARD_TYPES = setOf(NEWBOX + "p0", NEWBOX + "z1", NEWBOX + "w1", "com.miui.dock.allapps.w")
         val CAPSULE_OUTLINE = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 outline.setRoundRect(0, 0, view.width, view.height, minOf(view.width, view.height) / 2f)

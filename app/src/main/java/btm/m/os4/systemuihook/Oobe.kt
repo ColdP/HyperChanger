@@ -68,7 +68,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.shadow.Shadow
@@ -338,7 +337,7 @@ private fun WelcomePage(next: () -> Unit) {
             .then(highlight.gestureModifier)
             .then(drag.modifier)
             .clip(CircleShape)
-            .drawBackdrop(
+            .drawAppGlassBackdrop(
                 backdrop = backdrop,
                 shape = { CircleShape },
                 effects = {
@@ -399,7 +398,7 @@ private fun PreparationPage(serviceConnected: Boolean, back: () -> Unit, onLangu
 private fun StatusCard(title: String, summary: String?, status: Int) {
     Card(
         Modifier.fillMaxWidth().then(if (summary == null) Modifier.height(64.dp) else Modifier),
-        cornerRadius = 22.5.dp,
+        cornerRadius = 26.dp,
         insideMargin = if (summary == null) PaddingValues(0.dp) else PaddingValues(18.dp),
     ) {
         Row(
@@ -437,7 +436,7 @@ private fun LanguageCard(context: Context, changed: () -> Unit) {
     val values = listOf("system", "zh", "en", "ja")
     val labels = listOf(tr("跟随系统", "跟随系统"), tr("中文", "中文"), "English", "日本語")
     var selected by remember { mutableIntStateOf(values.indexOf(prefs.getString("selected", "system")).coerceAtLeast(0)) }
-    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+    Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
         OverlayDropdownPreference(
             title = tr("语言", "语言"),
             items = labels,
@@ -472,14 +471,14 @@ private fun AgreementsPage(
         AppList(padding, scroll, 104) {
             item { OobeSectionTitle(tr("协议与声明", "协议与声明")) }
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     ArrowPreference(title = tr("用户协议", "用户协议"), onClick = { open(LegalPage.AGREEMENT) })
                     ArrowPreference(title = tr("免责声明", "免责声明"), onClick = { open(LegalPage.DISCLAIMER) })
                     ArrowPreference(title = tr("隐私政策", "隐私政策"), onClick = { open(LegalPage.PRIVACY) })
                 }
             }
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     ArrowPreference(
                         title = tr("输入动态验证码", "输入动态验证码"),
                         summary = if (captchaVerified) tr("验证完成", "验证完成") else tr("验证后即可勾选协议", "验证后即可勾选协议"),
@@ -517,13 +516,12 @@ private fun CaptchaDialog(show: Boolean, captcha: String, dismiss: () -> Unit, c
     LaunchedEffect(show) { if (show) input = TextFieldValue("") }
     WindowDialog(
         show = show,
+        title = tr("动态验证码", "动态验证码"),
+        summary = "${tr("请输入动态验证码以确认你已阅读、理解并同意协议与声明。", "请输入动态验证码以确认你已阅读、理解并同意协议与声明。")}\n${tr("动态验证码可以在协议页获取", "动态验证码可以在协议页获取")}",
         onDismissRequest = dismiss,
         imeBottomSafetyFraction = .175f,
     ) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(tr("动态验证码", "动态验证码"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            Text(tr("请输入动态验证码以确认你已阅读、理解并同意协议与声明。", "请输入动态验证码以确认你已阅读、理解并同意协议与声明。"), style = MiuixTheme.textStyles.body1)
-            Text(tr("动态验证码可以在协议页获取", "动态验证码可以在协议页获取"), style = MiuixTheme.textStyles.body1)
+        Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             TextField(
                 value = input,
                 onValueChange = { value ->

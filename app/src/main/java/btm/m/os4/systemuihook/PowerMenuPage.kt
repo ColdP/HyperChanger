@@ -35,7 +35,7 @@ internal fun PowerMenuPage(
 
     AppList(padding, scroll, 28) {
         item {
-            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SwitchPreference(
                     title = tr("power_menu_multi_function", "多功能菜单"),
                     summary = tr(

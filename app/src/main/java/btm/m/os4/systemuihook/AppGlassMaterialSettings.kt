@@ -11,7 +11,7 @@ import top.yukonga.miuix.kmp.blur.Backdrop as MiuixBackdrop
 import top.yukonga.miuix.kmp.material.GlassMaterial
 
 internal enum class AppGlassMaterial(val id: String, val labelKey: String, val label: String) {
-    GLASS("glass", "app_glass_material_glass", "Glass"),
+    GLASS("glass", "app_glass_material_glass", "Liquid Glass"),
     HYPER_OS_GLASS("hyper_os_glass", "app_glass_material_hyper_os_glass", "HyperOS Glass");
 
     companion object {
@@ -77,23 +77,6 @@ internal fun rememberAppGlassMaterial(): AppGlassMaterial {
         onDispose { p.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     return material
-}
-
-@Composable
-internal fun AppGlassMaterialPreference(service: XposedService?) {
-    val context = LocalContext.current
-    OverlayDropdownPreference(
-        title = tr("appGlassMaterial", "材质"),
-        items = AppGlassMaterial.entries.map { tr(it.labelKey, it.label) },
-        selectedIndex = LocalAppGlassMaterial.current.ordinal,
-        onSelectedIndexChange = { index ->
-            AppGlassMaterialSettings.save(
-                context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE),
-                service,
-                AppGlassMaterial.entries[index],
-            )
-        },
-    )
 }
 
 internal fun completeAppGlassMaterialPreset(values: JSONObject) {

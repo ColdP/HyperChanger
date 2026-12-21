@@ -13,6 +13,7 @@ target_link_libraries(hyperchanger_dock PRIVATE android binder_ndk log dl)
 
 add_library(hyperchanger_folder SHARED
     folder_entry.cpp
+    targets/home/home_compatibility_probe.cpp
     targets/home/dock_native_reveal.cpp
     targets/home/dock_reveal_capture_arm64.S
     targets/home/widgets/widget_capabilities.cpp

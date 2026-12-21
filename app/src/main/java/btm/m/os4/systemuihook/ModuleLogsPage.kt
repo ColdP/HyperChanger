@@ -139,7 +139,7 @@ internal fun ModuleLogsPage(back: () -> Unit) {
     }) { padding, scroll ->
         AppList(padding, scroll) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                     OverlayDropdownPreference(tr("safetyLogLevel", "日志级别"), levels.map { tr("safetyLevel$it", it) }, level,
                         onSelectedIndexChange = { level = it })
                     OverlayDropdownPreference(tr("safetyLogTag", "标签"), listOf(tr("safetyLevelALL", "ALL"), tr("safetyTagCrash", "CRASH")), tag,
@@ -178,7 +178,7 @@ private fun ModuleLogRow(entry: ModuleLogEntry) {
         else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
     }
     val label = when (entry.priority) { Log.ASSERT -> "FATAL"; Log.ERROR -> "ERROR"; Log.WARN -> "WARNING"; Log.INFO -> "INFO"; Log.DEBUG -> "DEBUG"; else -> "VERBOSE" }
-    Card(Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+    Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
         SelectionContainer {
             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(tr("safetyLogEntryHeader", "%s · %s · %s").format(

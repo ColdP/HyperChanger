@@ -35,13 +35,14 @@ internal class SeamlessCardGeometry {
 
 internal val LocalSeamlessCard = staticCompositionLocalOf<SeamlessCardGeometry?> { null }
 
+internal val MiuixCardCornerRadius = 26.dp
 private val ColorCardCornerRadius = 22.5.dp
 
 /** Forward the original card behavior while making its actual clip available to row snapshots. */
 @Composable
 internal fun SeamlessCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = CardDefaults.CornerRadius,
+    cornerRadius: Dp = MiuixCardCornerRadius,
     insideMargin: PaddingValues = CardDefaults.InsideMargin,
     colors: CardColors = CardDefaults.defaultColors(),
     pressFeedbackType: PressFeedbackType = PressFeedbackType.None,

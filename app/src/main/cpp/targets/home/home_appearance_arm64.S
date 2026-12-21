@@ -74,15 +74,19 @@ icon home_icon_scale_338, 0xd51c, 0x0209, 0x1e28, 0x3c8
     fdiv d16, d16, d17
 .endm
 
-.macro radius name, slot, page=0, first=0, second=0
+.macro radius name, slot, gesture=0
 entry \name
-    .if \page
-    // Both thumbnail callers already scaled their shared local radius.
-    add x16, x17, #\page, lsl #12
-    add x16, x16, #\first
+    .if \gesture
+    // The thumbnail has already applied its radius at either call site.
+    adrp x16, home_thumbnail_callers
+    add x16, x16, :lo12:home_thumbnail_callers
+    ldar x16, [x16]
     cmp x16, x30
     b.eq 1f
-    add x16, x16, #(\second - \first)
+    adrp x16, home_thumbnail_callers
+    add x16, x16, :lo12:home_thumbnail_callers
+    add x16, x16, #8
+    ldar x16, [x16]
     cmp x16, x30
     b.eq 1f
     .endif
@@ -101,8 +105,7 @@ entry \name
 radius home_thumbnail, 0xa8
 radius home_anim, 0x18
 radius home_stacked, 0x30
-radius home_gesture, 0x28, 0xaa, 0x790, 0xd50
-radius home_gesture_338, 0x28, 0xa4, 0x238, 0x7f8
+radius home_gesture, 0x28, 1
 
 .macro recent name, drag
 entry \name
@@ -193,4 +196,43 @@ entry \name
 .endm
 menu_widget shortcut_static,     0x22b, 0x121c
 menu_widget shortcut_static_338, 0x24a, 0x921c
+
+.macro menu_caller index
+    adrp x16, home_menu_callers
+    add x16, x16, :lo12:home_menu_callers
+    add x16, x16, #(\index * 8)
+    ldar x16, [x16]
+    eor x16, x15, x16
+    cbz x16, 1f
+.endm
+
+// Only verified menu-item builders get the local brightness override.
+entry shortcut_color
+    load_value shortcut_color_mode
+    cbz w16, 3f
+    ldr x15, [x29, #8]
+    .irp index,0,1,2,3,4,5
+    menu_caller \index
+    .endr
+    b 3f
+1:
+    load_value shortcut_color_mode
+    sub w16, w16, #2
+    cbz w16, 2f
+    sub w16, w16, #1
+    cbnz w16, 3f
+    mov w16, #3
+    add x0, x22, #0x30 // dark foreground uses the light theme palette.
+    b 4f
+2:
+    mov w16, #2
+    add x0, x22, #0x20 // light foreground uses the dark theme palette.
+4:
+    adrp x15, shortcut_color_hit
+    add x15, x15, :lo12:shortcut_color_hit
+    stlr w16, [x15]
+3:
+    mov x15, x29 // replay the displaced epilogue instruction.
+    br x17
+.size shortcut_color, .-shortcut_color
 .section .note.GNU-stack,"",%progbits

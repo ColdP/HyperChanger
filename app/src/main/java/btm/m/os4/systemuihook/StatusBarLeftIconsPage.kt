@@ -47,7 +47,7 @@ internal fun StatusBarLeftIconsPage(
 
     AppList(padding, scroll, 28) {
         item {
-            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SwitchPreference(
                     title = tr("status_bar_left_icons_enable", "将图标移至时钟右侧"),
                     summary = tr(
