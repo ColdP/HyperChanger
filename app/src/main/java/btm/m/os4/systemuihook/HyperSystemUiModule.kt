@@ -224,6 +224,7 @@ class HyperSystemUiModule : XposedModule() {
     private val lockscreenFaceUnlockHook by lazy { LockscreenFaceUnlockHook(this) }
     private val unlockFocusAuthHook by lazy { UnlockFocusAuthHook(this) }
     private val customDepthWallpaperHooks by lazy { CustomDepthWallpaperHooks(this) }
+    private val dynamicWallpaperPortHooks by lazy { DynamicWallpaperPortHooks(this) }
     private val os4100ScreenRecorderIslandHook by lazy { Os4100ScreenRecorderIslandHook(this, TAG) }
     private val os4100MultiAppVolumeHook by lazy { Os4100MultiAppVolumeHook(this, TAG) }
     internal fun installHook(member: java.lang.reflect.Executable) = hook(member)
@@ -502,9 +503,13 @@ class HyperSystemUiModule : XposedModule() {
         // ---- OS 4.100 Screen Recorder Island meta-data ----
         runCatching {
             val computerEngine = loadFrameworkClass(loader, miuiLoader, "com.android.server.pm.ComputerEngine")
-            computerEngine?.declaredMethods
-                ?.filter { it.name == "getApplicationInfo" && it.parameterCount == 3 && it.parameterTypes[0] == String::class.java }
-                ?.forEachIndexed { idx, method ->
+            // Query the same package snapshot and user, without calling back through PackageManager.
+            val getPackageInfo = computerEngine?.getMethod(
+                "getPackageInfo", String::class.java, Long::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+            ) ?: return@runCatching
+            computerEngine.declaredMethods
+                .filter { it.name == "getApplicationInfo" && it.parameterCount == 3 && it.parameterTypes[0] == String::class.java }
+                .forEachIndexed { idx, method ->
                     hook(method)
                         .setExceptionMode(ExceptionMode.PROTECTIVE)
                         .setId("os4100-recorder-island:fw-app-info-$idx")
@@ -516,6 +521,12 @@ class HyperSystemUiModule : XposedModule() {
                             ) {
                                 val flags = (chain.getArg(1) as? Number)?.toLong() ?: 0L
                                 if ((flags and android.content.pm.PackageManager.GET_META_DATA.toLong()) != 0L) {
+                                    val recorder = RequiredVersion.RECORDER
+                                    val info = runCatching {
+                                        getPackageInfo.invoke(chain.thisObject, recorder.scope.packageName, 0L, chain.getArg(2))
+                                            as? android.content.pm.PackageInfo
+                                    }.getOrNull()
+                                    if (!recorder.matches(info)) return@intercept result
                                     val meta = android.os.Bundle(result.metaData ?: android.os.Bundle())
                                     meta.putInt(Os4100ScreenRecorderIslandHook.META_SUPPORT_SCREEN_RECORDER_ISLAND, 1)
                                     result.metaData = meta
@@ -1100,7 +1111,7 @@ class HyperSystemUiModule : XposedModule() {
                 othersHooks.installPowerBatteryInfoHooks(param, preferences)
             }
             if (runCatching { android.app.Application.getProcessName() == "com.miui.securitycenter:ui" }.getOrDefault(false)) {
-                othersHooks.installSidebarHooks(param.defaultClassLoader, preferences)
+                othersHooks.installSidebarHooks(param, preferences)
                 othersHooks.installSidebarAppearanceHooks(param.defaultClassLoader, preferences)
                 othersHooks.installSidebarIconCountHooks(param.defaultClassLoader, preferences)
                 othersHooks.installVideoToolboxHooks(param, preferences)
@@ -1304,6 +1315,14 @@ class HyperSystemUiModule : XposedModule() {
                 )
             }.onFailure { error ->
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install custom depth MiWallpaper hook", error)
+            }
+            runCatching {
+                dynamicWallpaperPortHooks.installMiWallpaper(
+                    param.defaultClassLoader,
+                    getRemotePreferences(REMOTE_PREFERENCE_GROUP),
+                )
+            }.onFailure { error ->
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install dynamic wallpaper port MiWallpaper hook", error)
             }
             return
         }
@@ -1528,7 +1547,7 @@ class HyperSystemUiModule : XposedModule() {
                     if (param.packageName == SYSTEM_UI && !systemUiClockMaterialLimitHookInstalled) {
                         installClockMaterialLimitHook(param.defaultClassLoader, preferences)
                         installClockMaterialCapabilityHook(param.defaultClassLoader, preferences)
-                        installSystemUiClockGlassRestoreHook(param.defaultClassLoader, preferences)
+                        installSystemUiClockWallpaperHook(param.defaultClassLoader, preferences)
                         systemUiClockMaterialLimitHookInstalled = true
                     }
                     if (param.packageName == SYSTEM_UI_PLUGIN && !softGlassThemePluginHookInstalled) {
@@ -1538,6 +1557,12 @@ class HyperSystemUiModule : XposedModule() {
                 }
                 AOD -> {
                     customDepthWallpaperHooks.installVideoValidationBypass(param.defaultClassLoader)
+                    lockscreenHooks.installVideoDepthHooks(param.defaultClassLoader, preferences)
+                    runCatching {
+                        dynamicWallpaperPortHooks.installAod(param.defaultClassLoader, preferences, customDepthWallpaperHooks)
+                    }.onFailure { error ->
+                        HookModuleLogger.log(this, Log.WARN, TAG, "Could not install dynamic wallpaper port AOD hook", error)
+                    }
                     lockscreenHooks.installShortcutGestureHooks(param.defaultClassLoader, preferences)
                     if (!depthEffectHookInstalled) {
                         installDepthEffectHook(param.defaultClassLoader, preferences)
@@ -1600,6 +1625,12 @@ class HyperSystemUiModule : XposedModule() {
                 THEME_MANAGER -> {
                     customDepthWallpaperHooks.installThemeManager(param.defaultClassLoader, preferences)
                     customDepthWallpaperHooks.installVideoValidationBypass(param.defaultClassLoader)
+                    lockscreenHooks.installVideoDepthHooks(param.defaultClassLoader, preferences)
+                    runCatching {
+                        dynamicWallpaperPortHooks.installThemeManager(param.defaultClassLoader, preferences, customDepthWallpaperHooks)
+                    }.onFailure { error ->
+                        HookModuleLogger.log(this, Log.WARN, TAG, "Could not install dynamic wallpaper port ThemeManager hook", error)
+                    }
                     // Catalog merge/sanitizer hooks are harmless when the feature toggle is
                     // off and must be installed before ThemeManager initializes its ViewModel.
                     othersHooks.installThemeManagerRearScreenFeatureGuards(param.defaultClassLoader)
@@ -3488,67 +3519,43 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
-    /** Restore glass fields after SystemUI parses and normalizes persisted clock settings. */
-    private fun installSystemUiClockGlassRestoreHook(
+    /** The wallpaper callback downgrades both the live bean and the saved editor configuration. */
+    private fun installSystemUiClockWallpaperHook(
         classLoader: ClassLoader,
         preferences: SharedPreferences,
     ) {
+        if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
         runCatching {
-            val controllerClass = classLoader.loadClass("com.miui.clock.MiuiClockController")
-            hook(controllerClass.getMethod("getClockBeanFromSetting", String::class.java))
+            val callback = classLoader.loadClass(
+                "com.android.keyguard.clock.KeyguardClockContainer\$mMiuiKeyguardUpdateMonitorCallback\$1",
+            )
+            val method = callback.getDeclaredMethod("onLockWallpaperChange", Boolean::class.javaPrimitiveType)
+            check(method.returnType == Void.TYPE)
+            hookDeoptimized(method)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("systemui-restore-persisted-glass-clock")
+                .setId("systemui-preserve-glass-clock-on-wallpaper-change")
                 .intercept { chain ->
-                    val result = chain.proceed()
-                    if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                        isDowngradedGlassClockBean(result)
-                    ) restoreGlassClockBean(result)
-                    result
-                }
+                    if (!preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false)) {
+                        return@intercept chain.proceed()
+                    }
+                    val container = readField(chain.thisObject, "this\$0")
+                    val manager = readField(container, "mMiuiKeyguardWallPaperManager")
+                    val type = readField(manager, "mKeyguardWallpaperType") as? String
+                    if (!isDynamicClockWallpaper(type)) return@intercept chain.proceed()
 
-            hook(controllerClass.getMethod(
-                "setClockBean",
-                Boolean::class.javaPrimitiveType,
-                Boolean::class.javaPrimitiveType,
-                classLoader.loadClass("com.miui.clock.module.ClockBean"),
-            ))
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("systemui-preserve-glass-clock-bean")
-                .intercept { chain ->
-                    val bean = chain.getArg(2)
-                    val restore = preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                        isDowngradedGlassClockBean(bean)
-                    if (restore) restoreGlassClockBean(bean)
-                    val result = chain.proceed()
-                    if (restore) restoreGlassClockBean(bean)
-                    result
+                    val controller = readField(container, "mMiuiClockController")
+                    val bean = readField(controller, "mClockBean")
+                    if (readField(bean, "clockEffect") == CLOCK_EFFECT_GLASS) null else chain.proceed()
                 }
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed SystemUI glass clock restore hooks")
         }.onFailure { error ->
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "SystemUI glass clock restore hooks unavailable", error)
+            HookModuleLogger.log(this, Log.WARN, TAG, "Clock wallpaper fallback hook unavailable", error)
         }
     }
 
-    private fun isDowngradedGlassClockBean(bean: Any?): Boolean = runCatching {
-        val templateId = bean?.javaClass?.getMethod("getTemplateId")?.invoke(bean) as? String
-            ?: return@runCatching false
-        if (templateId != "all_in_one" && !templateId.startsWith("all_in_one_")) return@runCatching false
-        if (bean.javaClass.getMethod("getClockEffect").invoke(bean) as? Int != 1) return@runCatching false
-        val style = bean.javaClass.getMethod("getStyle").invoke(bean) as? Int ?: return@runCatching false
-        val fontStyle = bean.javaClass.getMethod("getFontStyle").invoke(bean) as? Int ?: return@runCatching false
-        val hollowStyle = bean.javaClass.getMethod("getHollowStyle").invoke(bean) as? Int ?: return@runCatching false
-        val transparency = (bean.javaClass.getMethod("getGlassTransparency").invoke(bean) as? Number)?.toFloat()
-            ?: return@runCatching false
-        style == 5 && fontStyle == 22 && hollowStyle in 0..1 && transparency.isFinite() && transparency in 0f..0.2f
-    }.getOrDefault(false)
-
-    private fun restoreGlassClockBean(bean: Any?) {
-        runCatching {
-            bean?.javaClass?.getMethod("setClockEffect", Int::class.javaPrimitiveType)
-                ?.invoke(bean, CLOCK_EFFECT_GLASS)
-        }.onFailure { error ->
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not restore persisted glass clock effect", error)
-        }
+    private fun isDynamicClockWallpaper(type: String?): Boolean = when (type) {
+        "sensor", "live_picker" -> true
+        "super_save_power" -> false
+        else -> isDynamicWallpaperResourceType(type)
     }
 
     private fun installDynamicIslandHooks(
@@ -3906,6 +3913,7 @@ class HyperSystemUiModule : XposedModule() {
         runCatching {
             // Resolve delegates before either loadClass overload can re-enter their initialization.
             val recorderHook = os4100ScreenRecorderIslandHook
+            val faceHook = lockscreenFaceUnlockHook
             val volumeHook = os4100MultiAppVolumeHook
             val loadClassMethod = ClassLoader::class.java.getMethod("loadClass", String::class.java)
             // ClassLoader.loadClass(String, boolean) is protected on Android.  Looking it up
@@ -3917,15 +3925,31 @@ class HyperSystemUiModule : XposedModule() {
                 Boolean::class.javaPrimitiveType,
             ).apply { isAccessible = true }
             fun handleLoadedClass(loadedClass: Class<*>) {
+                // Reject unrelated loads before ThreadLocal writes and synchronized feature callbacks.
+                // Face unlock also matches vendor classes outside the usual SystemUI namespaces.
+                val name = loadedClass.name
+                val faceTarget = faceHook.isDiscoveryTarget(name)
+                if (!faceTarget && !name.startsWith("miui.systemui.") &&
+                    !name.startsWith("com.android.systemui.") && !name.startsWith("com.miui.systemui.")
+                ) return
                 if (controlCenterClassDiscoveryInProgress.get() == true) return
                 controlCenterClassDiscoveryInProgress.set(true)
                 try {
-                controlCenterHooks.onHeaderClassLoaded(loadedClass, preferences)
-                notificationHooks.onClassLoaded(loadedClass, preferences)
-                islandSmoothingHook.onClassLoaded(loadedClass, preferences)
-                recorderHook.onPluginClassLoaded(loadedClass, preferences)
+                if (name.startsWith("miui.systemui.controlcenter.") ||
+                    name.startsWith("com.android.systemui.controlcenter.") ||
+                    name.startsWith("com.android.systemui.qs.") ||
+                    name.startsWith("com.android.systemui.QSControlMiPlay") ||
+                    name.startsWith("com.android.systemui.statusbar.") ||
+                    name.startsWith("com.android.systemui.settings.brightness.") ||
+                    name.startsWith("com.miui.systemui.shade.")
+                ) controlCenterHooks.onHeaderClassLoaded(loadedClass, preferences)
+                if (name.startsWith("miui.systemui.")) {
+                    notificationHooks.onClassLoaded(loadedClass, preferences)
+                    islandSmoothingHook.onClassLoaded(loadedClass, preferences)
+                    recorderHook.onPluginClassLoaded(loadedClass, preferences)
+                }
                 dispatchMultiAppVolumeClass(loadedClass, preferences, volumeHook)
-                lockscreenFaceUnlockHook.onClassLoaded(loadedClass)
+                if (faceTarget) faceHook.onClassLoaded(loadedClass)
                 if ((loadedClass.name == CONTROL_CENTER_EDIT_BUTTON_CONTROLLER_CLASS ||
                     loadedClass.name == CONTROL_CENTER_CONTENT_DISTRIBUTOR_CLASS ||
                     loadedClass.name == CONTROL_CENTER_MAIN_PANEL_CONTROLLER_CLASS ||
@@ -3961,12 +3985,7 @@ class HyperSystemUiModule : XposedModule() {
                         }
                     }
                 }
-                if (loadedClass.name in setOf(
-                        GLOBAL_ACTIONS_PLUGIN_CLASS,
-                        GLOBAL_ACTIONS_COMPONENT_CLASS,
-                        GLOBAL_ACTIONS_IMPL_CLASS,
-                        COMMAND_QUEUE_CLASS,
-                    ) && !globalActionsHookedClasses.contains(loadedClass.name)
+                if (loadedClass.name in GLOBAL_ACTION_DISCOVERY_TARGETS && !globalActionsHookedClasses.contains(loadedClass.name)
                 ) {
                     loadedClass.classLoader?.let { pluginClassLoader ->
                         installGlobalActionsHook(pluginClassLoader, loadedClass)
@@ -6673,6 +6692,7 @@ class HyperSystemUiModule : XposedModule() {
                         if (pluginClass.getMethod("getPackageName").invoke(instance) == AOD) {
                             pluginClass.getMethod("getPlugin").invoke(instance)?.javaClass?.classLoader?.let {
                                 lockscreenHooks.installShortcutGestureHooks(it, preferences)
+                                lockscreenHooks.installVideoDepthHooks(it, preferences)
                                 // Some HyperOS builds host the lockscreen editor inside
                                 // SystemUI's AOD plugin, bypassing the standalone AOD
                                 // package callback. Install the full glass chain in the
@@ -10988,8 +11008,9 @@ class HyperSystemUiModule : XposedModule() {
             .setId("control-center-class-discovery")
             .intercept { chain ->
                 val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
-                installLoadedCornerRadiusHook(loadedClass, preferences)
-                installLoadedVolumePanelHook(loadedClass, preferences)
+                val name = loadedClass.name
+                if (name in CORNER_DISCOVERY_TARGETS) installLoadedCornerRadiusHook(loadedClass, preferences)
+                if (name in VOLUME_DISCOVERY_TARGETS) installLoadedVolumePanelHook(loadedClass, preferences)
                 dispatchMultiAppVolumeClass(loadedClass, preferences, volumeHook)
                 loadedClass
             }
@@ -11147,6 +11168,22 @@ class HyperSystemUiModule : XposedModule() {
         preferences: SharedPreferences,
     ) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
+        // The clock material picker has its own visibility gate, separate from wallpaper filters.
+        runCatching {
+            val template = classLoader.loadClass("com.miui.keyguard.editor.edit.base.BaseTemplateView")
+            val method = template.getDeclaredMethod("isGlassDisabled")
+            check(method.returnType == Boolean::class.javaPrimitiveType)
+            hookDeoptimized(method)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("editor-clock-glass-wallpaper-limit")
+                .intercept { chain ->
+                    if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
+                        isDynamicClockWallpaper(editorWallpaperType(chain.thisObject, requireAllInOne = false))
+                    ) false else chain.proceed()
+                }
+        }.onFailure { error ->
+            HookModuleLogger.log(this, Log.DEBUG, TAG, "Clock glass picker hook unavailable", error)
+        }
         runCatching {
             val companionClass = classLoader.loadClass(
                 "com.miui.keyguard.editor.utils.Wallpaper\$Companion",
@@ -11200,7 +11237,7 @@ class HyperSystemUiModule : XposedModule() {
                 .setId("editor-preserve-glass-filter-on-dynamic-wallpaper")
                 .intercept { chain ->
                     if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                        shouldKeepGlassEnabled(chain.thisObject)
+                        isDynamicWallpaperResourceType(editorWallpaperType(chain.thisObject, requireAllInOne = true))
                     ) null else chain.proceed()
                 }
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed dynamic-wallpaper Glass filter preservation hook")
@@ -11209,21 +11246,17 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
-    private fun shouldKeepGlassEnabled(target: Any?): Boolean = runCatching {
-        val view = target ?: return@runCatching false
-        val config = view.javaClass.getMethod("getTemplateConfig").invoke(view) ?: return@runCatching false
-        val lockscreen = config.javaClass.getMethod("getLockscreenInfo").invoke(config) ?: return@runCatching false
-        val clock = lockscreen.javaClass.getMethod("getClockInfo").invoke(lockscreen) ?: return@runCatching false
-        val templateId = clock.javaClass.getMethod("getTemplateId").invoke(clock) as? String ?: return@runCatching false
-        if (templateId != "all_in_one" && !templateId.startsWith("all_in_one_")) return@runCatching false
-        val wallpaper = lockscreen.javaClass.getMethod("getWallpaperInfo").invoke(lockscreen) ?: return@runCatching false
-        val resourceType = wallpaper.javaClass.getMethod("getResourceType").invoke(wallpaper) as? String
-            ?: return@runCatching false
-        val type = resourceType.trim().lowercase()
-        type.isNotEmpty() && type !in setOf("image", "gallery") &&
-            (type in setOf("video", "dynamic", "live", "live_photo", "livephoto", "super", "super_wallpaper", "superwallpaper", "depth", "depth_video") ||
-                type.contains("video") || type.contains("super"))
-    }.getOrDefault(false)
+    private fun editorWallpaperType(target: Any?, requireAllInOne: Boolean): String? = runCatching {
+        val config = target?.javaClass?.getMethod("getTemplateConfig")?.invoke(target) ?: return@runCatching null
+        val lockscreen = config.javaClass.getMethod("getLockscreenInfo").invoke(config) ?: return@runCatching null
+        if (requireAllInOne) {
+            val clock = lockscreen.javaClass.getMethod("getClockInfo").invoke(lockscreen) ?: return@runCatching null
+            val id = clock.javaClass.getMethod("getTemplateId").invoke(clock) as? String ?: return@runCatching null
+            if (id != "all_in_one" && !id.startsWith("all_in_one_")) return@runCatching null
+        }
+        val wallpaper = lockscreen.javaClass.getMethod("getWallpaperInfo").invoke(lockscreen) ?: return@runCatching null
+        wallpaper.javaClass.getMethod("getResourceType").invoke(wallpaper) as? String
+    }.getOrNull()
 
     private fun isDynamicWallpaperResourceType(resourceType: String?): Boolean {
         val type = resourceType?.trim()?.lowercase().orEmpty()
@@ -12943,6 +12976,23 @@ class HyperSystemUiModule : XposedModule() {
         private val focusMaterialApplying = ThreadLocal<Boolean>()
         private val normalNotificationGlassParamsCache =
             WeakHashMap<Resources, MutableMap<String, FloatArray>>()
+        // Filter before touching synchronized installation sets. Unrelated classes must
+        // never be retained by volumePanelHookedClasses for the lifetime of SystemUI.
+        private val CORNER_DISCOVERY_TARGETS = setOf(
+            TOP_BUTTONS_CLASS, MEDIA_PANEL_CLASS, DEVICE_CENTER_ENTRY, SLIDER_VIEW_HOLDER_CLASS,
+            BRIGHTNESS_PANEL_SLIDER_DELEGATE_CLASS, SECONDARY_VOLUME_PANEL_CLASS,
+            "miui.systemui.controlcenter.panel.main.media.MediaPlayerController\$MediaPlayerViewHolder",
+            SECONDARY_PANEL_CONTROLLER_BASE_CLASS, MI_BACKGROUND_STYLE_CLASS,
+        )
+        private val VOLUME_DISCOVERY_TARGETS = setOf(
+            MI_BACKGROUND_STYLE_CLASS, VOLUME_PANEL_CONTROLLER_CLASS,
+            "com.android.systemui.miui.volume.Util",
+            "com.android.systemui.miui.volume.MiuiVolumeDialogView",
+            "com.android.systemui.miui.volume.MiuiVolumeSeekBar",
+        )
+        private val GLOBAL_ACTION_DISCOVERY_TARGETS = setOf(
+            GLOBAL_ACTIONS_PLUGIN_CLASS, GLOBAL_ACTIONS_COMPONENT_CLASS, GLOBAL_ACTIONS_IMPL_CLASS, COMMAND_QUEUE_CLASS,
+        )
         private val controlCenterMaterialHits = Collections.synchronizedSet(mutableSetOf<String>())
         private val focusMaterialEnforcementHits = Collections.synchronizedSet(mutableSetOf<String>())
         private val controlCenterRootDispatchHookedClasses =

@@ -31,6 +31,14 @@ internal class Os4100ScreenRecorderIslandHook(
 ) {
     private val hookedClasses = Collections.newSetFromMap(ConcurrentHashMap<Class<*>, Boolean>())
 
+    // SystemUI outlives recorder updates. Keep the manager, never a past version verdict.
+    private val packageManager by lazy { RequiredVersion.systemPackageManager() }
+
+    private fun recorderSupported(): Boolean = runCatching {
+        val recorder = RequiredVersion.RECORDER
+        recorder.installed(packageManager) == recorder.version
+    }.getOrDefault(false)
+
     @Volatile
     private var windowControllerRef: WeakReference<Any>? = null
 
@@ -73,7 +81,7 @@ internal class Os4100ScreenRecorderIslandHook(
                             .setExceptionMode(ExceptionMode.PROTECTIVE)
                             .setId("os4100-recorder-island:focus-$name")
                             .intercept { chain ->
-                                if (enabled() && chain.getArg(1) == SCREEN_RECORDER_PACKAGE) {
+                                if (enabled() && chain.getArg(1) == SCREEN_RECORDER_PACKAGE && recorderSupported()) {
                                     1
                                 } else {
                                     chain.proceed()
@@ -87,7 +95,7 @@ internal class Os4100ScreenRecorderIslandHook(
                         .setId("os4100-recorder-island:focus-list-$idx")
                         .intercept { chain ->
                             val result = chain.proceed()
-                            if (enabled()) {
+                            if (enabled() && recorderSupported()) {
                                 ensureScreenRecorderInNotBlockFocusList(chain.thisObject)
                             }
                             result
@@ -129,7 +137,7 @@ internal class Os4100ScreenRecorderIslandHook(
                             ?: extras?.getString("package")
                             ?: extras?.getString("pkg")
                             ?: extras?.getString("packageName")
-                        if (pkg == SCREEN_RECORDER_PACKAGE) {
+                        if (pkg == SCREEN_RECORDER_PACKAGE && recorderSupported()) {
                             (result ?: Bundle()).apply { putBoolean("canShowFocus", true) }
                         } else {
                             result
@@ -184,7 +192,7 @@ internal class Os4100ScreenRecorderIslandHook(
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("os4100-recorder-island:plugin-canShowFocus")
                 .intercept { chain ->
-                    if (enabled() && chain.getArg(1) == SCREEN_RECORDER_PACKAGE) {
+                    if (enabled() && chain.getArg(1) == SCREEN_RECORDER_PACKAGE && recorderSupported()) {
                         true
                     } else {
                         chain.proceed()
@@ -198,7 +206,7 @@ internal class Os4100ScreenRecorderIslandHook(
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("os4100-recorder-island:plugin-$name")
                     .intercept { chain ->
-                        if (enabled() && chain.getArg(0) == SCREEN_RECORDER_PACKAGE) {
+                        if (enabled() && chain.getArg(0) == SCREEN_RECORDER_PACKAGE && recorderSupported()) {
                             true
                         } else {
                             chain.proceed()
@@ -218,7 +226,7 @@ internal class Os4100ScreenRecorderIslandHook(
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("os4100-recorder-island:plugin-utils-canShowFocus-$idx")
                     .intercept { chain ->
-                        if (enabled() && chain.getArg(1) == SCREEN_RECORDER_PACKAGE) {
+                        if (enabled() && chain.getArg(1) == SCREEN_RECORDER_PACKAGE && recorderSupported()) {
                             true
                         } else {
                             chain.proceed()
@@ -241,7 +249,7 @@ internal class Os4100ScreenRecorderIslandHook(
                         if (enabled()) {
                             val contentView = chain.getArg(0)
                             val pkgName = readPackageName(contentView)
-                            if (pkgName == SCREEN_RECORDER_PACKAGE) {
+                            if (pkgName == SCREEN_RECORDER_PACKAGE && recorderSupported()) {
                                 return@intercept false
                             }
                         }
@@ -382,7 +390,7 @@ internal class Os4100ScreenRecorderIslandHook(
         val param = sbn.notification.extras.getString("miui.focus.param") ?: return@runCatching false
         JSONObject(param).optJSONObject("param_v2")
             ?.optJSONObject("param_island")
-            ?.optInt("islandRecordVisibility", 1) == 0
+            ?.optInt("islandRecordVisibility", 1) == 0 && recorderSupported()
     }.getOrDefault(false)
 
     private fun ensureScreenRecorderInNotBlockFocusList(manager: Any?) {

@@ -3,6 +3,7 @@ package btm.m.os4.systemuihook
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import android.os.Parcelable
 import android.view.View
 import android.view.ViewGroup
@@ -29,18 +30,20 @@ internal class SidebarHooks(
     private var global: SoftGlassRuntimeSettings? = null
     private var listener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
-    fun install(loader: ClassLoader, preferences: SharedPreferences) {
+    fun install(loader: ClassLoader, preferences: SharedPreferences, info: ApplicationInfo) {
         if (installed || !ModuleSafetyRuntime.allows(SafetySection.GLASS)) return
         val initial = readSidebarSettings(preferences)
         val initialToolboxGlass = readSidebarToolboxGlassSettings(preferences)
         if (!initial.glass.enabled && !initial.unifyCards && !initialToolboxGlass.enabled) return
+        val supportsToolbox = RequiredVersion.SIDEBAR.matchesApk(info)
+        if (!supportsToolbox && !initial.glass.enabled && !initial.unifyCards) return
         installed = true
         settings = initial
-        toolboxGlass = initialToolboxGlass
+        if (supportsToolbox) toolboxGlass = initialToolboxGlass
         global = SoftGlassRuntimeSettings(preferences)
         listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key.startsWith(SIDEBAR_PREFIX)) settings = readSidebarSettings(preferences)
-            if (key == null || key.startsWith(SIDEBAR_TOOLBOX_GLASS_PREFIX)) {
+            if (supportsToolbox && (key == null || key.startsWith(SIDEBAR_TOOLBOX_GLASS_PREFIX))) {
                 toolboxGlass = readSidebarToolboxGlassSettings(preferences)
             }
         }.also(preferences::registerOnSharedPreferenceChangeListener)
@@ -62,7 +65,7 @@ internal class SidebarHooks(
         // GameTurboMainView.o() applies the background and outline to the receiver itself.
         installToolCard(loader, targets.gameMainView, "o")
         installAllAppsMaterial(loader)
-        installToolboxSidebarGlass(loader)
+        if (supportsToolbox) installToolboxSidebarGlass(loader)
     }
 
     private fun installAllAppsMaterial(loader: ClassLoader) {

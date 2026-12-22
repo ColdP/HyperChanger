@@ -42,9 +42,13 @@ internal fun isHyperChangerStackedSignalSelected(prefs: SharedPreferences): Bool
     prefs.getBoolean(KEY_STACKED_MOBILE_SIGNAL_ENABLED, false) &&
         prefs.getInt(KEY_OS4100_STACKED_SIGNAL_IMPL, STACKED_SIGNAL_IMPL_SYSTEM) == STACKED_SIGNAL_IMPL_HYPERCHANGER
 
-internal class Os4100PortSettingsStore(private val local: SharedPreferences) {
+internal class Os4100PortSettingsStore(
+    private val local: SharedPreferences,
+    private val versions: FeatureVersionChecks,
+) {
     constructor(context: Context) : this(
         context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE),
+        context.featureVersions,
     )
 
     var settings: Os4100PortSettings = readOs4100PortSettings(local)
@@ -60,12 +64,9 @@ internal class Os4100PortSettingsStore(private val local: SharedPreferences) {
 
     internal fun syncPreferences(remote: SharedPreferences) {
         val editor = local.edit()
-        if (!local.contains(KEY_OS4100_SCREEN_RECORDER_ISLAND)) {
-            editor.putBoolean(
-                KEY_OS4100_SCREEN_RECORDER_ISLAND,
-                remote.getBoolean(KEY_OS4100_SCREEN_RECORDER_ISLAND, false),
-            )
-        }
+        val source = if (local.contains(KEY_OS4100_SCREEN_RECORDER_ISLAND)) local else remote
+        val island = source.getBoolean(KEY_OS4100_SCREEN_RECORDER_ISLAND, false)
+        editor.putBoolean(KEY_OS4100_SCREEN_RECORDER_ISLAND, island && versions.allows(RequiredVersion.RECORDER))
         if (!local.contains(KEY_OS4100_MULTI_APP_VOLUME_OPT)) {
             editor.putBoolean(
                 KEY_OS4100_MULTI_APP_VOLUME_OPT,
@@ -89,10 +90,14 @@ internal class Os4100PortSettingsStore(private val local: SharedPreferences) {
     }
 
     fun update(service: XposedService?, transform: (Os4100PortSettings) -> Os4100PortSettings) {
-        val next = transform(readOs4100PortSettings(local))
-        settings = next
-        write(local, next)
-        service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let { write(it, next) }
+        val previous = readOs4100PortSettings(local)
+        val next = transform(previous)
+        settings = if (next.screenRecorderIsland && !previous.screenRecorderIsland &&
+            !versions.allows(RequiredVersion.RECORDER)
+        ) next.copy(screenRecorderIsland = false) else next
+        if (settings == previous) return
+        write(local, settings)
+        service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let { write(it, settings) }
     }
 
     private fun write(prefs: SharedPreferences, value: Os4100PortSettings) {

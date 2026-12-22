@@ -27,15 +27,19 @@ import android.view.ViewOutlineProvider
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import btm.m.os4.systemuihook.ControlCenterAccess.call
+import btm.m.os4.systemuihook.ControlCenterAccess.field
+import btm.m.os4.systemuihook.ControlCenterAccess.findField
+import btm.m.os4.systemuihook.ControlCenterAccess.method
+import btm.m.os4.systemuihook.MediaPanelGeometry.Bounds
 import btm.m.os4.systemuihook.ModuleLog as Log
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import io.github.libxposed.api.XposedModule
 import java.lang.ref.WeakReference
-import java.lang.reflect.Field
-import java.lang.reflect.Method
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -116,6 +120,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
     )
 
     private data class TransitionSnapshot(
+        val geometry: MediaPanelGeometry,
         val fromTitleVisible: Boolean,
         val fromArtistVisible: Boolean,
         val fromNoPlayVisible: Boolean,
@@ -147,6 +152,9 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         var immersiveBottomExtend: Float = 0f
         var immersiveOutlineProvider: ViewOutlineProvider? = null
         var coverFadeShader: RuntimeShader? = null
+        var fadeCover: WeakReference<View>? = null
+        var fadeHeight = 0f
+        var fadeStrength = 0f
         var coverLayoutListener: View.OnLayoutChangeListener? = null
         var lastCoverRef: WeakReference<Bitmap>? = null
         var colorRequestToken: Int = 0
@@ -317,10 +325,10 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
                     state.showingDevices = false
                     if (enabled && shouldUseBigCover(content)) {
                         applyBigCoverLayout(content, header, state)
-                    } else {
+                        clearAnimatorSnapshots()
+                    } else if (state.bigCoverApplied || state.outputPill?.visibility == View.VISIBLE) {
                         restoreStockLayout(content, header, state)
                     }
-                    clearAnimatorSnapshots()
                     result
                 }
         }
@@ -505,20 +513,16 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("cc-media-big-cover:animator-calc")
                 .intercept { chain ->
-                    val animator = chain.thisObject
-                    if (animator != null) {
-                        activeAnimators.add(animator)
-                    }
                     val result = chain.proceed()
-                    if (animator != null) {
-                        val delegate = field(animator, "contentController")
-                        val content = field(delegate, "contentView") as? View
-                        val state = content?.let { panelStates[it] }
-                        val fromView = field(animator, "fromView")
-                        if (state != null) {
-                            state.transition = captureTransitionSnapshot(fromView, state)
-                        }
-                    }
+                    if (!enabled) return@intercept result
+                    val animator = chain.thisObject ?: return@intercept result
+                    val delegate = field(animator, "contentController")
+                    val content = field(delegate, "contentView") as? View ?: return@intercept result
+                    val state = panelStates[content] ?: return@intercept result
+                    if (!shouldUseBigCover(content)) return@intercept result
+                    val animValue = field(animator, "animValue") ?: return@intercept result
+                    activeAnimators.add(animator)
+                    state.transition = captureTransitionSnapshot(field(animator, "fromView"), state, animValue)
                     result
                 }
         }
@@ -531,21 +535,22 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
                 .setId("cc-media-big-cover:animator-frame")
                 .intercept { chain ->
                     val result = chain.proceed()
+                    if (!enabled) return@intercept result
                     val animator = chain.thisObject ?: return@intercept result
                     val delegate = field(animator, "contentController") ?: return@intercept result
                     val content = field(delegate, "contentView") as? View ?: return@intercept result
                     val state = panelStates[content] ?: return@intercept result
-                    if (!enabled || !shouldUseBigCover(content)) return@intercept result
+                    if (!shouldUseBigCover(content)) return@intercept result
                     val animValue = field(animator, "animValue") ?: return@intercept result
                     val size = (field(animator, "size") as? Float) ?: return@intercept result
                     val alphaProgress = (field(animator, "alphaProgress") as? Float) ?: 1f
                     val alphaDeviceIcon = (field(animator, "alphaDeviceIcon") as? Float) ?: (1f - size.coerceIn(0f, 1f))
                     val isCollapsing = (call(animator, "isCollapsing") as? Boolean) == true ||
                         (call(animator, "isCollapsed") as? Boolean) == true
-                    if (state.transition == null) {
-                        state.transition = captureTransitionSnapshot(field(animator, "fromView"), state)
-                    }
-                    adjustAnimatorFrame(delegate, state, animValue, size, alphaProgress, alphaDeviceIcon, isCollapsing)
+                    val transition = state.transition?.takeIf { it.geometry.source === animValue }
+                        ?: captureTransitionSnapshot(field(animator, "fromView"), state, animValue)
+                            .also { state.transition = it }
+                    adjustAnimatorFrame(delegate, state, transition, size, alphaProgress, alphaDeviceIcon, isCollapsing)
                     result
                 }
         }
@@ -557,23 +562,21 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
                 .setId("cc-media-big-cover:animator-complete")
                 .intercept { chain ->
                     val result = chain.proceed()
+                    if (!enabled) return@intercept result
                     val animator = chain.thisObject ?: return@intercept result
                     val delegate = field(animator, "contentController") ?: return@intercept result
                     val content = field(delegate, "contentView") as? View ?: return@intercept result
                     val state = panelStates[content] ?: return@intercept result
-                    val expanded = (call(animator, "isExpanded") as? Boolean) == true
-                    if (enabled && shouldUseBigCover(content)) {
-                        resetAnimatedViewStates(delegate, state, expanded)
-                        if (!expanded) {
-                            state.transition = null
-                        }
+                    state.transition = null
+                    if (shouldUseBigCover(content)) {
+                        resetAnimatedViewStates(delegate, state, call(animator, "isExpanded") == true)
                     }
                     result
                 }
         }
     }
 
-    private fun captureTransitionSnapshot(fromView: Any?, state: PanelState): TransitionSnapshot {
+    private fun captureTransitionSnapshot(fromView: Any?, state: PanelState, animValue: Any): TransitionSnapshot {
         val titleView = call(fromView, "getTitleView") as? TextView
         val artistView = call(fromView, "getArtistView") as? TextView
         val noPlayView = call(fromView, "getNoPlayView") as? TextView
@@ -594,6 +597,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
             null
         }
         return TransitionSnapshot(
+            geometry = MediaPanelGeometry(animValue),
             fromTitleVisible = titleView?.visibility == View.VISIBLE,
             fromArtistVisible = artistView?.visibility == View.VISIBLE,
             fromNoPlayVisible = noPlayView?.visibility == View.VISIBLE,
@@ -681,7 +685,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
                     )
                 }
             } else {
-                coverView?.setRenderEffect(null)
+                coverView?.let { clearCoverFade(it, state) }
             }
         }
         state.outputPill?.let { pill ->
@@ -698,19 +702,19 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
     private fun adjustAnimatorFrame(
         delegate: Any,
         state: PanelState,
-        animValue: Any,
+        transition: TransitionSnapshot,
         size: Float,
         alphaProgress: Float,
         alphaDeviceIcon: Float,
         isCollapsing: Boolean,
     ) {
-        val fromContent = call(animValue, "getFromContent") ?: return
-        val toContent = call(animValue, "getToContent") ?: return
-        val toMetaInfo = call(animValue, "getToMetaInfo") ?: return
-        val fromCover = call(animValue, "getFromCover") ?: return
-        val toCoverParent = call(animValue, "getToCoverParent") ?: return
-        val toVolume = call(animValue, "getToVolumeContainer")
-        val transition = state.transition
+        val geometry = transition.geometry
+        val fromContent = geometry.fromContent ?: return
+        val toContent = geometry.toContent ?: return
+        val toMetaInfo = geometry.toMetaInfo ?: return
+        val fromCover = geometry.fromCover ?: return
+        val toCoverParent = geometry.toCoverParent ?: return
+        val toVolume = geometry.toVolume
 
         val clampedSize = size.coerceIn(0f, 1f)
         val clampedAlpha = alphaProgress.coerceIn(0f, 1f)
@@ -722,20 +726,20 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
             clampedAlpha
         }
 
-        val fromContentW = num(fromContent, "getWidth")
-        val fromContentH = num(fromContent, "getHeight")
-        val toContentW = num(toContent, "getWidth").coerceAtLeast(1f)
-        val toContentH = num(toContent, "getHeight").coerceAtLeast(1f)
+        val fromContentW = fromContent.width
+        val fromContentH = fromContent.height
+        val toContentW = toContent.width.coerceAtLeast(1f)
+        val toContentH = toContent.height.coerceAtLeast(1f)
         val currentCardW = lerp(fromContentW, toContentW, size)
         val currentCardH = lerp(fromContentH, toContentH, size)
         val cardScale = (currentCardW / toContentW).coerceAtLeast(0.01f)
 
-        val fromContentLocL = num(fromContent, "getLocLeft")
-        val fromContentLocT = num(fromContent, "getLocTop")
-        val metaLeft = (num(toMetaInfo, "getLocLeft") - num(toContent, "getLocLeft"))
-            .takeIf { it != 0f || num(toMetaInfo, "getLeft") == 0f } ?: num(toMetaInfo, "getLeft")
-        val metaTop = (num(toMetaInfo, "getLocTop") - num(toContent, "getLocTop"))
-            .takeIf { it != 0f || num(toMetaInfo, "getTop") == 0f } ?: num(toMetaInfo, "getTop")
+        val fromContentLocL = fromContent.locLeft
+        val fromContentLocT = fromContent.locTop
+        val metaLeft = (toMetaInfo.locLeft - toContent.locLeft)
+            .takeIf { it != 0f || toMetaInfo.left == 0f } ?: toMetaInfo.left
+        val metaTop = (toMetaInfo.locTop - toContent.locTop)
+            .takeIf { it != 0f || toMetaInfo.top == 0f } ?: toMetaInfo.top
 
         // 1. Cover: exact window-aligned morph from collapsed cover to big rounded cover.
         var curCoverL = 0f
@@ -745,14 +749,14 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         val coverParent = call(delegate, "getCoverParentView") as? View
         val coverView = call(delegate, "getCoverView") as? View
         if (coverParent != null) {
-            val fromCoverW = num(fromCover, "getWidth")
-            val fromCoverH = num(fromCover, "getHeight")
-            val fromCoverL = num(fromCover, "getLocLeft") - fromContentLocL
-            val fromCoverT = num(fromCover, "getLocTop") - fromContentLocT
-            val toCoverW = num(toCoverParent, "getWidth")
-            val toCoverH = num(toCoverParent, "getHeight")
-            val toCoverL = num(toCoverParent, "getLeft")
-            val toCoverT = num(toCoverParent, "getTop")
+            val fromCoverW = fromCover.width
+            val fromCoverH = fromCover.height
+            val fromCoverL = fromCover.locLeft - fromContentLocL
+            val fromCoverT = fromCover.locTop - fromContentLocT
+            val toCoverW = toCoverParent.width
+            val toCoverH = toCoverParent.height
+            val toCoverL = toCoverParent.left
+            val toCoverT = toCoverParent.top
 
             curCoverW = lerp(fromCoverW, toCoverW, size).coerceAtLeast(1f)
             curCoverH = lerp(fromCoverH, toCoverH, size).coerceAtLeast(1f)
@@ -779,21 +783,24 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
                 coverView.alpha = 1f
             }
             if (state.immersiveApplied) {
-                val fromCoverRadius = num(animValue, "getFromCoverRadius")
-                state.immersiveTopRadius = lerp(fromCoverRadius, state.immersiveCardRadius, clampedSize)
-                state.immersiveBottomExtend = state.immersiveCardRadius * clampedSize
-                coverParent.invalidateOutline()
+                val radius = lerp(geometry.fromCoverRadius, state.immersiveCardRadius, clampedSize)
+                val extend = state.immersiveCardRadius * clampedSize
+                if (state.immersiveTopRadius != radius || state.immersiveBottomExtend != extend) {
+                    state.immersiveTopRadius = radius
+                    state.immersiveBottomExtend = extend
+                    coverParent.invalidateOutline()
+                }
                 if (coverView != null) {
                     applyImmersiveCoverFade(coverView, state, curCoverH, clampedSize)
                 }
                 val appIconContainer = call(delegate, "getAppIconContainerView") as? View
-                val toAppIcon = call(animValue, "getToAppIconContainer")
+                val toAppIcon = geometry.toAppIcon
                 if (appIconContainer != null && appIconContainer.visibility == View.VISIBLE) {
                     val d = appIconContainer.resources.displayMetrics.density
-                    val badgeW = (toAppIcon?.let { num(it, "getWidth") }?.takeIf { it > 0f }
+                    val badgeW = (toAppIcon?.width?.takeIf { it > 0f }
                         ?: appIconContainer.width.toFloat().takeIf { it > 0f }
                         ?: (24f * d))
-                    val badgeH = (toAppIcon?.let { num(it, "getHeight") }?.takeIf { it > 0f }
+                    val badgeH = (toAppIcon?.height?.takeIf { it > 0f }
                         ?: appIconContainer.height.toFloat().takeIf { it > 0f }
                         ?: badgeW)
                     val margin = 16f * d
@@ -822,7 +829,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
 
         // 2. Device icon: fade seamlessly from its collapsed top-right position if it was visible.
         val deviceIcon = call(delegate, "getDeviceIconView") as? View
-        if (deviceIcon != null && transition != null) {
+        if (deviceIcon != null) {
             val fromRect = transition.fromDeviceRect
             if (transition.fromDeviceVisible && fromRect != null && !state.showingDevices) {
                 val devAlpha = alphaDeviceIcon.coerceIn(0f, 1f)
@@ -862,20 +869,20 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         //    - If hidden in the collapsed tile (1x1 cover-only, 2x1/1x2 transport-only), glide out
         //      from beneath the cover with smooth fade so there is zero pop-in.
         val titleView = call(delegate, "getTitleView") as? TextView
-        val toTitle = call(animValue, "getToTitle")
-        val fromTitle = call(animValue, "getFromTitle")
+        val toTitle = geometry.toTitle
+        val fromTitle = geometry.fromTitle
         if (titleView != null && toTitle != null && fromTitle != null) {
             val toFontPx = (call(delegate, "getToTitleFontSize") as? Float) ?: titleView.textSize
-            val fromFontPx = transition?.fromTitleFontPx?.takeIf { it > 0f }
+            val fromFontPx = transition.fromTitleFontPx.takeIf { it > 0f }
                 ?: (call(delegate, "getFromTitleFontSize") as? Float) ?: toFontPx
             morphTextView(
                 view = titleView,
                 fromLoc = fromTitle,
                 toLoc = toTitle,
-                wasVisible = transition?.fromTitleVisible ?: (titleView.visibility == View.VISIBLE),
+                wasVisible = transition.fromTitleVisible,
                 fromFontPx = fromFontPx,
                 toFontPx = toFontPx,
-                fromGravity = transition?.fromTitleGravity,
+                fromGravity = transition.fromTitleGravity,
                 fromContentLocL = fromContentLocL,
                 fromContentLocT = fromContentLocT,
                 metaLeft = metaLeft,
@@ -890,21 +897,21 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         }
 
         val subtitleView = call(delegate, "getSubtitleView") as? TextView
-        val toSubtitle = call(animValue, "getToSubtitle")
-        val fromArtist = call(animValue, "getFromArtist")
+        val toSubtitle = geometry.toSubtitle
+        val fromArtist = geometry.fromArtist
         if (subtitleView != null && toSubtitle != null && fromArtist != null) {
             val toFontPx = (call(delegate, "getToSubtitleFontSize") as? Float) ?: subtitleView.textSize
-            val fromFontPx = transition?.fromArtistFontPx?.takeIf { it > 0f }
+            val fromFontPx = transition.fromArtistFontPx.takeIf { it > 0f }
                 ?: (call(delegate, "getFromSubtitleFontSize") as? Float) ?: toFontPx
             val fallbackTop = titleView?.bottom?.toFloat() ?: (curCoverT + curCoverH)
             morphTextView(
                 view = subtitleView,
                 fromLoc = fromArtist,
                 toLoc = toSubtitle,
-                wasVisible = transition?.fromArtistVisible ?: (subtitleView.visibility == View.VISIBLE),
+                wasVisible = transition.fromArtistVisible,
                 fromFontPx = fromFontPx,
                 toFontPx = toFontPx,
-                fromGravity = transition?.fromArtistGravity,
+                fromGravity = transition.fromArtistGravity,
                 fromContentLocL = fromContentLocL,
                 fromContentLocT = fromContentLocT,
                 metaLeft = metaLeft,
@@ -919,20 +926,20 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         }
 
         val noPlayView = call(delegate, "getNoPlayView") as? TextView
-        val toNoPlay = call(animValue, "getToNoPlay")
-        val fromNoPlay = call(animValue, "getFromNoPlay")
+        val toNoPlay = geometry.toNoPlay
+        val fromNoPlay = geometry.fromNoPlay
         if (noPlayView != null && toNoPlay != null && fromNoPlay != null) {
             val toFontPx = (call(delegate, "getToNoPlayFontSize") as? Float) ?: noPlayView.textSize
-            val fromFontPx = transition?.fromNoPlayFontPx?.takeIf { it > 0f }
+            val fromFontPx = transition.fromNoPlayFontPx.takeIf { it > 0f }
                 ?: (call(delegate, "getFromNoPlayFontSize") as? Float) ?: toFontPx
             morphTextView(
                 view = noPlayView,
                 fromLoc = fromNoPlay,
                 toLoc = toNoPlay,
-                wasVisible = transition?.fromNoPlayVisible ?: (noPlayView.visibility == View.VISIBLE),
+                wasVisible = transition.fromNoPlayVisible,
                 fromFontPx = fromFontPx,
                 toFontPx = toFontPx,
-                fromGravity = transition?.fromNoPlayGravity,
+                fromGravity = transition.fromNoPlayGravity,
                 fromContentLocL = fromContentLocL,
                 fromContentLocT = fromContentLocT,
                 metaLeft = metaLeft,
@@ -952,21 +959,21 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         //    - Adapts 1x1 (fade in), 1x2 vertical buttons -> horizontal buttons, 3x1/4x1 partial
         //      buttons (visible buttons morph seamlessly, hidden buttons fade in), and all 2D sizes.
         val avContainer = call(delegate, "getAvContainerView") as? View
-        val toAudio = call(animValue, "getToAudioContainer")
-        val fromAudio = call(animValue, "getFromAudioContainer")
+        val toAudio = geometry.toAudio
+        val fromAudio = geometry.fromAudio
         var curAvTop = Float.NaN
         if (avContainer != null && toAudio != null && fromAudio != null) {
-            val toL = num(toAudio, "getLeft")
-            val toT = num(toAudio, "getTop")
-            val toW = num(toAudio, "getWidth").coerceAtLeast(1f)
-            val toH = num(toAudio, "getHeight").coerceAtLeast(1f)
-            val audioWasVisible = transition?.fromAudioVisible ?: true
+            val toL = toAudio.left
+            val toT = toAudio.top
+            val toW = toAudio.width.coerceAtLeast(1f)
+            val toH = toAudio.height.coerceAtLeast(1f)
+            val audioWasVisible = transition.fromAudioVisible
 
             if (audioWasVisible) {
-                val fromL = (num(fromAudio, "getLocLeft") - fromContentLocL) - metaLeft
-                val fromT = (num(fromAudio, "getLocTop") - fromContentLocT) - metaTop
-                val fromW = num(fromAudio, "getWidth").coerceAtLeast(1f)
-                val fromH = num(fromAudio, "getHeight").coerceAtLeast(1f)
+                val fromL = (fromAudio.locLeft - fromContentLocL) - metaLeft
+                val fromT = (fromAudio.locTop - fromContentLocT) - metaTop
+                val fromW = fromAudio.width.coerceAtLeast(1f)
+                val fromH = fromAudio.height.coerceAtLeast(1f)
                 val curL = lerp(fromL, toL, size)
                 val curT = lerp(fromT, toT, size)
                 val curW = lerp(fromW, toW, size).coerceAtLeast(1f)
@@ -983,25 +990,25 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
                 )
                 morphTransportButton(
                     button = call(delegate, "getAvPrevView") as? View,
-                    fromVal = call(animValue, "getFromAudioPrev"),
-                    toVal = call(animValue, "getToAudioPrev"),
-                    wasVisible = transition?.fromPrevVisible ?: true,
+                    fromVal = geometry.fromPrev,
+                    toVal = geometry.toPrev,
+                    wasVisible = transition.fromPrevVisible,
                     size = size,
                     clampedAlpha = secondaryAlpha,
                 )
                 morphTransportButton(
                     button = call(delegate, "getAvPlayView") as? View,
-                    fromVal = call(animValue, "getFromAudioPlay"),
-                    toVal = call(animValue, "getToAudioPlay"),
-                    wasVisible = transition?.fromPlayVisible ?: true,
+                    fromVal = geometry.fromPlay,
+                    toVal = geometry.toPlay,
+                    wasVisible = transition.fromPlayVisible,
                     size = size,
                     clampedAlpha = secondaryAlpha,
                 )
                 morphTransportButton(
                     button = call(delegate, "getAvNextView") as? View,
-                    fromVal = call(animValue, "getFromAudioNext"),
-                    toVal = call(animValue, "getToAudioNext"),
-                    wasVisible = transition?.fromNextVisible ?: true,
+                    fromVal = geometry.fromNext,
+                    toVal = geometry.toNext,
+                    wasVisible = transition.fromNextVisible,
                     size = size,
                     clampedAlpha = secondaryAlpha,
                 )
@@ -1022,22 +1029,9 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
                     (curL + toW).roundToInt(),
                     (curT + toH).roundToInt(),
                 )
-                listOf(
-                    "getAvPrevView" to "getToAudioPrev",
-                    "getAvPlayView" to "getToAudioPlay",
-                    "getAvNextView" to "getToAudioNext",
-                ).forEach { (viewGetter, toGetter) ->
-                    val btn = call(delegate, viewGetter) as? View
-                    val toBtn = call(animValue, toGetter)
-                    if (btn != null && toBtn != null) {
-                        val l = num(toBtn, "getLeft").roundToInt()
-                        val t = num(toBtn, "getTop").roundToInt()
-                        val w = num(toBtn, "getWidth").roundToInt().coerceAtLeast(1)
-                        val h = num(toBtn, "getHeight").roundToInt().coerceAtLeast(1)
-                        btn.alpha = 1f
-                        btn.setLeftTopRightBottom(l, t, l + w, t + h)
-                    }
-                }
+                placeTransportButton(call(delegate, "getAvPrevView") as? View, geometry.toPrev)
+                placeTransportButton(call(delegate, "getAvPlayView") as? View, geometry.toPlay)
+                placeTransportButton(call(delegate, "getAvNextView") as? View, geometry.toNext)
             }
         }
 
@@ -1047,24 +1041,24 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         //    - Otherwise keep the progress bar centered inside the live gap between text and
         //      transport controls, scaling with card width and dissolving early on collapse.
         val progressView = call(delegate, "getProgressContainerView") as? View
-        val toProgress = call(animValue, "getToProgressContainer")
-        val hasCustomProgress = transition?.fromHasCustomProgress ?: tileLayoutHasProgress
+        val toProgress = geometry.toProgress
+        val hasCustomProgress = transition.fromHasCustomProgress
         val customProgressActive = hasCustomProgress && progressView != null && progressView.alpha >= 0.99f
         if (progressView != null && toProgress != null && !customProgressActive) {
-            val toProgT = num(toProgress, "getTop")
-            val toProgW = num(toProgress, "getWidth").coerceAtLeast(1f)
-            val toProgH = num(toProgress, "getHeight").coerceAtLeast(1f)
+            val toProgT = toProgress.top
+            val toProgW = toProgress.width.coerceAtLeast(1f)
+            val toProgH = toProgress.height.coerceAtLeast(1f)
             val scaledProgW = toProgW * cardScale
             val scaledProgH = toProgH * cardScale
 
             val toTextBottom = when {
                 subtitleView?.visibility == View.VISIBLE && toSubtitle != null ->
-                    num(toSubtitle, "getTop") + num(toSubtitle, "getHeight")
+                    toSubtitle.top + toSubtitle.height
                 titleView?.visibility == View.VISIBLE && toTitle != null ->
-                    num(toTitle, "getTop") + num(toTitle, "getHeight")
+                    toTitle.top + toTitle.height
                 noPlayView?.visibility == View.VISIBLE && toNoPlay != null ->
-                    num(toNoPlay, "getTop") + num(toNoPlay, "getHeight")
-                else -> num(toCoverParent, "getTop") + num(toCoverParent, "getHeight")
+                    toNoPlay.top + toNoPlay.height
+                else -> toCoverParent.top + toCoverParent.height
             }
             val curTextBottom = when {
                 subtitleView?.visibility == View.VISIBLE -> subtitleView.bottom.toFloat()
@@ -1074,7 +1068,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
             }
 
             val progT = if (!curAvTop.isNaN() && curAvTop > curTextBottom + 1f && toAudio != null) {
-                val toAvTop = num(toAudio, "getTop")
+                val toAvTop = toAudio.top
                 val expandedGap = (toAvTop - toTextBottom - toProgH).coerceAtLeast(1f)
                 val gapRatio = ((toProgT - toTextBottom) / expandedGap).coerceIn(0f, 1f)
                 val curSlack = curAvTop - curTextBottom - scaledProgH
@@ -1109,8 +1103,8 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
 
     private fun morphTextView(
         view: TextView,
-        fromLoc: Any,
-        toLoc: Any,
+        fromLoc: Bounds,
+        toLoc: Bounds,
         wasVisible: Boolean,
         fromFontPx: Float,
         toFontPx: Float,
@@ -1126,18 +1120,18 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         cardScale: Float,
         clampedAlpha: Float,
     ) {
-        val toL = num(toLoc, "getLeft")
-        val toT = num(toLoc, "getTop")
-        val toW = num(toLoc, "getWidth").coerceAtLeast(1f)
-        val toH = num(toLoc, "getHeight").coerceAtLeast(1f)
+        val toL = toLoc.left
+        val toT = toLoc.top
+        val toW = toLoc.width.coerceAtLeast(1f)
+        val toH = toLoc.height.coerceAtLeast(1f)
         if (wasVisible) {
             if (fromGravity != null && view.gravity != fromGravity) {
                 view.gravity = fromGravity
             }
-            val fromL = (num(fromLoc, "getLocLeft") - fromContentLocL) - metaLeft
-            val fromT = (num(fromLoc, "getLocTop") - fromContentLocT) - metaTop
-            val fromW = num(fromLoc, "getWidth").coerceAtLeast(1f)
-            val fromH = num(fromLoc, "getHeight").coerceAtLeast(1f)
+            val fromL = (fromLoc.locLeft - fromContentLocL) - metaLeft
+            val fromT = (fromLoc.locTop - fromContentLocT) - metaTop
+            val fromW = fromLoc.width.coerceAtLeast(1f)
+            val fromH = fromLoc.height.coerceAtLeast(1f)
             val curL = lerp(fromL, toL, size)
             val curT = lerp(fromT, toT, size)
             val curW = lerp(fromW, toW, clampedSize).coerceAtLeast(1f)
@@ -1146,7 +1140,12 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
             view.scaleY = 1f
             view.alpha = 1f
             if (fromFontPx > 0f && toFontPx > 0f) {
-                view.setTextSize(TypedValue.COMPLEX_UNIT_PX, lerp(fromFontPx, toFontPx, clampedSize))
+                // The stock frame already sets the font. Only correct visible differences in flight.
+                val targetPx = lerp(fromFontPx, toFontPx, clampedSize)
+                val delta = abs(view.textSize - targetPx)
+                if (delta >= 0.5f || (delta > 0f && (clampedSize == 0f || clampedSize == 1f))) {
+                    view.setTextSize(TypedValue.COMPLEX_UNIT_PX, targetPx)
+                }
             }
             view.setLeftTopRightBottom(
                 curL.roundToInt(),
@@ -1169,29 +1168,41 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
                 (curL + toW).roundToInt(),
                 (curT + toH).roundToInt(),
             )
-            if (toFontPx > 0f) {
+            if (toFontPx > 0f && view.textSize != toFontPx) {
                 view.setTextSize(TypedValue.COMPLEX_UNIT_PX, toFontPx)
             }
         }
     }
 
+    private fun placeTransportButton(button: View?, target: Bounds?) {
+        if (button == null || target == null) return
+        val left = target.left.roundToInt()
+        val top = target.top.roundToInt()
+        button.alpha = 1f
+        button.setLeftTopRightBottom(
+            left, top,
+            left + target.width.roundToInt().coerceAtLeast(1),
+            top + target.height.roundToInt().coerceAtLeast(1),
+        )
+    }
+
     private fun morphTransportButton(
         button: View?,
-        fromVal: Any?,
-        toVal: Any?,
+        fromVal: Bounds?,
+        toVal: Bounds?,
         wasVisible: Boolean,
         size: Float,
         clampedAlpha: Float,
     ) {
         if (button == null || fromVal == null || toVal == null) return
-        val fromL = num(fromVal, "getLeft")
-        val fromT = num(fromVal, "getTop")
-        val fromW = num(fromVal, "getWidth").coerceAtLeast(1f)
-        val fromH = num(fromVal, "getHeight").coerceAtLeast(1f)
-        val toL = num(toVal, "getLeft")
-        val toT = num(toVal, "getTop")
-        val toW = num(toVal, "getWidth").coerceAtLeast(1f)
-        val toH = num(toVal, "getHeight").coerceAtLeast(1f)
+        val fromL = fromVal.left
+        val fromT = fromVal.top
+        val fromW = fromVal.width.coerceAtLeast(1f)
+        val fromH = fromVal.height.coerceAtLeast(1f)
+        val toL = toVal.left
+        val toT = toVal.top
+        val toW = toVal.width.coerceAtLeast(1f)
+        val toH = toVal.height.coerceAtLeast(1f)
         val curL = lerp(fromL, toL, size)
         val curT = lerp(fromT, toT, size)
         val curW = lerp(fromW, toW, size).coerceAtLeast(1f)
@@ -1208,7 +1219,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
     private fun animateVolumeAndPill(
         delegate: Any,
         state: PanelState,
-        toVolume: Any?,
+        toVolume: Bounds?,
         currentCardW: Float,
         currentCardH: Float,
         toContentH: Float,
@@ -1217,9 +1228,9 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
     ) {
         val volumeView = call(delegate, "getVolumeBarContainerView") as? View
         if (volumeView != null && toVolume != null) {
-            val volW = num(toVolume, "getWidth").coerceAtLeast(1f)
-            val volH = num(toVolume, "getHeight").coerceAtLeast(1f)
-            val volToTop = num(toVolume, "getTop")
+            val volW = toVolume.width.coerceAtLeast(1f)
+            val volH = toVolume.height.coerceAtLeast(1f)
+            val volToTop = toVolume.top
             val distFromBottom = (toContentH - volToTop).coerceAtLeast(0f)
             val curTop = currentCardH - distFromBottom * cardScale
             val curLeft = (currentCardW - volW * cardScale) / 2f
@@ -1801,25 +1812,44 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
     ) {
         val strength = fadeStrength.coerceIn(0f, 1f)
         if (strength <= 0.001f) {
-            cover.setRenderEffect(null)
+            clearCoverFade(cover, state)
             return
+        }
+        val height = heightPx.coerceAtLeast(1f)
+        val sameCover = state.fadeCover?.get() === cover
+        if (sameCover) {
+            if (height == state.fadeHeight && strength == state.fadeStrength) return
+            // Compare with the last installed effect so small deltas accumulate. Always settle
+            // at the exact expanded height and strength, including after a spring overshoot.
+            if (strength < 1f && abs(height - state.fadeHeight) < 2f &&
+                abs(strength - state.fadeStrength) < 1f / 128f
+            ) return
         }
         runCatching {
             val shader = state.coverFadeShader ?: RuntimeShader(IMMERSIVE_COVER_FADE_AGSL).also {
+                it.setFloatUniform("fadeStart", IMMERSIVE_FADE_START)
                 state.coverFadeShader = it
             }
-            shader.setFloatUniform("height", heightPx.coerceAtLeast(1f))
-            shader.setFloatUniform("fadeStart", IMMERSIVE_FADE_START)
+            shader.setFloatUniform("height", height)
             shader.setFloatUniform("fadeStrength", strength)
             cover.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "content"))
+            if (!sameCover) state.fadeCover = WeakReference(cover)
+            state.fadeHeight = height
+            state.fadeStrength = strength
         }
+    }
+
+    private fun clearCoverFade(cover: View, state: PanelState) {
+        if (state.fadeCover?.get() === cover) cover.setRenderEffect(null)
+        state.fadeCover = null
     }
 
     private fun attachCoverLayoutListener(cover: View, state: PanelState) {
         if (state.coverLayoutListener != null) return
         val listener = View.OnLayoutChangeListener { v, _, top, _, bottom, _, oldTop, _, oldBottom ->
             val newH = bottom - top
-            if (state.immersiveApplied && newH > 0 && newH != (oldBottom - oldTop)) {
+            // During the morph, frameCallback owns both the fade strength and height.
+            if (state.immersiveApplied && state.transition == null && newH > 0 && newH != (oldBottom - oldTop)) {
                 applyImmersiveCoverFade(v, state, newH.toFloat(), 1f)
             }
         }
@@ -1830,7 +1860,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
     private fun clearImmersiveEffects(header: ViewGroup, state: PanelState) {
         state.immersiveApplied = false
         find(header, "cover")?.let { cover ->
-            cover.setRenderEffect(null)
+            clearCoverFade(cover, state)
             state.coverLayoutListener?.let { listener ->
                 cover.removeOnLayoutChangeListener(listener)
                 state.coverLayoutListener = null
@@ -2271,40 +2301,8 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         return if (id != 0) view.findViewById(id) else null
     }
 
-    private fun num(target: Any, methodName: String): Float =
-        ((call(target, methodName) as? Number)?.toFloat()) ?: 0f
-
-    private fun field(target: Any?, name: String): Any? =
-        target?.let { findField(it.javaClass, name)?.get(it) }
-
     private fun setNullable(target: Any, name: String, value: Any?) {
         findField(target.javaClass, name)?.set(target, value)
-    }
-
-    private fun findField(clazz: Class<*>, name: String): Field? =
-        generateSequence(clazz) { it.superclass }
-            .mapNotNull { runCatching { it.getDeclaredField(name).apply { isAccessible = true } }.getOrNull() }
-            .firstOrNull()
-
-    private fun method(clazz: Class<*>, name: String, count: Int): Method? =
-        generateSequence(clazz) { it.superclass }
-            .mapNotNull { type -> type.declaredMethods.firstOrNull { it.name == name && it.parameterCount == count } }
-            .firstOrNull()
-            ?.apply { isAccessible = true }
-
-    private fun call(target: Any?, name: String, vararg args: Any): Any? {
-        target ?: return null
-        val m = generateSequence(target.javaClass) { it.superclass }
-            .flatMap { it.declaredMethods.asSequence() }
-            .firstOrNull { m ->
-                m.name == name && m.parameterCount == args.size && m.parameterTypes.zip(args).all { (type, arg) ->
-                    type.isInstance(arg) ||
-                        (type == Int::class.javaPrimitiveType && arg is Int) ||
-                        (type == Float::class.javaPrimitiveType && arg is Float) ||
-                        (type == Boolean::class.javaPrimitiveType && arg is Boolean)
-                }
-            } ?: return null
-        return m.apply { isAccessible = true }.invoke(target, *args)
     }
 
     companion object {

@@ -963,6 +963,9 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         state.boundGroup = group
         if (state.isGroupCard && group == null) return
         if (group != null && (!state.attachedToWindow || state.attemptedGroupSlots.size == CC_TILE_GROUP_SLOT_COUNT)) return
+        // After every slot has a live tile callback, repeated card layouts must not rescan
+        // MiuiQSHost or resolve all slot candidates again.
+        if (state.bindings.size == SlotKind.entries.size) return
         val controller = qsControllerRef?.get() ?: return
         val pluginLoader = card.javaClass.classLoader ?: return
 

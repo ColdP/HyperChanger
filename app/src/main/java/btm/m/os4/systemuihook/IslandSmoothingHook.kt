@@ -59,7 +59,7 @@ internal class IslandSmoothingHook(private val module: XposedModule) {
     @Synchronized
     fun onClassLoaded(clazz: Class<*>, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.ISLAND)) return
-        if (clazz.name !in setOf(BACKGROUND, BASE_CONTENT) || !installed.add(clazz)) return
+        if ((clazz.name != BACKGROUND && clazz.name != BASE_CONTENT) || !installed.add(clazz)) return
         runCatching {
             settings = readIslandSmoothingSettings(preferences)
             // Material children are often framework FrameLayouts, whose own loader

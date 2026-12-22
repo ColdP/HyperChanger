@@ -105,8 +105,8 @@ internal class OthersHooks(
     fun installPortalHooks(classLoader: ClassLoader, preferences: SharedPreferences) =
         portalHooks.install(classLoader, preferences)
 
-    fun installSidebarHooks(classLoader: ClassLoader, preferences: SharedPreferences) =
-        sidebarHooks.install(classLoader, preferences)
+    fun installSidebarHooks(param: PackageLoadedParam, preferences: SharedPreferences) =
+        sidebarHooks.install(param.defaultClassLoader, preferences, param.applicationInfo)
 
     fun installSidebarAppearanceHooks(classLoader: ClassLoader, preferences: SharedPreferences) =
         sidebarAppearanceHooks.install(classLoader, preferences)

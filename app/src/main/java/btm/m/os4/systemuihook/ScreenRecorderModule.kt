@@ -27,7 +27,9 @@ class ScreenRecorderModule : XposedModule() {
         if (!OsCompatibility.areHooksAllowed() || param.packageName != PACKAGE) return
         val prefs = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
         // Keep island capability independent of optional frame/bit rate discovery.
-        installRecorderIslandSupport(param.defaultClassLoader, prefs)
+        if (RequiredVersion.RECORDER.matchesApk(param.applicationInfo)) {
+            installRecorderIslandSupport(param.defaultClassLoader, prefs)
+        }
         runCatching {
             if (prefs.getBoolean(SCREEN_RECORDER_CONFIG, false) ||
                 prefs.getBoolean(SCREEN_RECORDER_FRAME_RATES, false) ||
@@ -182,12 +184,9 @@ class ScreenRecorderModule : XposedModule() {
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("screen-recorder:island-system-ui-support")
                 .intercept { chain ->
-                    val context = chain.getArg(0) as? Context
-                    if (context != null && prefs.getBoolean(KEY_OS4100_SCREEN_RECORDER_ISLAND, false) &&
-                        runCatching {
-                            context.packageManager.getPackageInfo(PACKAGE, 0).longVersionCode == 41603091L
-                        }.getOrDefault(false)
-                    ) true else chain.proceed()
+                    if (chain.getArg(0) is Context && prefs.getBoolean(KEY_OS4100_SCREEN_RECORDER_ISLAND, false)) {
+                        true
+                    } else chain.proceed()
                 }
             runCatching { deoptimize(ready) }
             true

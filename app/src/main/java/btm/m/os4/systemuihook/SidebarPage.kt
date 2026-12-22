@@ -26,7 +26,7 @@ internal fun SidebarPage(openGlass: () -> Unit, back: () -> Unit) {
     val store = remember(context, service) { SidebarSettingsStore(context) }
     var settings by remember(store) { mutableStateOf(store.settings) }
     val toolboxGlassStore = remember(context, service) { SidebarToolboxGlassSettingsStore(context) }
-    var toolboxGlass by remember(toolboxGlassStore) { mutableStateOf(toolboxGlassStore.settings) }
+    val toolboxGlassEnabled = rememberVersionedSwitch(RequiredVersion.SIDEBAR)
     val featureStore = remember(context, service) { SidebarFeatureSettingsStore(context) }
     var features by remember(featureStore) { mutableStateOf(featureStore.settings) }
     val appearanceStore = remember(context, service) { SidebarAppearanceSettingsStore(context) }
@@ -104,10 +104,9 @@ internal fun SidebarPage(openGlass: () -> Unit, back: () -> Unit) {
                     SwitchPreference(
                         title = tr("工具箱侧边栏启用柔光玻璃材质", "工具箱侧边栏启用柔光玻璃材质"),
                         summary = tr("工具箱侧边栏启用柔光玻璃材质说明", "适配新版安全服务，为包含视频工具箱等功能的侧边栏重新加入柔光玻璃材质"),
-                        checked = toolboxGlass.enabled,
+                        checked = toolboxGlassEnabled,
                         onCheckedChange = { value ->
                             toolboxGlassStore.update(service) { it.copy(enabled = value) }
-                            toolboxGlass = toolboxGlassStore.settings
                         },
                     )
                     SidebarPreferenceVisibility(appearance.dualRowApps) {

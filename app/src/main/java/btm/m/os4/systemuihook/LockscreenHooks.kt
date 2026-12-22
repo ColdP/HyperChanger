@@ -20,6 +20,11 @@ internal class LockscreenHooks(
     private val shortcutGestures = LockscreenShortcutGestureHooks(module, logTag)
     private val bottomGestureLine = LockscreenBottomGestureLineHook(module, logTag)
     private val clockCustom = LockscreenClockCustomHooks(module, logTag)
+    private val videoDepth = VideoDepthHooks(module)
+
+    fun installVideoDepthHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
+        videoDepth.install(classLoader, preferences)
+    }
 
     fun installClockCustomSystemUiHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
         clockCustom.installSystemUi(classLoader, preferences)

@@ -19,8 +19,14 @@ private fun SidebarToolboxGlassSettings.values(): Map<String, Boolean> = mapOf(
     KEY_SIDEBAR_TOOLBOX_GLASS to enabled,
 )
 
-internal class SidebarToolboxGlassSettingsStore(private val local: SharedPreferences) {
-    constructor(context: Context) : this(context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE))
+internal class SidebarToolboxGlassSettingsStore(
+    private val local: SharedPreferences,
+    private val versions: FeatureVersionChecks,
+) {
+    constructor(context: Context) : this(
+        context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE),
+        context.featureVersions,
+    )
     var settings = readSidebarToolboxGlassSettings(local)
         private set
 
@@ -29,21 +35,23 @@ internal class SidebarToolboxGlassSettingsStore(private val local: SharedPrefere
     }
 
     internal fun syncPreferences(remote: SharedPreferences) {
-        local.edit().apply {
-            SidebarToolboxGlassSettings().values().forEach { (key, default) ->
-                if (!local.contains(key)) putBoolean(key, remote.getBoolean(key, default))
-            }
-        }.apply()
-        settings = readSidebarToolboxGlassSettings(local)
+        val source = if (local.contains(KEY_SIDEBAR_TOOLBOX_GLASS)) local else remote
+        settings = constrain(readSidebarToolboxGlassSettings(source))
         write(local, settings)
         write(remote, settings)
     }
 
     fun update(service: XposedService?, transform: (SidebarToolboxGlassSettings) -> SidebarToolboxGlassSettings) {
-        settings = transform(readSidebarToolboxGlassSettings(local))
+        val previous = readSidebarToolboxGlassSettings(local)
+        val next = transform(previous)
+        settings = if (previous.enabled) next else constrain(next)
+        if (settings == previous) return
         write(local, settings)
         service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let { write(it, settings) }
     }
+
+    private fun constrain(value: SidebarToolboxGlassSettings) =
+        if (value.enabled && !versions.allows(RequiredVersion.SIDEBAR)) value.copy(enabled = false) else value
 
     private fun write(p: SharedPreferences, value: SidebarToolboxGlassSettings) {
         p.edit().apply {

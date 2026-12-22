@@ -23,10 +23,13 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.SeekBar
 import android.widget.TextView
+import btm.m.os4.systemuihook.ControlCenterAccess.call
+import btm.m.os4.systemuihook.ControlCenterAccess.field
+import btm.m.os4.systemuihook.ControlCenterAccess.findField
+import btm.m.os4.systemuihook.ControlCenterAccess.method
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import io.github.libxposed.api.XposedModule
 import java.lang.ref.WeakReference
-import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.Collections
 import java.util.WeakHashMap
@@ -470,12 +473,14 @@ internal class ControlCenterTileLayoutHook(
         runCatching { module.deoptimize(frame) }
         module.hook(frame).setExceptionMode(ExceptionMode.PROTECTIVE).setId("cc-tiles:media-transition").intercept { chain ->
             val result = chain.proceed()
+            if (!settings.enabled) return@intercept result
             val animator = chain.thisObject
             val root = mediaRoot(field(animator, "fromView"))
+            if (root == null || !customMedia(root)) return@intercept result
             val snapshot = field(animator, "animValue")
             val fraction = field(animator, "size") as? Float
             val delegate = field(animator, "contentController")
-            if (root != null && customMedia(root) && snapshot != null && fraction != null && delegate != null) {
+            if (snapshot != null && fraction != null && delegate != null) {
                 // No second ValueAnimator and no scaling around a different pivot at hand-off.
                 listOf("Prev", "Play", "Next").forEach { name ->
                     val start = call(snapshot, "getFromAudio$name")
@@ -515,23 +520,9 @@ internal class ControlCenterTileLayoutHook(
                             val x = rect.left.roundToInt(); val y = rect.top.roundToInt()
                             expanded.layout(x, y, x + curW, y + curH)
                             expanded.alpha = 1f
-                            val empty = mediaEmpty(root)
-                            val state = if (empty) Triple(0f, 0L, 0L) else readMediaProgress(root)
-                            state?.let {
-                                (find(expanded, "media_progress_bar") as? SeekBar)?.let { bar ->
-                                    if (!bar.isPressed) {
-                                        val maxVal = bar.max.coerceAtLeast(1)
-                                        bar.progress = (state.first * maxVal).roundToInt()
-                                    }
-                                }
-                                (find(expanded, "media_elapsed_time") as? TextView)?.let { tv ->
-                                    applyMediaTime(tv, state.second)
-                                }
-                                (find(expanded, "media_total_time") as? TextView)?.let { tv ->
-                                    applyMediaTime(tv, state.third)
-                                }
-                            }
-                            progress.syncNow()
+                            // OEM updates the expanded seek bar and time labels. Only its bounds
+                            // change per frame. Refresh the small row once at hand-off.
+                            progress.syncTransition(snapshot, expanded, fraction)
                         }
                     }
                 }
@@ -711,13 +702,14 @@ internal class ControlCenterTileLayoutHook(
         }.forEach { m ->
             module.hook(m).setExceptionMode(ExceptionMode.PROTECTIVE).setId("cc-tiles:extent:${m.name}").intercept { chain ->
                 val original = chain.proceed() as Int
-                val lm = field(chain.thisObject, "mLayoutManager")
-                val adapter = managers[lm]?.get()
-                val view = chain.getArg(0) as? View
-                val extent = blockExtents[view]
-                val plan = if (lm != null && adapter != null) block(adapter, lm) else null
-                val position = if (lm != null && view != null) call(lm, "getPosition", view) as? Int else null
-                if (extent != null && plan != null && position in plan.start..plan.end && view?.parent === panels[adapter]?.get()) {
+                val view = chain.getArg(0) as? View ?: return@intercept original
+                val extent = blockExtents[view] ?: return@intercept original
+                val lm = field(chain.thisObject, "mLayoutManager") ?: return@intercept original
+                val adapter = managers[lm]?.get() ?: return@intercept original
+                if (view.parent !== panels[adapter]?.get()) return@intercept original
+                val plan = block(adapter, lm) ?: return@intercept original
+                val position = call(lm, "getPosition", view) as? Int ?: return@intercept original
+                if (position in plan.start..plan.end) {
                     if (m.name.contains("Start")) original - extent.start
                     else original + extent.total - extent.end
                 } else original
@@ -788,7 +780,10 @@ internal class ControlCenterTileLayoutHook(
             val start = rowOffsets[tile.row]
             val end = rowOffsets[tile.row + tile.h]
             val height = (end - start - verticalInsets.getValue(position)).coerceAtLeast(1)
-            if (position !in block.nativePositions) prepareChild(view, tile, view.measuredWidth, height)
+            // The first pass has already bound this child. Only taller shared rows need resizing.
+            if (position !in block.nativePositions && height != view.measuredHeight) {
+                prepareChild(view, tile, view.measuredWidth, height)
+            }
             view.measure(View.MeasureSpec.makeMeasureSpec(view.measuredWidth, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
             val col = if (rtl) 4 - tile.col - tile.w else tile.col
@@ -815,21 +810,25 @@ internal class ControlCenterTileLayoutHook(
         // VerticalSeekBar is rotated 270 degrees: its unrotated touch dimensions are swapped.
         if (tile.slider) find(view, "slider")?.let { slider ->
             sliderSizes.putIfAbsent(slider, slider.layoutParams.width to slider.layoutParams.height)
-            slider.layoutParams = slider.layoutParams.apply { this.width = height; this.height = width }
+            val params = slider.layoutParams
+            if (params.width != height || params.height != width) {
+                params.width = height
+                params.height = width
+                slider.layoutParams = params
+            }
         }
         val layout = method(view.javaClass, "onLayout", 5) ?: return
         if (childLayouts.add(layout)) {
             module.hook(layout).setExceptionMode(ExceptionMode.PROTECTIVE).setId("cc-tiles:content:${layout.declaringClass.name}").intercept { chain ->
                 val result = chain.proceed()
-                val root = chain.thisObject as? View
-                val t = adapted[root]
-                val parent = root?.parent
-                val adapter = if (parent is ViewGroup) call(parent, "getAdapter") else null
-                if (root != null && settings.enabled) {
-                    if (t != null && adapter != null && panels[adapter]?.get() === parent &&
-                        isRightPanel(adapter) && field(adapter, "mode")?.toString() == "NORMAL" && isSupportedStyle(adapterStyle(adapter))) {
-                        if (t.id == "media") layoutMedia(root, t) else if (!t.slider) layoutCard(root, t)
-                    }
+                val root = chain.thisObject as? View ?: return@intercept result
+                val t = adapted[root] ?: return@intercept result
+                if (!settings.enabled || t.slider) return@intercept result
+                val parent = root.parent as? ViewGroup ?: return@intercept result
+                val adapter = call(parent, "getAdapter") ?: return@intercept result
+                if (panels[adapter]?.get() === parent && isRightPanel(adapter) &&
+                    field(adapter, "mode")?.toString() == "NORMAL" && isSupportedStyle(adapterStyle(adapter))) {
+                    if (t.id == "media") layoutMedia(root, t) else layoutCard(root, t)
                 }
                 result
             }
@@ -1203,11 +1202,7 @@ internal class ControlCenterTileLayoutHook(
 
     private fun applyMediaTime(tv: TextView, ms: Long) {
         val applied = runCatching {
-            val m = generateSequence<Class<*>>(tv.javaClass) { it.superclass }
-                .flatMap { it.declaredMethods.asSequence() }
-                .firstOrNull { it.name == "setMediaTime" && it.parameterCount == 1 && it.parameterTypes[0] == Long::class.javaPrimitiveType }
-                ?: return@runCatching false
-            m.isAccessible = true
+            val m = ControlCenterAccess.mediaTimeSetter(tv.javaClass) ?: return@runCatching false
             m.invoke(tv, ms)
             true
         }.getOrDefault(false)
@@ -1231,6 +1226,12 @@ internal class ControlCenterTileLayoutHook(
         private var seekBarFgActiveColor: Int = Color.WHITE
         private var seekBarFgDisableColor: Int = Color.WHITE
         private var cachedPreferredHeight = 0
+        private var lastSnapshot: WeakReference<Any>? = null
+        private var atCollapsedEnd = false
+        private var lastRefresh = -1L
+        private var lastActive: Boolean? = null
+        private var lastElapsed = -1L
+        private var lastTotal = -1L
 
         private val ticker = object : Runnable {
             override fun run() {
@@ -1298,13 +1299,16 @@ internal class ControlCenterTileLayoutHook(
                     "miplay_media_progress_bar_foreground_primary_disable_color",
                     seekBarFgActiveColor,
                 )
-                bar?.let { applyNativeSeekBarMaterial(it, miPlayCtx) }
+                bar?.let { applyNativeSeekBarMaterial(it) }
             }
         }
 
-        private fun applyNativeSeekBarMaterial(bar: SeekBar, miPlayCtx: Context) {
+        private fun applyNativeSeekBarMaterial(bar: SeekBar) {
+            val miPlayCtx = bar.context
+            val loader = bar.javaClass.classLoader ?: return
+            // As in QSControlMiPlayDetailHeader, apply the timeline token even if the
+            // optional blur API is unavailable. Several two-argument blend overloads exist.
             runCatching {
-                val loader = bar.javaClass.classLoader ?: return@runCatching
                 val blurCompat = Class.forName("miui.systemui.util.MiBlurCompat", false, loader)
                 val opened = blurCompat
                     .getMethod("getBackgroundMaterialOpenedInDefaultTheme", Context::class.java)
@@ -1314,24 +1318,44 @@ internal class ControlCenterTileLayoutHook(
                         .invoke(null, bar, 2)
                     val tokenClass = Class.forName("miui.systemui.util.MiuiColorBlendToken", false, loader)
                     val tokenInst = tokenClass.getField("INSTANCE").get(null)
-                    val colors = tokenClass.getMethod("getCC_DETAIL_PANEL_MORE_BUTTON_BLEND_COLORS").invoke(tokenInst)
-                    val setBlend = blurCompat.methods.firstOrNull {
-                        it.name == "setMiBackgroundBlendColors" && it.parameterCount == 2
-                    }
-                    if (setBlend != null && colors != null) {
-                        setBlend.invoke(null, bar, colors)
-                    }
-                }
-                val tokensKt = Class.forName("com.android.systemui.miplay.material.MiPlayMaterialTokensKt", false, loader)
-                val timelineToken = tokensKt.getMethod("getTimeLineSeekBarToken").invoke(null)
-                val materialExt = Class.forName("miui.systemui.ui.material.MaterialBackgroundExt", false, loader)
-                val setMaterial = materialExt.methods.firstOrNull {
-                    it.name == "setMaterialBackground" && it.parameterCount == 3
-                }
-                if (setMaterial != null && timelineToken != null) {
-                    setMaterial.invoke(null, bar, timelineToken, false)
+                    val colors = tokenClass.getMethod("getCC_DETAIL_PANEL_MORE_BUTTON_BLEND_COLORS")
+                    blurCompat.getMethod("setMiBackgroundBlendColors", View::class.java, colors.returnType)
+                        .invoke(null, bar, colors.invoke(tokenInst))
                 }
             }
+            runCatching {
+                val tokensKt = Class.forName("com.android.systemui.miplay.material.MiPlayMaterialTokensKt", false, loader)
+                val timelineToken = tokensKt.getMethod("getTimeLineSeekBarToken")
+                val materialExt = Class.forName("miui.systemui.ui.material.MaterialBackgroundExt", false, loader)
+                materialExt.getMethod("setMaterialBackground", View::class.java, timelineToken.returnType, Boolean::class.javaPrimitiveType)
+                    .invoke(null, bar, timelineToken.invoke(null), false)
+            }
+        }
+
+        fun syncTransition(snapshot: Any, expanded: View, fraction: Float) {
+            val collapsed = fraction <= 0f
+            val changed = lastSnapshot?.get() !== snapshot
+            if (!changed && (!collapsed || atCollapsedEnd)) {
+                atCollapsedEnd = collapsed
+                return
+            }
+            if (changed) lastSnapshot = WeakReference(snapshot)
+            atCollapsedEnd = collapsed
+            // The expanded bar must stay attached to the header for seeking and layout.
+            // Mirror its resolved theme colors without sharing its mutable progress drawable.
+            val source = find(expanded, "media_progress_bar") as? SeekBar
+            val bar = nativeSeekBar
+            if (source != null && bar != null) {
+                runCatching {
+                    val bg = field(source, "mBackgroundPrimaryColor") as? Int
+                    val disabled = field(source, "mBackgroundPrimaryDisableColor") as? Int
+                    if (bg != null && field(bar, "mBackgroundPrimaryColor") != bg) call(bar, "setBackgroundPrimaryColor", bg)
+                    if (disabled != null && field(bar, "mBackgroundPrimaryDisableColor") != disabled) {
+                        call(bar, "setBackgroundPrimaryDisableColor", disabled)
+                    }
+                }
+            }
+            syncNow(force = true)
         }
 
         private fun colorRes(context: Context, name: String, fallback: Int): Int {
@@ -1359,9 +1383,12 @@ internal class ControlCenterTileLayoutHook(
             return measured
         }
 
-        fun syncNow() {
+        fun syncNow(force: Boolean = false) {
             val root = mediaRoot.get() ?: return
             if (!settings.enabled || !hasMediaProgress(root)) return
+            val now = android.os.SystemClock.uptimeMillis()
+            if (!force && lastRefresh >= 0 && now - lastRefresh < 100L) return
+            lastRefresh = now
             val empty = mediaEmpty(root)
             if (empty) cachedState = null
             else readMediaProgress(root)?.let { cachedState = it }
@@ -1370,21 +1397,21 @@ internal class ControlCenterTileLayoutHook(
             if (bar != null) {
                 val hasDuration = !empty && state.third > 0L
                 if (bar.isEnabled != hasDuration) bar.isEnabled = hasDuration
-                applySeekBarColors(bar, hasDuration)
+                if (lastActive != hasDuration) {
+                    applySeekBarColors(bar, hasDuration)
+                    lastActive = hasDuration
+                }
                 val maxVal = bar.max.coerceAtLeast(1)
                 val nextProgress = if (hasDuration) (state.first * maxVal).roundToInt().coerceIn(0, maxVal) else 0
                 if (bar.progress != nextProgress) bar.progress = nextProgress
-                nativeElapsed?.let { applyMediaTime(it, state.second) }
-                nativeTotal?.let { applyMediaTime(it, state.third) }
-                val container = nativeContainer
-                if (container != null && width > 0 && height > 0) {
-                    container.measure(
-                        MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-                        MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
-                    )
-                    container.layout(0, 0, width, height)
+                if (lastElapsed != state.second / 1000L) {
+                    nativeElapsed?.let { applyMediaTime(it, state.second) }
+                    lastElapsed = state.second / 1000L
                 }
-                container?.invalidate()
+                if (lastTotal != state.third / 1000L) {
+                    nativeTotal?.let { applyMediaTime(it, state.third) }
+                    lastTotal = state.third / 1000L
+                }
             } else {
                 invalidate()
             }
@@ -1393,8 +1420,8 @@ internal class ControlCenterTileLayoutHook(
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
             removeCallbacks(ticker)
-            syncNow()
-            post(ticker)
+            syncNow(force = true)
+            postDelayed(ticker, 500L)
         }
 
         override fun onDetachedFromWindow() {
@@ -1407,12 +1434,10 @@ internal class ControlCenterTileLayoutHook(
             if (nativeContainer != null) return
             val root = mediaRoot.get() ?: return
             if (!settings.enabled || !hasMediaProgress(root)) return
-            if (mediaEmpty(root)) cachedState = null
-            else readMediaProgress(root)?.let { cachedState = it }
             val state = cachedState ?: Triple(0f, 0L, 0L)
             val barH = 4f * density
             val barTop = 1f * density
-            paint.color = 0x33ffffff
+            paint.color = 0x3d000000
             canvas.drawRoundRect(RectF(0f, barTop, width.toFloat(), barTop + barH), barH, barH, paint)
             paint.color = 0xe6ffffff.toInt()
             canvas.drawRoundRect(RectF(0f, barTop, width * state.first, barTop + barH), barH, barH, paint)
@@ -1454,24 +1479,7 @@ internal class ControlCenterTileLayoutHook(
         return if(id != 0) view.findViewById(id) else null
     }
 
-    private fun field(target: Any?, name: String): Any? = target?.let { findField(it.javaClass,name)?.get(it) }
     private fun set(target: Any, name: String, value: Any) { (findField(target.javaClass,name) ?: error("Missing $name")).set(target,value) }
-    private fun findField(clazz: Class<*>, name: String): Field? = generateSequence(clazz) { it.superclass }
-        .mapNotNull { runCatching { it.getDeclaredField(name).apply { isAccessible = true } }.getOrNull() }.firstOrNull()
-    private fun method(clazz: Class<*>, name: String, count: Int): Method? = generateSequence(clazz) { it.superclass }
-        .mapNotNull { type -> type.declaredMethods.firstOrNull { it.name == name && it.parameterCount == count } }.firstOrNull()?.apply { isAccessible = true }
-    private fun call(target: Any?, name: String, vararg args: Any): Any? {
-        target ?: return null
-        val m = generateSequence(target.javaClass) { it.superclass }.flatMap { it.declaredMethods.asSequence() }.firstOrNull { m ->
-            m.name == name && m.parameterCount == args.size && m.parameterTypes.zip(args).all { (type,arg) ->
-                type.isInstance(arg) ||
-                    (type == Int::class.javaPrimitiveType && arg is Int) ||
-                    (type == Long::class.javaPrimitiveType && arg is Long) ||
-                    (type == Boolean::class.javaPrimitiveType && arg is Boolean)
-            }
-        } ?: return null
-        return m.apply { isAccessible = true }.invoke(target,*args)
-    }
     companion object {
         private const val ADAPTER = "miui.systemui.controlcenter.panel.main.recyclerview.MainPanelAdapter"
         private const val DISTRIBUTOR = "miui.systemui.controlcenter.panel.main.MainPanelContentDistributor"

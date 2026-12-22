@@ -245,6 +245,15 @@ internal fun Modifier.drawAppGlassBackdrop(
     )
 }
 
+/** The sheet shell already clips the glass and draws its content in a separate sibling. */
+@Composable
+internal fun Modifier.mochiSheetGlass(backdrop: Backdrop, shape: Shape): Modifier {
+    val dark = MiuixTheme.colorScheme.surface.luminance() < .5f
+    val look = remember(dark) { LiquidLook(MochiGlassStyle.Thick, dark, null, adaptive = false) }
+    val frame = rememberLiquidFrameProvider(shape, look, effectiveAlpha = 1f, effectiveShadow = 0f)
+    return liquidNode(backdrop, backdrop, frame = frame, onAdapt = NoOpMochiAdapt)
+}
+
 /**
  * Mochi 0.3.0 exposes its renderer through Box-based components. Its draw node also
  * accepts Kyant's backdrop sources, so the same V27 Liquid Glass shader renders inside a modifier.
@@ -266,7 +275,6 @@ internal fun Modifier.mochiGlassBackdrop(
     extraBlurPercent: Int = 0,
 ): Modifier {
     val density = LocalDensity.current
-    val direction = LocalLayoutDirection.current
     val style = if (thick) MochiGlassStyle.Thick else MochiGlassStyle.Regular
     val effectiveShadow = shadow?.invoke()?.alpha ?: 0f
     val effectiveAlpha = alpha.coerceIn(0f, 1f)
@@ -282,38 +290,7 @@ internal fun Modifier.mochiGlassBackdrop(
         if (layerBlock == null && blurLayer == null) backdrop
         else MochiWrappedBackdrop(backdrop, layerBlock, blurLayer, extraBlurPercent)
     }
-    val frameProvider = remember(shape, density, direction, look, effectiveAlpha, effectiveShadow) {
-        var lastSize = Size.Unspecified
-        var lastScale = Float.NaN
-        var cachedFrame: LiquidFrame? = null
-        { size: Size, scale: Float ->
-            val cached = cachedFrame
-            if (cached != null && size == lastSize && scale == lastScale) {
-                cached
-            } else {
-                val radius = shape.mochiCornerRadiusPx(size, direction, density)
-                val halfWidth = size.width / scale / 2f
-                val halfHeight = size.height / scale / 2f
-                LiquidFrame(
-                    look = look,
-                    shapes = listOf(
-                        LiquidShape(
-                            cx = halfWidth, cy = halfHeight, hw = halfWidth, hh = halfHeight,
-                            r = (radius / scale).coerceIn(0f, minOf(halfWidth, halfHeight)),
-                            k = 0f, w0 = halfWidth * 2f, h0 = halfHeight * 2f,
-                        ),
-                    ),
-                    press = null,
-                    alpha = effectiveAlpha,
-                    shadow = effectiveShadow,
-                ).also {
-                    lastSize = size
-                    lastScale = scale
-                    cachedFrame = it
-                }
-            }
-        }
-    }
+    val frameProvider = rememberLiquidFrameProvider(shape, look, effectiveAlpha, effectiveShadow)
 
     val capture = if (exportedBackdrop != null && exportedLayer != null) Modifier.layerBackdrop(exportedBackdrop) else Modifier
     return this
@@ -408,4 +385,47 @@ internal fun Modifier.mochiGlassBackdrop(
         .drawWithContent {
             if (size.width >= 1f && size.height >= 1f) foreground.record { this@drawWithContent.drawContent() }
         }
+}
+
+@Composable
+private fun rememberLiquidFrameProvider(
+    shape: Shape,
+    look: LiquidLook,
+    effectiveAlpha: Float,
+    effectiveShadow: Float,
+): (Size, Float) -> LiquidFrame {
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    return remember(shape, density, direction, look, effectiveAlpha, effectiveShadow) {
+        var lastSize = Size.Unspecified
+        var lastScale = Float.NaN
+        var cachedFrame: LiquidFrame? = null
+        { size: Size, scale: Float ->
+            val cached = cachedFrame
+            if (cached != null && size == lastSize && scale == lastScale) {
+                cached
+            } else {
+                val radius = shape.mochiCornerRadiusPx(size, direction, density)
+                val halfWidth = size.width / scale / 2f
+                val halfHeight = size.height / scale / 2f
+                LiquidFrame(
+                    look = look,
+                    shapes = listOf(
+                        LiquidShape(
+                            cx = halfWidth, cy = halfHeight, hw = halfWidth, hh = halfHeight,
+                            r = (radius / scale).coerceIn(0f, minOf(halfWidth, halfHeight)),
+                            k = 0f, w0 = halfWidth * 2f, h0 = halfHeight * 2f,
+                        ),
+                    ),
+                    press = null,
+                    alpha = effectiveAlpha,
+                    shadow = effectiveShadow,
+                ).also {
+                    lastSize = size
+                    lastScale = scale
+                    cachedFrame = it
+                }
+            }
+        }
+    }
 }

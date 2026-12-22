@@ -66,7 +66,9 @@ private val MODULE_PRESET_IMAGE_KEYS = setOf(
 )
 
 private fun isExcludedFromModulePreset(key: String): Boolean =
-    key in MODULE_PRESET_IMAGE_KEYS || key.startsWith("custom_depth_wallpaper_")
+    key in MODULE_PRESET_IMAGE_KEYS ||
+        key.startsWith("custom_depth_wallpaper_") ||
+        key in DYNAMIC_WALLPAPER_PRESET_EXCLUDED_KEYS
 
 object ModulePresetCodec {
     data class ExportedFile(val name: String, val bytes: ByteArray)
@@ -164,6 +166,8 @@ object ModulePresetCodec {
                 completeLockscreenWidgetExtendedPreset(values)
                 completeLockscreenWidgetGlassPreset(values)
                 completeLockscreenWidgetBackgroundShapePreset(values)
+                completeDynamicWallpaperPortPreset(values)
+                completeVideoDepthPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
@@ -311,6 +315,8 @@ object ModulePresetCodec {
                 completeLockscreenWidgetExtendedPreset(values)
                 completeLockscreenWidgetGlassPreset(values)
                 completeLockscreenWidgetBackgroundShapePreset(values)
+                completeDynamicWallpaperPortPreset(values)
+                completeVideoDepthPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
@@ -463,6 +469,8 @@ object ModulePresetCodec {
                 completeLockscreenWidgetExtendedPreset(values)
                 completeLockscreenWidgetGlassPreset(values)
                 completeLockscreenWidgetBackgroundShapePreset(values)
+                completeDynamicWallpaperPortPreset(values)
+                completeVideoDepthPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
@@ -477,6 +485,7 @@ object ModulePresetCodec {
                 completeCameraShutterPreset(values)
             }
             val preserveMissingNavigation = groupName == REMOTE_PREFERENCE_GROUP
+            if (groupName == REMOTE_PREFERENCE_GROUP) context.featureVersions.constrainPreset(values)
             applyValues(context.getSharedPreferences(groupName, Context.MODE_PRIVATE), values, replace = true,
                 preserveMissingNavigation = preserveMissingNavigation)
             service?.getRemotePreferences(groupName)?.let {

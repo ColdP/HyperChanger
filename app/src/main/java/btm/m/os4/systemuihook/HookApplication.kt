@@ -7,9 +7,28 @@ import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
     internal val nativeBoseSupport by lazy { NativeBoseSupportStore(this) }
+    private val pendingVersions = MutableStateFlow<Map<RequiredVersion, AppVersion?>>(emptyMap())
+    internal val versionIssues = pendingVersions.asStateFlow()
+    internal val versionChecks = FeatureVersionChecks(
+        lookup = { it.installed(packageManager) },
+        report = { target, installed -> pendingVersions.update { it + (target to installed) } },
+    )
+
+    internal fun dismissVersionIssues() {
+        pendingVersions.value = emptyMap()
+    }
+
+    internal fun checkFeatureVersions() {
+        versionChecks.recheck(getSharedPreferences(REMOTE_PREFERENCE_GROUP, MODE_PRIVATE)) { key ->
+            runCatching {
+                service.value?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.edit()?.putBoolean(key, false)?.apply()
+            }.onFailure { ModuleLog.w("FeatureVersions", "Could not disable $key remotely", it) }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -80,6 +99,10 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
                 .onFailure { ModuleLog.w("ModuleSafety", "Could not sync safety settings", it) }
             runCatching { CustomDepthWallpaperSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("CustomDepthWallpaper", "Could not sync custom depth wallpaper settings", it) }
+            runCatching { VideoDepthSettingsStore(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("VideoDepth", "Could not sync video depth settings", it) }
+            runCatching { DynamicWallpaperPortSettingsStore(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("DynamicWallpaperPort", "Could not sync dynamic wallpaper port settings", it) }
             runCatching { HyperMusicCoverSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("HyperMusicCover", "Could not sync music settings", it) }
             runCatching { LockscreenCapsuleNotificationSettingsStore(this).syncRemote(service) }

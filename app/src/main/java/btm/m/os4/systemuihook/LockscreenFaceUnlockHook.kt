@@ -46,14 +46,16 @@ internal class LockscreenFaceUnlockHook(private val module: XposedModule) {
         UnlockIslandRuntime.getContext(loader)?.let(::initialize)
     }
 
+    fun isDiscoveryTarget(name: String): Boolean =
+        name.contains("FaceAuth") || name.endsWith("KeyguardUpdateMonitor") ||
+            name.endsWith("IslandIconViewHolder") || name.endsWith("KeyguardStateControllerImpl") ||
+            name.endsWith("MiuiKeyguardFaceUnlockView")
+
     fun onClassLoaded(clazz: Class<*>) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
         val prefs = preferences ?: return
         val loader = clazz.classLoader ?: return
-        val relevant = clazz.name.contains("FaceAuth") || clazz.name.endsWith("KeyguardUpdateMonitor") ||
-            clazz.name.endsWith("IslandIconViewHolder") || clazz.name.endsWith("KeyguardStateControllerImpl") ||
-            clazz.name.endsWith("MiuiKeyguardFaceUnlockView")
-        if (!relevant) return
+        if (!isDiscoveryTarget(clazz.name)) return
         synchronized(discoveredClasses) { if (!discoveredClasses.add(clazz)) return }
         if (prefs.getBoolean(KEY_DISABLE_FACE_UNLOCK_ICON, false) && clazz.name.endsWith("MiuiKeyguardFaceUnlockView")) ui.install(loader)
         if (prefs.getBoolean(KEY_FACE_UNLOCK_ISLAND, false)) {

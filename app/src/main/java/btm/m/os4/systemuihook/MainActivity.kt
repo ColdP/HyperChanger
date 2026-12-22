@@ -287,6 +287,11 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         lifecycleScope.launch { (application as HookApplication).nativeBoseSupport.refresh() }
     }
+
+    override fun onResume() {
+        super.onResume()
+        (application as HookApplication).checkFeatureVersions()
+    }
 }
 
 private enum class Tab { CATEGORY, SETTINGS }
@@ -371,7 +376,7 @@ private enum class PageId {
     SYSTEM_SETTINGS, SETTINGS_SOUND, SETTINGS_APP, SETTINGS_GOOGLE, SETTINGS_ENTRIES, SETTINGS_DEVICE_INFO,
     SYSTEM_FRAMEWORK, FRAMEWORK_FREEFORM, FRAMEWORK_VOLUME, FRAMEWORK_FEATURES, FRAMEWORK_SCREENSHOT,
     DEVICE_PROFILE,
-    DEVICE_PROFILE_PRESETS, DEVICE_PROFILE_CLOUD_PRESETS, CUSTOM_DEPTH_WALLPAPER, LOCKSCREEN_CLOCK_FONT_LIBRARY,
+    DEVICE_PROFILE_PRESETS, DEVICE_PROFILE_CLOUD_PRESETS, CUSTOM_DEPTH_WALLPAPER, DYNAMIC_WALLPAPER_LIBRARY, DYNAMIC_WALLPAPER_CLOUD, LOCKSCREEN_CLOCK_FONT_LIBRARY,
     SETTINGS_FLOATING_SEARCH_PARAMETERS, SETTINGS_APPEARANCE_HOME, SETTINGS_APPEARANCE_DEVICE, SETTINGS_ENTRY_LABELS, SETTINGS_ENTRY_ICONS, SETTINGS_ENTRY_APPEARANCE, THEME_AND_COLOR, TUTORIAL_DEVICE_CARD, ABOUT, LICENSE, LANGUAGE, DONATE, OPEN, CONTRIBUTORS,
     LEGAL_DISCLAIMER, LEGAL_PRIVACY, LEGAL_USER_AGREEMENT,
     SOFTWARE_UPDATE, UPDATE_LOG,
@@ -483,6 +488,8 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.LYRIC_LIBRARY,
     PageId.RASTER_WALLPAPER,
     PageId.CUSTOM_DEPTH_WALLPAPER,
+    PageId.DYNAMIC_WALLPAPER_LIBRARY,
+    PageId.DYNAMIC_WALLPAPER_CLOUD,
     PageId.LOCKSCREEN_CLOCK_FONT_LIBRARY -> R.drawable.hc_home_lockscreen
     PageId.SYSTEM_FRAMEWORK,
     PageId.FRAMEWORK_FREEFORM,
@@ -868,6 +875,9 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("锁屏快捷功能背景", "锁屏快捷功能背景", PageId.LOCKSCREEN_SHORTCUT_BACKGROUND, ui, ScopeApplication.AOD),
         entry("定时抬起亮屏", "定时抬起亮屏", PageId.LIFT_TO_WAKE_SCHEDULE, ui),
         entry("自定义景深壁纸", "自定义景深壁纸", PageId.CUSTOM_DEPTH_WALLPAPER, ui, ScopeApplication.AOD),
+        entry("video_depth_limit_title", "去除视频壁纸景深计算限制", PageId.LOCK_APPEARANCE, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER, ui),
+        entry("dyn_wp_library_title", "动态壁纸库", PageId.DYNAMIC_WALLPAPER_LIBRARY, ScopeApplication.WALLPAPER, ScopeApplication.THEME_MANAGER, ScopeApplication.AOD),
+        entry("dyn_wp_cloud_title", "云端壁纸", PageId.DYNAMIC_WALLPAPER_CLOUD, ScopeApplication.WALLPAPER, ScopeApplication.THEME_MANAGER, ScopeApplication.AOD),
         entry("lockscreen_clock_font_library", "时钟字体库", PageId.LOCKSCREEN_CLOCK_FONT_LIBRARY, ui, ScopeApplication.AOD),
         entry("我的设备与全部参数", "我的设备与全部参数", PageId.DEVICE_PROFILE, settings),
         entry("settingsEntryLabels", "自定义系统设置入口文案", PageId.SETTINGS_ENTRY_LABELS, settings),
@@ -986,6 +996,8 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.UNLOCK_ISLAND -> "解锁岛 指纹 人脸 动画 unlock island fingerprint face animation"
     PageId.LIFT_TO_WAKE_SCHEDULE -> "抬起亮屏 时间段 定时 raise lift wake schedule"
     PageId.CUSTOM_DEPTH_WALLPAPER -> "锁屏 景深 壁纸 depth wallpaper lockscreen"
+    PageId.DYNAMIC_WALLPAPER_LIBRARY -> "动态 壁纸 壁纸库 小米 18 Pro Max 浮光 光绘 移植 导入 全关键帧 dynamic live wallpaper library xiaomi 18 pro max sparkle light import"
+    PageId.DYNAMIC_WALLPAPER_CLOUD -> "云端 壁纸 动态 壁纸库 下载 镜像 小米 18 Pro Max 浮光 光绘 cloud dynamic live wallpaper download mirror github xiaomi 18 pro max"
     PageId.LOCKSCREEN_CLOCK_FONT_LIBRARY -> "锁屏 时钟 字体 字体库 导入 避让 三星 lockscreen clock font library custom import avoidance"
     PageId.RASTER_WALLPAPER -> "光栅 壁纸 倾斜 raster wallpaper tilt"
     PageId.SYSTEM_FRAMEWORK -> "系统框架 小窗 音量 截图 system framework floating window volume screenshot"
@@ -2628,6 +2640,7 @@ private fun Shell(
             onConfirm = onConfirmModulePresetReset,
         )
         RestartFailureDialog()
+        FeatureVersionNoticeDialog(context.applicationContext as HookApplication)
     }
     }
     }
@@ -2914,6 +2927,52 @@ private fun dismissDesktopVersionNotice(context: Context) {
 }
 
 @Composable
+private fun FeatureVersionNoticeDialog(app: HookApplication) {
+    val issues by app.versionIssues.collectAsStateWithLifecycle()
+    var lastSummary by remember { mutableStateOf("") }
+    val summary = issues.entries.joinToString("\n\n") { (target, installed) ->
+        val scope = target.scope
+        val current = installed?.toString() ?: tr("unknown_version", "未安装或无法读取版本")
+        tr("version_message", "%s 的当前版本尚未适配，无法开启此功能。\n当前版本：%s\n需要版本：%s")
+            .format(tr(scope.title, scope.title), current, target.version)
+    }
+    SideEffect { if (issues.isNotEmpty()) lastSummary = summary }
+    WindowDialog(
+        show = issues.isNotEmpty(),
+        title = tr("unsupported_version", "版本未适配"),
+        summary = summary.ifEmpty { lastSummary },
+        titleTextAlign = TextAlign.Start,
+        summaryTextAlign = TextAlign.Start,
+        onDismissRequest = app::dismissVersionIssues,
+    ) {
+        GlassDialogButton(
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColorsPrimary(),
+            onClick = app::dismissVersionIssues,
+        ) {
+            Text(tr("versionNoticeGotIt", "我知道了"))
+        }
+    }
+}
+
+// A service restore or an app update while paused can change an already visible switch.
+@Composable
+internal fun rememberVersionedSwitch(target: RequiredVersion): Boolean {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE) }
+    var enabled by remember(prefs, target) { mutableStateOf(prefs.getBoolean(target.key, false)) }
+    DisposableEffect(prefs, target) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == target.key) enabled = prefs.getBoolean(target.key, false)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        enabled = prefs.getBoolean(target.key, false)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return enabled
+}
+
+@Composable
 private fun DesktopVersionNoticeDialog(
     show: Boolean,
     onDismissRequest: () -> Unit,
@@ -3066,10 +3125,9 @@ private fun ScreenshotAndScreenRecordingPage(
     val service by HookApplication.service.collectAsState()
     var screenshotOptions by remember(context) { mutableStateOf(ScreenshotSettings.read(context)) }
     val os4100Store = remember(context) { Os4100PortSettingsStore(context) }
-    var os4100 by remember { mutableStateOf(os4100Store.settings) }
+    val recorderIsland = rememberVersionedSwitch(RequiredVersion.RECORDER)
     LaunchedEffect(service) {
         service?.let(os4100Store::syncRemote)
-        os4100 = os4100Store.settings
     }
     var showSavePathDialog by remember { mutableStateOf(false) }
     var pathDraft by remember(screenRecorder.savePath) { mutableStateOf(screenRecorder.savePath) }
@@ -3114,10 +3172,9 @@ private fun ScreenshotAndScreenRecordingPage(
                     SwitchPreference(
                         title = tr("屏幕录制上岛", "屏幕录制上岛"),
                         summary = tr("在旧版 OS4 上解锁 OS4.100 屏幕录制适配超级岛，并支持录制时隐藏超级岛", "在旧版 OS4 上解锁 OS4.100 屏幕录制适配超级岛，并支持录制时隐藏超级岛"),
-                        checked = os4100.screenRecorderIsland,
+                        checked = recorderIsland,
                         onCheckedChange = { value ->
                             os4100Store.update(service) { it.copy(screenRecorderIsland = value) }
-                            os4100 = os4100Store.settings
                         },
                     )
                     SwitchPreference(
@@ -7106,6 +7163,11 @@ private fun Detail(
         PageId.LOCK_WIDGETS,
         PageId.LOCK_BOTTOM_SHORTCUTS -> LockSectionPage(page, settings, lockscreenCapsuleSettings, update, openPage, back)
         PageId.CUSTOM_DEPTH_WALLPAPER -> CustomDepthWallpaperPage(back)
+        PageId.DYNAMIC_WALLPAPER_LIBRARY -> DynamicWallpaperLibraryPage(
+            onOpenCloud = { openPage(PageId.DYNAMIC_WALLPAPER_CLOUD) },
+            back = back,
+        )
+        PageId.DYNAMIC_WALLPAPER_CLOUD -> DynamicWallpaperCloudPage(back)
         PageId.LOCKSCREEN_CLOCK_FONT_LIBRARY -> LockscreenClockFontLibraryPage(back)
         PageId.LOCKSCREEN_MUSIC -> MusicLockscreenPage(settings, update, openPage, back)
         PageId.LOCKSCREEN_CAPSULE -> LockscreenCapsule(lockscreenCapsuleSettings, updateLockscreenCapsule, back)
@@ -11944,6 +12006,8 @@ private fun LockSectionPage(
     val clockHorizontalStore = remember(context) { LockscreenClockHorizontalSettingsStore(context) }
     val clockHorizontalService by HookApplication.service.collectAsStateWithLifecycle()
     var clockHorizontalEnabled by remember { mutableStateOf(clockHorizontalStore.enabled) }
+    val videoDepthStore = remember(context) { VideoDepthSettingsStore(context) }
+    var videoDepthEnabled by remember(videoDepthStore) { mutableStateOf(videoDepthStore.enabled) }
     val lockscreenNotificationOffsetStore = remember(context) {
         LockscreenNotificationBottomOffsetSettingsStore(context)
     }
@@ -11961,6 +12025,18 @@ private fun LockSectionPage(
     }
     val clockFontLibrary = remember(context) {
         LockscreenClockFontLibrary(context)
+    }
+    val dynWpStore = remember(context) {
+        DynamicWallpaperPortSettingsStore(context)
+    }
+    val dynWpLibrary = remember(context) {
+        DynamicWallpaperLibrary(context)
+    }
+    var dynWpSettings by remember {
+        mutableStateOf(dynWpStore.settings)
+    }
+    var dynWpTotalCount by remember {
+        mutableIntStateOf(dynWpLibrary.listPacks().sumOf { it.entries.size })
     }
     var clockCustomSettings by remember {
         mutableStateOf(clockCustomStore.settings)
@@ -11986,6 +12062,8 @@ private fun LockSectionPage(
         clockHorizontalService?.let {
             clockHorizontalStore.syncRemote(it)
             clockHorizontalEnabled = clockHorizontalStore.enabled
+            videoDepthStore.syncRemote(it)
+            videoDepthEnabled = videoDepthStore.enabled
             lockscreenNotificationOffsetStore.syncRemote(it)
             lockscreenNotificationOffsetSettings = lockscreenNotificationOffsetStore.settings
             lockscreenBottomStore.syncRemote(it)
@@ -11993,6 +12071,9 @@ private fun LockSectionPage(
             clockCustomStore.syncRemote(it)
             clockCustomSettings = clockCustomStore.settings
             clockFontCount = clockFontLibrary.list().size
+            dynWpStore.syncRemote(it)
+            dynWpSettings = dynWpStore.settings
+            dynWpTotalCount = dynWpLibrary.listPacks().sumOf { p -> p.entries.size }
             lockscreenWidgetExtStore.syncRemote(it)
             lockscreenWidgetExtSettings = lockscreenWidgetExtStore.settings
         }
@@ -12021,8 +12102,30 @@ private fun LockSectionPage(
     var showLockscreenTemplateLimitDialog by remember { mutableStateOf(false) }
     AppList(p, scroll, 28) {
         if (section == PageId.LOCK_APPEARANCE) item {
+            Group(tr("dyn_wp_section_title", "动态壁纸")) {
+                SharedViewArrowPreference(
+                    title = tr("dyn_wp_library_title", "动态壁纸库"),
+                    summary = if (dynWpSettings.enabled) {
+                        tr("dyn_wp_entry_summary_on_v2", "已启用 · 共 %d 款壁纸（支持云端下载与本地导入）").format(dynWpTotalCount)
+                    } else {
+                        tr("dyn_wp_entry_summary_off_v2", "支持云端下载 Xiaomi 18 Pro Max 等动态壁纸及本地导入")
+                    },
+                    onClick = { open(PageId.DYNAMIC_WALLPAPER_LIBRARY) },
+                )
+            }
+        }
+        if (section == PageId.LOCK_APPEARANCE) item {
             Group(tr("\u666f\u6df1", "\u666f\u6df1")) {
                 SwitchPreference(title = tr("\u53bb\u9664\u666f\u6df1\u9650\u5236", "\u53bb\u9664\u666f\u6df1\u9650\u5236"), checked = s.removeDepthImageLimit, onCheckedChange = { v -> update { it.copy(removeDepthImageLimit = v) } })
+                SwitchPreference(
+                    title = tr("video_depth_limit_title", "去除视频壁纸景深计算限制"),
+                    summary = tr("video_depth_limit_summary", "允许为预装视频、横屏视频和超过 6 秒的视频尝试计算景深。效果取决于设备和视频内容。"),
+                    checked = videoDepthEnabled,
+                    onCheckedChange = { enabled ->
+                        videoDepthStore.update(clockHorizontalService, enabled)
+                        videoDepthEnabled = enabled
+                    },
+                )
             }
         }
         if (section == PageId.LOCK_APPEARANCE) item {

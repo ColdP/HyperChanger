@@ -38,12 +38,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -57,15 +59,23 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -74,8 +84,10 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,7 +97,8 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.effects.blur as backdropBlur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
-import kotlin.math.roundToInt
+import kotlin.math.ceil
+import kotlinx.coroutines.flow.first
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.blur.ProgressiveBlur
@@ -111,6 +124,7 @@ import ui.feice.mochi.basic.MochiSheetScaffold
 import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.rememberMochiSheetState
+import ui.feice.mochi.effect.glass.GlassMotion
 import ui.feice.mochi.effect.glass.overlayBackdropSource
 import ui.feice.mochi.list.MochiListCard
 import ui.feice.mochi.list.MochiListColors
@@ -134,6 +148,8 @@ private val LocalAppSheetSolidFraction = staticCompositionLocalOf<() -> Float> {
 internal val LocalAppSheetBottomInset = staticCompositionLocalOf { 0.dp }
 private const val AppSheetRootRoute = "app.sheet.root"
 private const val AppSheetMenuRoute = "app.sheet.menu"
+private const val SheetMotionScale = .25f
+private const val SheetSolidThreshold = .995f
 
 internal object AppSheetSystemBars {
     private class Entry(val lightNavigationBars: Boolean)
@@ -169,24 +185,16 @@ internal fun AppMochiSheetContent(
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(16.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val bottomInset = LocalAppSheetBottomInset.current
-    if (bottomInset <= 0.dp) {
-        MochiSheetContent(
-            modifier = modifier,
+    // Keep the same scroll state and content when the IME changes the bottom inset.
+    MochiSheetContent(
+        modifier = modifier,
+        verticalArrangement = Arrangement.Top,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(bottom = LocalAppSheetBottomInset.current),
             verticalArrangement = verticalArrangement,
             content = content,
         )
-    } else {
-        MochiSheetContent(
-            modifier = modifier,
-            verticalArrangement = Arrangement.Top,
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(bottom = bottomInset),
-                verticalArrangement = verticalArrangement,
-                content = content,
-            )
-        }
     }
 }
 
@@ -206,15 +214,6 @@ internal fun AppMochiSheetScaffold(
             modifier = modifier,
             scrollState = scrollState,
             contentPadding = contentPadding.withSheetBottomInset(),
-            verticalArrangement = verticalArrangement,
-            content = content,
-        )
-    } else if (bottomInset <= 0.dp) {
-        MochiSheetScaffold(
-            header = header,
-            modifier = modifier,
-            scrollState = scrollState,
-            contentPadding = null,
             verticalArrangement = verticalArrangement,
             content = content,
         )
@@ -382,9 +381,25 @@ internal fun AppMochiSheet(
     val backdrop = if (!expandedOnly && isRuntimeShaderSupported()) {
         overlayBackdropSource()?.layer ?: LocalDialogBackdrop.current ?: LocalToolbarBackdrop.current
     } else null
-    val solidFraction: () -> Float = remember(sheet, backdrop, startsExpanded) {
+    val openingExpanded = remember(sheet, show, startsExpanded) { mutableStateOf(show && startsExpanded) }
+    LaunchedEffect(openingExpanded) {
+        if (!openingExpanded.value) return@LaunchedEffect
+        // A sheet presented directly at Large passes through Medium on its way in.
+        snapshotFlow {
+            sheet.dragging || (!sheet.top.isRunning && sheet.top.value < sheet.height - 1f)
+        }.first { it }
+        openingExpanded.value = false
+    }
+    val inMotion = remember(sheet) {
+        derivedStateOf {
+            sheet.dragging || sheet.top.isRunning || sheet.back.isRunning || sheet.predictingBack ||
+                (sheet.isVisible && sheet.top.value.isNaN())
+        }
+    }
+    SheetGlassMotionEffect(inMotion)
+    val solidFraction: () -> Float = remember(sheet, backdrop, openingExpanded) {
         {
-            if (backdrop == null || (startsExpanded && sheet.top.value.isNaN())) 1f
+            if (backdrop == null || openingExpanded.value) 1f
             else sheet.largeness.coerceIn(0f, 1f)
         }
     }
@@ -406,16 +421,12 @@ internal fun AppMochiSheet(
         } else {
             !colors.isDark
         }
-        val coversNavigationBar by remember(sheet, startsExpanded) {
+        val coversNavigationBar = remember(sheet, openingExpanded) {
             derivedStateOf {
-                sheet.isVisible && (sheet.largeness > .5f || (startsExpanded && sheet.top.value.isNaN()))
+                sheet.isVisible && (openingExpanded.value || sheet.largeness > .5f)
             }
         }
-        DisposableEffect(coversNavigationBar, sheetHasLightSurface) {
-            if (!coversNavigationBar) return@DisposableEffect onDispose {}
-            val token = AppSheetSystemBars.push(sheetHasLightSurface)
-            onDispose { AppSheetSystemBars.remove(token) }
-        }
+        SheetSystemBarOverlayEffect(coversNavigationBar, sheetHasLightSurface)
         MochiSheet(
             state = sheet,
             color = if (backdrop == null) background else Color.Transparent,
@@ -437,34 +448,12 @@ internal fun AppMochiSheet(
             val overlayDensity = LocalDensity.current
             val reclaimableNavPx = (navInsets.getBottom(overlayDensity) - imeInsets.getBottom(overlayDensity))
                 .coerceAtLeast(0)
-            val immersiveBottom by remember(sheet, startsExpanded) {
-                derivedStateOf {
-                    sheet.largeness > .5f || (startsExpanded && sheet.isVisible && sheet.top.value.isNaN())
-                }
-            }
-            val bottomInsetDp = if (extendContentBehindNavigationBar && immersiveBottom) {
-                with(contentDensity) { reclaimableNavPx.toDp() }
-            } else {
-                0.dp
-            }
-            // Mochi 0.3.0 applies bottom navigation bar padding to its inner Column even in Large detent;
-            // reclaim that bottom band when expanded so scrollable content extends behind the nav bar.
+            // Reclaim the same inset at both detents. Only system insets change the content layout.
+            val extraBottom = if (extendContentBehindNavigationBar) reclaimableNavPx else 0
+            val bottomInsetDp = with(contentDensity) { extraBottom.toDp() }
             Box(
                 modifier = Modifier
                     .layout { measurable, constraints ->
-                        if (!extendContentBehindNavigationBar) {
-                            val placeable = measurable.measure(constraints)
-                            return@layout layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-                        }
-                        val navPx = navInsets.getBottom(this)
-                        val imePx = imeInsets.getBottom(this)
-                        val reclaimable = (navPx - imePx).coerceAtLeast(0)
-                        val factor = if (startsExpanded && sheet.isVisible && sheet.top.value.isNaN()) {
-                            1f
-                        } else {
-                            sheet.largeness.coerceIn(0f, 1f)
-                        }
-                        val extraBottom = (reclaimable * factor).roundToInt()
                         val childConstraints = if (constraints.hasBoundedHeight && extraBottom > 0) {
                             constraints.copy(maxHeight = constraints.maxHeight + extraBottom)
                         } else {
@@ -490,6 +479,7 @@ internal fun AppMochiSheet(
                         surfaceHeight = surface.height,
                         corners = surface.corners,
                         solidFraction = solidFraction,
+                        inMotion = inMotion,
                         modifier = Modifier.matchParentSize(),
                     )
                 }
@@ -508,14 +498,116 @@ internal fun AppMochiSheet(
 }
 
 @Composable
+private fun SheetGlassMotionEffect(inMotion: State<Boolean>) {
+    val active = inMotion.value
+    DisposableEffect(active) {
+        if (!active) return@DisposableEffect onDispose {}
+        GlassMotion.begin()
+        onDispose { GlassMotion.end() }
+    }
+}
+
+@Composable
+private fun SheetSystemBarOverlayEffect(coversNavigationBar: State<Boolean>, lightSurface: Boolean) {
+    val active = coversNavigationBar.value
+    DisposableEffect(active, lightSurface) {
+        if (!active) return@DisposableEffect onDispose {}
+        val token = AppSheetSystemBars.push(lightSurface)
+        onDispose { AppSheetSystemBars.remove(token) }
+    }
+}
+
+// Round up to 32px buckets to reuse the same blur buffer across nearby drag positions.
+private fun motionBufferSize(px: Float): Int =
+    (ceil(px * SheetMotionScale).toInt() + 31) and 31.inv()
+
+@Composable
 private fun AppSheetMaterial(
     backdrop: Backdrop,
     background: Color,
     surfaceHeight: () -> Int,
     corners: () -> MochiScreenCorners,
     solidFraction: () -> Float,
+    inMotion: State<Boolean>,
     modifier: Modifier,
 ) {
+    // Keep the shader mounted after the first stop at Medium, but skip it while moving.
+    var mounted by remember { mutableStateOf(false) }
+    if (!mounted) {
+        LaunchedEffect(inMotion, solidFraction) {
+            snapshotFlow { !inMotion.value && solidFraction() < SheetSolidThreshold }.first { it }
+            mounted = true
+        }
+    }
+    val motionLayer = rememberGraphicsLayer()
+    val radius = with(LocalDensity.current) { 16.dp.toPx() * SheetMotionScale }
+    val blur = remember(radius) { BlurEffect(radius, radius, TileMode.Clamp) }
+    val coordinates = remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
+    val tint = background.copy(alpha = background.alpha * .48f)
+    val motionTint = background.copy(alpha = background.alpha * .65f)
+    Box(
+        modifier
+            .onGloballyPositioned { coordinates.value = it }
+            .drawWithContent {
+                val panelSize = Size(size.width, maxOf(size.height, surfaceHeight().toFloat()))
+                if (panelSize.minDimension < 1f) return@drawWithContent
+                val solid = solidFraction().coerceIn(0f, 1f)
+                if (solid >= SheetSolidThreshold) {
+                    drawRect(background, size = panelSize)
+                    return@drawWithContent
+                }
+                if (inMotion.value || !mounted) {
+                    val anchor = coordinates.value
+                    if (anchor == null || !anchor.isAttached) {
+                        drawRect(background, size = panelSize)
+                        return@drawWithContent
+                    }
+                    val buffer = IntSize(motionBufferSize(panelSize.width), motionBufferSize(panelSize.height))
+                    motionLayer.renderEffect = blur
+                    motionLayer.record(this, layoutDirection, buffer) {
+                        drawRect(background)
+                        scale(SheetMotionScale, pivot = Offset.Zero) {
+                            with(backdrop) { drawBackdrop(this@drawWithContent, anchor, null) }
+                        }
+                    }
+                    clipRect(0f, 0f, panelSize.width, panelSize.height) {
+                        scale(1f / SheetMotionScale, pivot = Offset.Zero) { drawLayer(motionLayer) }
+                        drawRect(motionTint, size = panelSize)
+                    }
+                } else {
+                    drawContent()
+                    drawRect(tint, size = panelSize)
+                }
+                if (solid > 0f) drawRect(background, alpha = solid, size = panelSize)
+            },
+    ) {
+        if (mounted) {
+            // Only resize the full-resolution glass at rest. The outer shell owns the moving clip.
+            val settled = remember { IntArray(2) }
+            Box(
+                Modifier.matchParentSize()
+                    .layout { measurable, constraints ->
+                        if (settled[0] == 0 || settled[1] == 0 ||
+                            (!inMotion.value && solidFraction() < SheetSolidThreshold)
+                        ) {
+                            settled[0] = constraints.maxWidth
+                            settled[1] = maxOf(surfaceHeight(), constraints.maxHeight)
+                        }
+                        val panel = measurable.measure(Constraints.fixed(settled[0], settled[1]))
+                        layout(constraints.maxWidth, constraints.maxHeight) { panel.place(0, 0) }
+                    }
+                    .then(sheetGlassModifier(backdrop, background, corners)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun sheetGlassModifier(
+    backdrop: Backdrop,
+    background: Color,
+    corners: () -> MochiScreenCorners,
+): Modifier {
     val shape = remember(corners) {
         fun corner(radius: MochiScreenCorners.() -> Float): CornerSize = object : CornerSize {
             override fun toPx(shapeSize: Size, density: Density): Float = corners().radius()
@@ -524,8 +616,8 @@ private fun AppSheetMaterial(
             corner { topLeft }, corner { topRight }, corner { bottomRight }, corner { bottomLeft },
         )
     }
-    val miuixBackdrop = LocalMiuixBackdrop.current
-    val glass = if (isHyperOsGlassEnabled()) {
+    if (usesMochiGlass()) return Modifier.mochiSheetGlass(backdrop, shape)
+    return if (isHyperOsGlassEnabled()) {
         val glassShape = remember(corners) {
             fun corner(radius: MochiScreenCorners.() -> Float): CornerSize = object : CornerSize {
                 override fun toPx(shapeSize: Size, density: Density): Float = corners().radius()
@@ -538,7 +630,7 @@ private fun AppSheetMaterial(
             )
         }
         Modifier.glassPanel(
-            backdrop = miuixBackdrop,
+            backdrop = LocalMiuixBackdrop.current,
             shape = glassShape,
             material = GlassPopupDefaults.material().translucentHyperGlass(),
             stroke = null,
@@ -550,7 +642,7 @@ private fun AppSheetMaterial(
         Modifier.drawAppGlassBackdrop(
             backdrop = backdrop,
             shape = { shape },
-            thick = !usesMochiGlass(),
+            useMochi = false,
             shadow = null,
             effects = {
                 vibrancy()
@@ -559,25 +651,6 @@ private fun AppSheetMaterial(
             },
         )
     }
-    val tint = background.copy(alpha = (background.alpha * (if (usesMochiGlass()) .28f else .48f)).coerceIn(0f, 1f))
-    Box(
-        modifier
-            .layout { measurable, constraints ->
-                // Match the visible shell, including the portion beyond the content's safe insets.
-                val height = surfaceHeight()
-                val panel = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
-                layout(constraints.maxWidth, constraints.maxHeight) { panel.place(0, 0) }
-            }
-            .drawWithContent {
-                val solid = solidFraction()
-                if (solid < 1f && size.minDimension > 0f) {
-                    drawContent()
-                    drawRect(tint)
-                }
-                if (solid > 0f) drawRect(background, alpha = solid)
-            }
-            .then(glass),
-    )
 }
 
 @Composable
