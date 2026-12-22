@@ -349,6 +349,10 @@ internal object HomeApkSolidifier {
                 assets["assets/hc_home/hyperchanger-launch-tilt"] = payload.toByteArray()
             }
         }
+        val customIcons = readHomeCustomIconSettings(local)
+        if (desktopAllowed && customIcons.disableSystemMask && customIcons.lastAppliedCount > 0) {
+            assets["assets/hc_home/$HOME_ICON_NO_CLIP_FLAG_NAME"] = "1\n".toByteArray()
+        }
         val configNames = assets.keys
             .filter { it.startsWith("assets/hc_home/") && it != SOLIDIFIED_MARKER_ASSET }
             .map { it.removePrefix("assets/hc_home/") }

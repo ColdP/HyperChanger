@@ -46,10 +46,13 @@ import kotlin.math.sin
 
 internal const val HOME_THEME_ICONS_PATH = "/data/system/theme/icons"
 internal const val HOME_THEME_ICONS_BACKUP_PATH = "/data/system/theme/icons.hc_backup"
+internal const val HOME_DEFAULT_ICON_FLAG_BACKUP_PATH = "/data/system/theme/.hc_is_default_icon_backup"
 internal const val HOME_CUSTOMIZED_ICONS_DIR = "/data/system/theme_magic/customized_icons"
 internal const val HOME_DEFAULT_THEME_ICONS_PATH = "/product/media/theme/default/icons"
 internal const val HOME_PROVISION_THEME_ICONS_PATH = "/product/media/theme/provision/icons"
 internal const val HOME_LAUNCHER_PACKAGE = "com.miui.home"
+private const val HOME_DEFAULT_ICON_SETTING_KEY = "is_default_icon"
+internal const val HOME_ICON_NO_CLIP_FLAG_NAME = "hyperchanger-icon-no-clip"
 
 private val ICON_PACK_INTENT_ACTIONS = listOf(
     "org.adw.launcher.THEMES",
@@ -949,6 +952,7 @@ internal object HomeCustomIconEngine {
             installThemeIconsArchive(
                 archiveFile = tempZip,
                 customizedIconsStageDir = tempCustomDir,
+                disableSystemMask = settings.disableSystemMask,
                 clearCache = settings.clearLauncherCache,
                 restartLauncher = settings.autoRestartLauncher,
             )
@@ -1010,6 +1014,8 @@ internal object HomeCustomIconEngine {
             append("done < \"\$CDIR/.hc_manifest\"; ")
             append("rm -rf \"\$CDIR/.hc_manifest\" \"\$CDIR/.hc_backup\"; ")
             append("fi; ")
+            appendRestoreDefaultIconFlag()
+            append("rm -f '/data/user/0/$HOME_LAUNCHER_PACKAGE/files/$HOME_ICON_NO_CLIP_FLAG_NAME' 2>/dev/null || true; ")
             if (clearCache) {
                 append("rm -rf /data/user/0/$HOME_LAUNCHER_PACKAGE/cache/* /data/user/0/$HOME_LAUNCHER_PACKAGE/code_cache/* /data/user_de/0/$HOME_LAUNCHER_PACKAGE/cache/* /data/user_de/0/$HOME_LAUNCHER_PACKAGE/code_cache/* 2>/dev/null || true; ")
             }
@@ -1075,9 +1081,21 @@ internal object HomeCustomIconEngine {
         return false
     }
 
+    private fun StringBuilder.appendRestoreDefaultIconFlag() {
+        append("if [ -f '$HOME_DEFAULT_ICON_FLAG_BACKUP_PATH' ]; then ")
+        append("ORIG_FLAG=\$(tr -d '\\r\\n' < '$HOME_DEFAULT_ICON_FLAG_BACKUP_PATH' 2>/dev/null || true); ")
+        append("case \"\$ORIG_FLAG\" in ''|*[!0-9]*) ")
+        append("settings delete global $HOME_DEFAULT_ICON_SETTING_KEY 2>/dev/null || true ;; ")
+        append("*) settings put global $HOME_DEFAULT_ICON_SETTING_KEY \"\$ORIG_FLAG\" 2>/dev/null || true ;; ")
+        append("esac; ")
+        append("rm -f '$HOME_DEFAULT_ICON_FLAG_BACKUP_PATH'; ")
+        append("fi; ")
+    }
+
     private fun installThemeIconsArchive(
         archiveFile: File,
         customizedIconsStageDir: File,
+        disableSystemMask: Boolean,
         clearCache: Boolean,
         restartLauncher: Boolean,
     ) {
@@ -1134,6 +1152,44 @@ internal object HomeCustomIconEngine {
             append("echo \"\$bn\" >> \"\$CDIR/.hc_manifest\"; ")
             append("done; ")
             append("fi; ")
+
+            // When removing the system mask for irregular/transparent icons:
+            // 1) Set Settings.Global["is_default_icon"] = 1 so com.miui.home skips round-corner
+            //    edge-color fill (fromImageWithRoundCornerFill) during launch/return animations.
+            // 2) Stage the launcher-readable flag that zeroes SurfaceFlinger icon-layer corner clipping.
+            if (disableSystemMask) {
+                append("if [ ! -f '$HOME_DEFAULT_ICON_FLAG_BACKUP_PATH' ]; then ")
+                append("ORIG_FLAG=\$(settings get global $HOME_DEFAULT_ICON_SETTING_KEY 2>/dev/null | tr -d '\\r\\n' || true); ")
+                append("printf '%s\\n' \"\${ORIG_FLAG:-null}\" > '$HOME_DEFAULT_ICON_FLAG_BACKUP_PATH' 2>/dev/null || true; ")
+                append("chmod 0644 '$HOME_DEFAULT_ICON_FLAG_BACKUP_PATH' 2>/dev/null || true; ")
+                append("fi; ")
+                append("settings put global $HOME_DEFAULT_ICON_SETTING_KEY 1 2>/dev/null || true; ")
+                append("LDATA='/data/user/0/$HOME_LAUNCHER_PACKAGE'; ")
+                append("if [ -d \"\$LDATA\" ]; then ")
+                append("LOWNER=\$(stat -c '%u:%g' \"\$LDATA\" 2>/dev/null || true); ")
+                append("LCTX=\$(ls -Zd \"\$LDATA\" 2>/dev/null || true); LCTX=\${LCTX%% *}; ")
+                append("LFILES=\"\$LDATA/files\"; ")
+                append("if [ ! -d \"\$LFILES\" ]; then ")
+                append("mkdir -p \"\$LFILES\" 2>/dev/null || true; ")
+                append("[ -n \"\$LOWNER\" ] && chown \"\$LOWNER\" \"\$LFILES\" 2>/dev/null || true; ")
+                append("chmod 700 \"\$LFILES\" 2>/dev/null || true; ")
+                append("case \"\$LCTX\" in *:*:*:*) chcon \"\$LCTX\" \"\$LFILES\" 2>/dev/null || true ;; esac; ")
+                append("fi; ")
+                append("LFLAG=\"\$LFILES/$HOME_ICON_NO_CLIP_FLAG_NAME\"; ")
+                append("LTMP=\$(mktemp \"\$LFILES/$HOME_ICON_NO_CLIP_FLAG_NAME.XXXXXX\" 2>/dev/null || true); ")
+                append("if [ -n \"\$LTMP\" ]; then ")
+                append("if printf '1\\n' > \"\$LTMP\" 2>/dev/null; then ")
+                append("[ -n \"\$LOWNER\" ] && chown \"\$LOWNER\" \"\$LTMP\" 2>/dev/null || true; ")
+                append("chmod 0600 \"\$LTMP\" 2>/dev/null || true; ")
+                append("case \"\$LCTX\" in *:*:*:*) chcon \"\$LCTX\" \"\$LTMP\" 2>/dev/null || true ;; esac; ")
+                append("mv -f \"\$LTMP\" \"\$LFLAG\" 2>/dev/null || rm -f \"\$LTMP\" 2>/dev/null || true; ")
+                append("else rm -f \"\$LTMP\" 2>/dev/null || true; fi; ")
+                append("fi; ")
+                append("fi; ")
+            } else {
+                appendRestoreDefaultIconFlag()
+                append("rm -f '/data/user/0/$HOME_LAUNCHER_PACKAGE/files/$HOME_ICON_NO_CLIP_FLAG_NAME' 2>/dev/null || true; ")
+            }
 
             if (clearCache) {
                 append("rm -rf /data/user/0/$HOME_LAUNCHER_PACKAGE/cache/* /data/user/0/$HOME_LAUNCHER_PACKAGE/code_cache/* /data/user_de/0/$HOME_LAUNCHER_PACKAGE/cache/* /data/user_de/0/$HOME_LAUNCHER_PACKAGE/code_cache/* 2>/dev/null || true; ")

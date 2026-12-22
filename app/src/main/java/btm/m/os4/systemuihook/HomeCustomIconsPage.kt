@@ -872,7 +872,7 @@ internal fun HomeCustomIconsPage(
                                 title = tr("home_custom_icons_disable_mask", "移除系统图标蒙版与边框"),
                                 summary = tr(
                                     "home_custom_icons_disable_mask_summary",
-                                    "去除系统自带的裁剪蒙版与底框，适合透明异形图标",
+                                    "去除系统裁剪蒙版、底框及启动/返回动画时的图标圆角裁切，适合透明异形图标（切回官方主题请点恢复默认图标）",
                                 ),
                                 checked = settings.disableSystemMask,
                                 onCheckedChange = { v -> update { it.copy(disableSystemMask = v) } },
