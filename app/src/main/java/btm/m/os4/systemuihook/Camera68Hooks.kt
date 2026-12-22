@@ -46,8 +46,13 @@ internal class Camera68Hooks(
         val capability = Class.forName("l9.g", false, loader)
         val pe = Class.forName("Pe.b", false, loader)
         hook(pe.getDeclaredMethod("Y"), "lcc-ui") { result, _, _ ->
-            if (enabled() && pref(CameraModuleConfig.KEY_LEICA_UI, true)) true else result
+            if (enabled() && pref(CameraModuleConfig.KEY_LEICA_UI, true) && !rearScreenLccHooks.isSuppressingLccLayout()) {
+                true
+            } else {
+                result
+            }
         }
+        rearScreenLccHooks.install(loader)
         hook(pe.getDeclaredMethod("O"), "model-compatibility") { result, _, _ ->
             if (modelBypass()) false else result
         }
@@ -296,7 +301,17 @@ internal class Camera68Hooks(
     private val livePhotoHooks = CameraLivePhotoHooks(module, {
         featuresEnabled() && modelBypass() && Build.DEVICE.equals("pandora", true)
     }, ::log)
-    private val legendaryHooks = CameraLegendaryHooks(module, ::featuresEnabled, ::log)
+    private val legendaryHooks = CameraLegendaryHooks(
+        module,
+        ::featuresEnabled,
+        { pref(CameraModuleConfig.KEY_LEICA_UI, true) },
+        ::log,
+    )
+    private val rearScreenLccHooks = CameraRearScreenLccHooks(
+        module,
+        { enabled() && pref(CameraModuleConfig.KEY_LEICA_UI, true) },
+        ::log,
+    )
     private val watermarkLeicaSlots = java.util.WeakHashMap<Any, Boolean>()
     private val watermarkSuffixMargins = java.util.WeakHashMap<Any, Float>()
     private val watermarkCatalog = CameraWatermarkCatalogHooks(module, { enabled() }, {
@@ -501,19 +516,64 @@ internal class Camera68Hooks(
             val item = state.invoke(null)
             !(item.javaClass.getMethod("N").invoke(item) as Boolean)
         }.getOrDefault(false)
+        // S(int) powers rear-screen (K2.b.a0()) & MVI zoom focal stops; T/V power classic toggle & rear-screen tap cycle.
+        optional("focal-S") {
+            hook(data.getDeclaredMethod("S", int), "focal-S") { result, _, args ->
+                val mode = args[0] as Int
+                if (rearCamera() && mode != 188) focalTable(mode)?.copyOf() ?: result else result
+            }
+        }
         for (name in listOf("T", "V")) optional("focal-$name") {
             hook(data.getDeclaredMethod(name, int, bool), "focal-$name") { result, _, args ->
-                if (rearCamera()) focalTable(args[0] as Int) ?: result else result
+                val mode = args[0] as Int
+                if (rearCamera() && mode != 188) focalTable(mode)?.copyOf() ?: result else result
+            }
+        }
+        // X(int, boolean, boolean, Float[]) powers Rear Screen zoom wheel (FragmentSecondScreenZoomPanel -> J9.x)
+        // and MVI zoom scale slider (vl.c). Preserve SuperMoon (args[1] == true).
+        optional("focal-X") {
+            hook(data.getDeclaredMethod("X", int, bool, bool, Array<Float>::class.java), "focal-X") { result, _, args ->
+                val mode = args[0] as Int
+                val isSuperMoon = args[1] == true
+                if (!rearCamera() || isSuperMoon || mode == 188) return@hook result
+                val table = focalTable(mode) ?: return@hook result
+                ArrayList<Float>(table.size).apply { table.forEach { add(it) } }
+            }
+        }
+        // MVI zoom focal-length provider (com.xiaomi.camera.features.zoom -> pl.c.c / pl.c.e).
+        optional("focal-mvi") {
+            val provider = Class.forName("pl.c", false, loader)
+            hook(provider.getDeclaredMethod("c", int, bool, bool), "focal-mvi-c") { result, _, args ->
+                val mode = args[0] as Int
+                val original = result as? FloatArray
+                if (!rearCamera() || mode == 188 || (original?.size ?: 0) < 2) result
+                else focalTable(mode)?.copyOf() ?: result
+            }
+            hook(provider.getDeclaredMethod("e", int, bool, bool, bool), "focal-mvi-e") { result, _, args ->
+                val mode = args[0] as Int
+                val isFront = args[1] == true
+                val original = result as? FloatArray
+                if (isFront || !rearCamera() || mode == 188 || (original?.size ?: 0) < 2) result
+                else focalTable(mode)?.copyOf() ?: result
             }
         }
         optional("focal-view") {
             val view = Class.forName("com.android.camera.ui.zoom.ZoomRatioToggleView", false, loader)
-            hook(view.getDeclaredMethod("u", FloatArray::class.java, bool, bool, bool), "focal-view") { result, obj, _ ->
-                if (rearCamera()) focalTable(view.getDeclaredField("q").apply { isAccessible = true }.getInt(obj)) ?: result else result
+            val modeField = view.getDeclaredField("q").apply { isAccessible = true }
+            val displayedField = view.getDeclaredField("R").apply { isAccessible = true }
+            hook(view.getDeclaredMethod("u", FloatArray::class.java, bool, bool, bool), "focal-view") { result, obj, args ->
+                // Respect suppressed / single-pill mode (args[2] == true on rear screen & recording)
+                // so a 5-button bar does not overflow the compact rear screen; args[0] already carries
+                // our focal table from data.i.V and tap-to-cycle reads data.i.V directly.
+                val suppressed = args[2] == true
+                val forceSingle = args[1] != true && args[3] == true
+                if (suppressed || forceSingle || !rearCamera()) return@hook result
+                val mode = modeField.getInt(obj)
+                if (mode == 188) result else focalTable(mode)?.copyOf() ?: result
             }
             hook(view.getDeclaredMethod("m", int, int, bool, bool), "focal-tap") { result, obj, args ->
                 if (!rearCamera() || focalTable(args[0] as Int) == null) result else {
-                    val displayed = view.getDeclaredField("R").apply { isAccessible = true }.get(obj) as? FloatArray
+                    val displayed = displayedField.get(obj) as? FloatArray
                     val index = args[1] as Int
                     val actualIndex = if (args[2] == true && displayed != null) displayed.lastIndex - index else index
                     displayed?.getOrNull(actualIndex) ?: result

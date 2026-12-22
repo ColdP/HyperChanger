@@ -3,6 +3,7 @@
 package btm.m.os4.systemuihook
 
 import android.app.Application
+import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.os.Build
 import io.github.libxposed.api.XposedInterface
@@ -13,6 +14,7 @@ import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.nio.ByteOrder
+import java.nio.file.Path
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.WeakHashMap
@@ -32,6 +34,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal class CameraLegendaryHooks(
     private val module: XposedModule,
     private val enabled: () -> Boolean,
+    private val leicaUi: () -> Boolean,
     private val log: (String) -> Unit,
 ) {
     private val installed = mutableSetOf<Method>()
@@ -456,9 +459,43 @@ internal class CameraLegendaryHooks(
             }
         }.onFailure { log("Legendary getPictureInfo hook unavailable: $it") }
 
+        // 6c. Expose simulated camera model name ("M9" / "M3" / "M10-R") through EffectController.r(Context, int)
+        //     so Leica watermarks (leica/89 vertical border & leica/88 bottom looks badge) and EXIF
+        //     XiaomiAuxiliaryInfo.filterName render LEICA M9 / LEICA M3 / LEICA M10-R automatically.
+        runCatching {
+            val getFilterName = effectController.getDeclaredMethod("r", Context::class.java, intType)
+            register(getFilterName, "legendary-watermark-filter-name") { chain ->
+                val filterId = (chain.getArg(1) as? Int) ?: return@register chain.proceed()
+                val label = CameraLegendaryWatermarkBadge.labelForFilterId(filterId)
+                    ?: if (legendaryEmulationActive && filterId == filterNoneId()) {
+                        CameraLegendaryWatermarkBadge.labelForSubMode(lastSelectedSubMode)
+                    } else null
+                label ?: chain.proceed()
+            }
+        }.onFailure { log("Legendary EffectController.r hook unavailable: $it") }
+
+        // 6d. Materialize `leica_looks_{m3,m9,m10-r,m10r}_{black,white}.webp` inside `watermarks/leica/88/`
+        //     before Camera resolves `@type_leica_looks` in `com.xiaomi.cam.watermark.a.w0(String)`.
+        runCatching {
+            val watermarkItem = Class.forName("com.xiaomi.cam.watermark.a", false, loader)
+            val folderField = watermarkItem.getField("a")
+            val applyFilterMethod = watermarkItem.getDeclaredMethod("w0", String::class.java)
+            register(applyFilterMethod, "legendary-watermark-badge-materialize") { chain ->
+                val filterArg = chain.getArg(0) as? String
+                if (!filterArg.isNullOrBlank()) {
+                    runCatching {
+                        val dir = (folderField.get(chain.thisObject) as? Path)?.toFile()
+                        if (dir != null) CameraLegendaryWatermarkBadge.materializeInLeica88(dir)
+                    }
+                }
+                chain.proceed()
+            }
+        }.onFailure { log("Legendary watermark badge hook unavailable: $it") }
+
         // 7. Stamp authentic Xiaomi 18 Legendary EXIF + Xiaomi MakerNote metadata on photos shot in
-        //    Legendary mode (0x100) so Gallery shows the "传奇一瞬" badge and opens MediaEditor's
-        //    LegendaryActivity cloud-enhancement screen with the exact per-shot M9/M3/M10-R mode.
+        //    Legendary mode (0x100) so Gallery shows the "徕卡一瞬" (Leica LCC UI on, MomentType=1)
+        //    or "传奇一瞬" (Leica LCC UI off, MomentType=0) badge and opens MediaEditor's
+        //    LegendaryActivity screen with the exact per-shot M9/M3/M10-R mode.
         installLegendaryExifHooks(
             loader = loader,
             hasNativeSupport = { hasNativeLegendarySupport(null) },
@@ -539,17 +576,18 @@ internal class CameraLegendaryHooks(
                     modeEnd == CameraLegendaryLutData.MODE_LEGENDARY
                 if (!isLegendary) return
 
+                // Gallery 5.4.3.12 (libapp_gallery.so 0x12c1348..0x12c17c4):
+                // MomentType=0 -> 0x439 (xiaomiEssential / "传奇一瞬") -> uses method_is_xm_legend_available.
+                // MomentType=1 -> 0x436 (essential / "徕卡一瞬") -> uses method_is_legend_available.
+                val targetMomentType = if (leicaUi()) 1 else 0
                 val existing = exifGetMakerNote.invoke(exifObj)
                 if (existing != null) {
                     val ver = (makerNoteGet.invoke(existing, "MomentVersion") as? String)?.toIntOrNull() ?: 0
                     val type = (makerNoteGet.invoke(existing, "MomentType") as? String)?.toIntOrNull() ?: -1
                     val sub = (makerNoteGet.invoke(existing, "MomentSubMode") as? String)?.toIntOrNull() ?: 0
-                    if (ver >= 2 && type == 0 && sub in 1..3) return
+                    if (ver >= 2 && type == targetMomentType && sub in 1..3) return
                 }
 
-                // Gallery 5.4.3.12 (libapp_gallery.so 0x12c1348..0x12c17c4):
-                // MomentType=0 -> 0x439 (xiaomiEssential / "传奇一瞬") -> uses method_is_xm_legend_available.
-                // MomentType=1 or V1 EXIF "legendmode" -> 0x436 (essential / "徕卡一瞬"), so omit "legendmode".
                 val effectiveTimeMs = if (captureTimeMs > 0L) captureTimeMs else parseExifDateTimeMs(exifObj)
                 val subMode = resolveSubMode(pictureInfo, effectiveTimeMs, exifObj).coerceIn(1, 3)
                 synchronized(exifSubModes) {
@@ -557,7 +595,7 @@ internal class CameraLegendaryHooks(
                 }
                 val makerNote = existing ?: makerNoteCtor.newInstance(null as ByteArray?)
                 makerNoteSet.invoke(makerNote, "MomentVersion", "2")
-                makerNoteSet.invoke(makerNote, "MomentType", "0")
+                makerNoteSet.invoke(makerNote, "MomentType", targetMomentType.toString())
                 makerNoteSet.invoke(makerNote, "MomentSubMode", subMode.toString())
                 makerNoteSet.invoke(makerNote, "MomentPro", "0")
 
@@ -570,7 +608,7 @@ internal class CameraLegendaryHooks(
                     val ifdMaps = exifIfdMapsField.get(exifObj) as? Array<MutableMap<String, Any>>
                     ifdMaps?.getOrNull(1)?.put("MakerNote", exifAttrCtor.newInstance(7, bytes.size, bytes))
                 }
-                log("Stamped Legendary EXIF (MomentVersion=2, MomentType=0, MomentSubMode=$subMode) at $source")
+                log("Stamped Legendary EXIF (MomentVersion=2, MomentType=$targetMomentType, MomentSubMode=$subMode) at $source")
             }.onFailure {
                 log("Legendary EXIF stamp skipped at $source: ${it.javaClass.simpleName}: ${it.message}")
             }

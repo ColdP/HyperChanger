@@ -158,6 +158,9 @@ public class LeicaUnlockHookRuntime extends XposedModule {
                 mediaEditorHooks.install(param.getDefaultClassLoader());
                 return;
             }
+            if (CameraModuleConfig.GALLERY_PACKAGE.equals(param.getPackageName())) {
+                mediaEditorHooks.installGalleryCapabilityCacheHook();
+            }
             if (pref(CameraModuleConfig.KEY_GALLERY_ALL_WATERMARKS, true)
                     || pref(CameraModuleConfig.KEY_GALLERY_PALETTE_UNLOCKED, false)) {
                 if (pref(CameraModuleConfig.KEY_GALLERY_ALL_WATERMARKS, true)) {
@@ -235,6 +238,10 @@ public class LeicaUnlockHookRuntime extends XposedModule {
                     mediaEditorHooks.install(classLoader);
                 }
                 return;
+            }
+            if (CameraModuleConfig.GALLERY_PACKAGE.equals(param.getPackageName())
+                    && btm.m.os4.systemuihook.OsCompatibility.areHooksAllowed()) {
+                mediaEditorHooks.installGalleryCapabilityCacheHook();
             }
             if (pref(CameraModuleConfig.KEY_GALLERY_ALL_WATERMARKS, true)
                     || pref(CameraModuleConfig.KEY_GALLERY_PALETTE_UNLOCKED, false)) {

@@ -2463,6 +2463,11 @@ public class WallpaperProbe {
                             new File(c.getFilesDir(), SRC_FILE).delete();
                             new File(c.getFilesDir(), "hyperchanger_hmc_next_card_mode").delete();
                             Xp.log(TAG + "art cleared");
+                            // No fade means there is no completion callback to perform the
+                            // normal final upload. Clear the OEM texture now, then retry once
+                            // after a keyguard surface transition has settled.
+                            reloadTexture();
+                            reloadTextureAfterTransition(msgSeq);
                         } else if (i.hasExtra("prekey") && !i.hasExtra("src")) {
                             applyKept(i.getStringExtra("prekey"), reload, fade);
                             return;
@@ -3201,6 +3206,7 @@ public class WallpaperProbe {
             startFade(from, to, null, trackChange ? sTrackFadeMs : sFadeMs);
         } else if (reload) reloadTexture();
         tellArtShown();
+        reloadTextureAfterTransition(sMsgSeq);
     }
 
     /**
@@ -3528,6 +3534,12 @@ public class WallpaperProbe {
             // What settles the pairing is the rest of that set: changeScrollWithScreen and g
             // kept their names across both builds, and those are what align the two lists.
             {"U", Boolean.FALSE},
+            // MiWallpaper 7.2.3-ALPHA-11201538's name, read off its bytecode: ImageEngineImpl.V(Z)
+            // checks f2700h and posts g1.b(this, z, 2) -> N(z), which runs W() (#preRender), draws,
+            // and defers O() (#finishRendering) by 1000ms when z is true. KeyguardImageEngineImpl's
+            // own CallBack.onRefresh(Z) calls V(Z). Must be skipped on multiDisplay (8.0.8-flip-q18),
+            // where V(Z) is unrelated surface work and Z(Z) is the frame request.
+            {"V", Boolean.FALSE},
             // 8.0.8-flip-q18's name, off its bytecode: ImageEngineImpl.Z(Z) opens on
             // `iget-boolean s:Z; if-eqz -> return; iget-object k:Handler; Handler.post(Runnable)`,
             // which is the same post-a-frame shape as T/U above with the fields renamed (that
@@ -3625,6 +3637,21 @@ public class WallpaperProbe {
             return;
         }
         reloadEngine(eng);
+    }
+
+    /**
+     * MiWallpaper can accept the first refresh request while its keyguard surface is between
+     * engines. A later lock/unlock used to be the only thing that asked again, leaving the old
+     * wallpaper behind during a cover toggle. Re-ask the current state after the surface has had
+     * a chance to settle. The message sequence prevents an older transition from winning.
+     */
+    private static void reloadTextureAfterTransition(final int msgSeq) {
+        Gen.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (msgSeq == sMsgSeq) reloadTexture();
+            }
+        }, 120L);
     }
 
     /**
@@ -3853,13 +3880,34 @@ public class WallpaperProbe {
      * by a second. So a run of frames wants true: with false every one of them pays for a new
      * context, and U() treats a new context as a new surface and re-uploads everything.
      */
+    /** Pending-surface setter on ImageEngineImpl: `u()` on 7.0.7, `v()` on 7.2.3. */
+    private static volatile String sPendingSetter = "u";
+
+    private static void armPendingSurface(Object eng) {
+        String name = sPendingSetter;
+        if (name == null) return;
+        try {
+            Xp.callMethod(eng, name);
+        } catch (Throwable t) {
+            if ("u".equals(name)) {
+                try {
+                    Xp.callMethod(eng, "v");
+                    sPendingSetter = "v";
+                    return;
+                } catch (Throwable t2) {
+                    sPendingSetter = null;
+                    Xp.w(TAG + "reload: u()/v() failed: " + t2);
+                    return;
+                }
+            }
+            sPendingSetter = null;
+            Xp.w(TAG + "reload: " + name + "() failed: " + t);
+        }
+    }
+
     private static void reloadEngine(Object eng, boolean keepAlive) {
         if (eng == null) return;
-        try {
-            Xp.callMethod(eng, "u");
-        } catch (Throwable t) {
-            Xp.w(TAG + "reload: u() failed: " + t);
-        }
+        armPendingSurface(eng);
         // Resolved, never assumed. On the multi-display build this flag is called `w`, and the
         // name `b` that it has on 7.0.7 belongs there to an int holding `which` - so writing `b`
         // blind is not a miss, it is a write onto the engine's own lock-or-desktop identity.
@@ -4062,13 +4110,14 @@ public class WallpaperProbe {
      * Whether an entry's boolean is the one that DEFERS the post-render teardown, read off that
      * build's own bytecode and never guessed.
      *
-     * Index-aligned with FRAME_REQUESTS. True only where the dex has been read: T and U hand
-     * their argument to the post-render step, where false runs finishRendering() on the spot -
-     * the EGL surface and context destroyed after the frame - and true defers it by a second.
-     * Z's boolean is a different question entirely (whether preRender re-reads the texture), and
-     * the T(Z,I) entry is a shape nobody has met yet, so neither of those is ever given ours.
+     * Index-aligned with FRAME_REQUESTS. True only where the dex has been read: T, U (7.0.7),
+     * and V (7.2.3) hand their argument to the post-render step, where false runs
+     * finishRendering() on the spot - the EGL surface and context destroyed after the frame -
+     * and true defers it by a second. Z's boolean is a different question entirely (whether
+     * preRender re-reads the texture), and the T(Z,I) entry is a shape nobody has met yet, so
+     * neither of those is ever given ours.
      */
-    private static final boolean[] FRAME_REQ_DEFERS_TEARDOWN = {true, true, false, false};
+    private static final boolean[] FRAME_REQ_DEFERS_TEARDOWN = {true, true, true, false, false};
 
     /** Tries the known frame requests, the one that answered last time first. */
     private static boolean frameRequest(Object eng, boolean keepAlive) {
@@ -4086,6 +4135,9 @@ public class WallpaperProbe {
 
     private static boolean callFrameRequest(Object eng, int entry, boolean keepAlive) {
         Object[] req = FRAME_REQUESTS[entry];
+        // On 8.0.8-flip-q18 (multiDisplay), ImageEngineImpl.V(Z) is 563 code units of surface work
+        // and NOT the frame request; Z(Z) is. Only try V(Z) on non-multiDisplay builds (7.2.3).
+        if (EngineNames.multiDisplay && "V".equals(req[0])) return false;
         Object[] args = new Object[req.length - 1];
         System.arraycopy(req, 1, args, 0, args.length);
         // The argument is the OEM's, not ours, everywhere its meaning has not been read out of

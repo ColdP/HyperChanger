@@ -31,6 +31,8 @@ internal class CameraWatermarkCatalogHooks(
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
                             runCatching { restorePackagedCatalog(chain.getArg(0) as File) }
                                 .onFailure { log("Watermark packaged catalog restore failed: $it") }
+                            runCatching { CameraLegendaryWatermarkBadge.materializeUnderWatermarksRoot(chain.getArg(0) as File) }
+                                .onFailure { log("Legendary watermark badge materialize failed: $it") }
                             runCatching { sync(chain.getArg(0) as File) }.onFailure { log("Watermark import sync failed: ${android.util.Log.getStackTraceString(it)}") }
                             chain.proceed()
                         }

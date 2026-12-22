@@ -259,7 +259,7 @@ internal object MediaEditorLegendaryContainer {
     /**
      * Encodes `com.miui.mediaeditor.legendary.meta.LegendMetaProto$M9Msg` in proto3 wire format.
      */
-    private fun buildM9MsgProtobuf(
+    internal fun buildM9MsgProtobuf(
         imgName: String,
         width: Int,
         height: Int,
