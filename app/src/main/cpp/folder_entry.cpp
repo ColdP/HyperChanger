@@ -173,6 +173,7 @@ void seed_solidified_assets_if_missing() {
             "hyperchanger-safety",
             "hyperdock-reveal-duration",
             "hyperchanger-launch-tilt",
+            "hyperchanger-icon-no-clip",
         };
     }
 

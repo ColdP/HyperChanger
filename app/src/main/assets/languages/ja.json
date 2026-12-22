@@ -3539,7 +3539,7 @@
   "home_custom_icons_contrast": "コントラスト",
   "home_custom_icons_corner_radius": "角丸の割合",
   "home_custom_icons_disable_mask": "システムのアイコンマスクと枠を除去",
-  "home_custom_icons_disable_mask_summary": "システム標準の切り抜きマスクと背景枠を取り除き、透過・異形アイコンに適した表示にします",
+  "home_custom_icons_disable_mask_summary": "システム標準の切り抜きマスク・背景枠と起動/復帰アニメーション時のアイコン角丸切り抜きを除去し、透過・異形アイコンに適した表示にします（標準アイコンへ戻す際は「システムデフォルトを復元」を使用してください）",
   "home_custom_icons_empty_cards": "カスタムアイコンを追加したアプリはまだありません",
   "home_custom_icons_empty_cards_hint": "上の「アプリを追加」から個別カードを作成し、画像のアップロードやアイコンパックからの選択ができます",
   "home_custom_icons_entry_summary": "個別アプリアイコンの変更やサードパーティ製アイコンパックの適用、豊富なレンダリング調整に対応",

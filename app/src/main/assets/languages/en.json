@@ -3539,7 +3539,7 @@
   "home_custom_icons_contrast": "Contrast",
   "home_custom_icons_corner_radius": "Corner Radius",
   "home_custom_icons_disable_mask": "Remove System Icon Mask & Frame",
-  "home_custom_icons_disable_mask_summary": "Strip system icon mask and frame assets for transparent or custom-shaped icons",
+  "home_custom_icons_disable_mask_summary": "Strip system icon mask, frame, and launch/return icon corner clipping for transparent or custom-shaped icons (use Restore Default Icons when switching back to stock icons)",
   "home_custom_icons_empty_cards": "No Custom App Icon Cards Yet",
   "home_custom_icons_empty_cards_hint": "Tap \"Add App\" above to create a dedicated card, upload images, or pick from an icon pack",
   "home_custom_icons_entry_summary": "Customize individual app icons or apply third-party icon packs with rich rendering options",

@@ -40,6 +40,7 @@ using TxSetSurfaceRotationFn = void *(*)(
     float center_off_x, float center_off_y,
     float layer_off_x, float layer_off_y, float layer_off_z,
     float cam_degree, float space_depth);
+using TxSetCornerRadiusFn = void *(*)(void *tx, const void *sp_sc, float corner_radius);
 using TxApplyFn = int (*)(void *tx, bool synchronous, bool one_way);
 
 using RefIncStrongFn = void (*)(const void *ref, const void *id);
@@ -48,6 +49,7 @@ using OnSfAnimStatusFn = void (*)(void *listener, int status, int anim_id);
 
 struct LaunchCurveConfig {
     bool enabled = false;
+    bool icon_no_clip = false;
     bool tilt_enabled = true;
     bool use_system_spring = false;
     float damping = 0.82f;
@@ -68,6 +70,7 @@ StopSfAnimFn g_orig_stop_sf = nullptr;
 TxCtorFn g_tx_ctor = nullptr;
 TxClearFn g_tx_clear = nullptr;
 TxSetSurfaceRotationFn g_tx_set_surface_rotation = nullptr;
+TxSetCornerRadiusFn g_tx_set_corner_radius = nullptr;
 TxApplyFn g_tx_apply = nullptr;
 
 RefIncStrongFn g_inc_strong = nullptr;
@@ -81,6 +84,7 @@ std::atomic<int64_t> g_last_cfg_check_ms{0};
 std::atomic<uint64_t> g_start_calls{0};
 std::atomic<uint64_t> g_hw_rewrites{0};
 std::atomic<uint64_t> g_tilt_takeovers{0};
+std::atomic<uint64_t> g_icon_noclip_rewrites{0};
 std::atomic<float> g_display_w{0.0f};
 std::atomic<float> g_display_h{0.0f};
 LaunchCurveConfig g_cfg{};
@@ -327,12 +331,24 @@ void *resolve_symbol(const MappedElfView &elf, const char *name) {
 void write_status_file(const char *state) {
     FILE *fp = std::fopen(kStatusPath, "w");
     if (fp == nullptr) return;
-    std::fprintf(fp, "%s start=%llu hw=%llu tilt=%llu\n",
+    std::fprintf(fp, "%s start=%llu hw=%llu tilt=%llu noclip=%llu\n",
                  state,
                  static_cast<unsigned long long>(g_start_calls.load(std::memory_order_relaxed)),
                  static_cast<unsigned long long>(g_hw_rewrites.load(std::memory_order_relaxed)),
-                 static_cast<unsigned long long>(g_tilt_takeovers.load(std::memory_order_relaxed)));
+                 static_cast<unsigned long long>(g_tilt_takeovers.load(std::memory_order_relaxed)),
+                 static_cast<unsigned long long>(g_icon_noclip_rewrites.load(std::memory_order_relaxed)));
     std::fclose(fp);
+}
+
+bool read_icon_no_clip_flag() {
+    char path[128];
+    std::snprintf(path, sizeof(path), "/data/user/%u/com.miui.home/files/hyperchanger-icon-no-clip",
+                  static_cast<unsigned>(getuid() / 100000));
+    FILE *fp = std::fopen(path, "r");
+    if (fp == nullptr) return false;
+    const int ch = std::fgetc(fp);
+    std::fclose(fp);
+    return ch == '1';
 }
 
 int64_t monotonic_ms() {
@@ -344,6 +360,7 @@ int64_t monotonic_ms() {
 LaunchCurveConfig load_curve_config_from_disk() {
     LaunchCurveConfig cfg{};
     if (!hc_native_features_allowed()) return cfg;
+    cfg.icon_no_clip = read_icon_no_clip_flag();
     FILE *fp = std::fopen(kConfigPath, "r");
     if (fp == nullptr) return cfg;
 
@@ -427,6 +444,7 @@ struct ParsedSfAnim {
     SpringProp alpha;
     SpringProp corner;
     bool has_valid_icon_dim = false;
+    bool icon_corners_zeroed = false;
     float valid_icon_width = 0.0f;
     float valid_icon_height = 0.0f;
     int tile_type = 0;
@@ -477,7 +495,36 @@ const uint8_t *rb_next(const uint8_t *node, const uint8_t *end_node) {
 }
 
 bool is_corner_key(std::string_view key) {
-    return key == "radius" || (key.size() >= 6 && key.substr(0, 6) == "corner");
+    return key.starts_with("corner") || key.starts_with("radius");
+}
+
+// Restricts corner-radius zeroing to 1x1 floating icon layers (animType == 1) so
+// app windows (animType == 2), widgets, and super icons keep native rounded corners.
+bool is_single_icon_layer(const ParsedSfAnim &anim) {
+    if (anim.anim_type != 1) return false;
+    float iw = 0.0f;
+    float ih = 0.0f;
+    if (anim.valid_icon_width > 1.0f && anim.valid_icon_height > 1.0f) {
+        iw = anim.valid_icon_width;
+        ih = anim.valid_icon_height;
+    } else if (anim.width.present && anim.height.present) {
+        iw = std::min(anim.width.start, anim.width.end);
+        ih = std::min(anim.height.start, anim.height.end);
+    } else {
+        return false;
+    }
+    const float min_dim = std::min(iw, ih);
+    const float max_dim = std::max(iw, ih);
+    float max_icon_dim = 320.0f;
+    if (anim.width.present && anim.height.present) {
+        const float full_w = std::max(anim.width.start, anim.width.end);
+        const float full_h = std::max(anim.height.start, anim.height.end);
+        const float short_side = std::min(full_w, full_h);
+        if (short_side >= 600.0f) {
+            max_icon_dim = std::clamp(short_side * 0.26f, 260.0f, 440.0f);
+        }
+    }
+    return min_dim >= 20.0f && max_dim <= max_icon_dim && max_dim <= min_dim * 1.25f;
 }
 
 // Verified offsets from device /system/lib64/libgui.so (writeToParcel @ 0x1d2cf0, setSpringAnimProperty @ 0x1d25c4):
@@ -485,7 +532,12 @@ bool is_corner_key(std::string_view key) {
 //   SfAnimationParams + 0x28: std::map<std::string, float> (begin=+0x28, end=+0x30, size=+0x38)
 //   SfAnimationParams + 0x40: animType (int32), +0x48: animId (int32)
 //   SpringAnimPropertySet + 0x10: start, +0x14: end, +0x18: minVisible, +0x1c: velocity, +0x20: damping, +0x24: response
-bool parse_and_rewrite_sf_animation_params(void *raw_params, const LaunchCurveConfig &cfg, ParsedSfAnim &out, bool rewrite_in_place) {
+bool parse_and_rewrite_sf_animation_params(
+    void *raw_params,
+    const LaunchCurveConfig &cfg,
+    ParsedSfAnim &out,
+    bool rewrite_curve,
+    bool zero_icon_corners) {
     if (raw_params == nullptr) return false;
     auto *base = static_cast<uint8_t *>(raw_params);
 
@@ -500,6 +552,8 @@ bool parse_and_rewrite_sf_animation_params(void *raw_params, const LaunchCurveCo
     if (node == nullptr || map_size == 0 || map_size > 64) return false;
 
     uint8_t *alpha_prop_ptr = nullptr;
+    uint8_t *corner_ptrs[16]{};
+    size_t corner_count = 0;
     uint32_t visited = 0;
     while (node != nullptr && node != end_node && visited < 64) {
         ++visited;
@@ -516,7 +570,11 @@ bool parse_and_rewrite_sf_animation_params(void *raw_params, const LaunchCurveCo
             std::memcpy(&sp.damping, prop_ptr + 0x20, sizeof(float));
             std::memcpy(&sp.response, prop_ptr + 0x24, sizeof(float));
 
-            if (rewrite_in_place) {
+            if (is_corner_key(key) && corner_count < 16) {
+                corner_ptrs[corner_count++] = prop_ptr;
+            }
+
+            if (rewrite_curve) {
                 if (!cfg.use_system_spring && key != "alpha") {
                     const float new_damping = cfg.damping;
                     const float new_response = cfg.response_sec;
@@ -529,12 +587,6 @@ bool parse_and_rewrite_sf_animation_params(void *raw_params, const LaunchCurveCo
                         std::memcpy(prop_ptr + 0x1c, &new_vel, sizeof(float));
                         sp.velocity = new_vel;
                     }
-                }
-                if (std::fabs(cfg.corner_scale - 1.0f) > 0.01f && is_corner_key(key)) {
-                    const float new_start = std::max(0.0f, sp.start * cfg.corner_scale);
-                    const float new_end = std::max(0.0f, sp.end * cfg.corner_scale);
-                    std::memcpy(prop_ptr + 0x10, &new_start, sizeof(float));
-                    std::memcpy(prop_ptr + 0x14, &new_end, sizeof(float));
                 }
             }
 
@@ -554,7 +606,7 @@ bool parse_and_rewrite_sf_animation_params(void *raw_params, const LaunchCurveCo
     // Restore clean native alpha spring timing (no artificial negative/overshoot alpha hacks),
     // since BOTH app (animType == 2) and icon (animType == 1) layers now share an identical
     // constant screen-space perspective depth and stay locked on the exact same 3D plane.
-    if (rewrite_in_place && alpha_prop_ptr != nullptr && out.width.present && !cfg.use_system_spring) {
+    if (rewrite_curve && alpha_prop_ptr != nullptr && out.width.present && !cfg.use_system_spring) {
         const float a_damp = cfg.damping;
         const float a_resp = std::min(cfg.response_sec * 0.65f, 0.24f);
         std::memcpy(alpha_prop_ptr + 0x20, &a_damp, sizeof(float));
@@ -584,6 +636,30 @@ bool parse_and_rewrite_sf_animation_params(void *raw_params, const LaunchCurveCo
                 }
             }
             fnode = rb_next(fnode, fend);
+        }
+    }
+
+    if (zero_icon_corners && corner_count > 0 && is_single_icon_layer(out)) {
+        constexpr float kZero = 0.0f;
+        for (size_t i = 0; i < corner_count; ++i) {
+            std::memcpy(corner_ptrs[i] + 0x10, &kZero, sizeof(float));
+            std::memcpy(corner_ptrs[i] + 0x14, &kZero, sizeof(float));
+            std::memcpy(corner_ptrs[i] + 0x1c, &kZero, sizeof(float));
+        }
+        out.corner.start = 0.0f;
+        out.corner.end = 0.0f;
+        out.corner.velocity = 0.0f;
+        out.icon_corners_zeroed = true;
+    } else if (rewrite_curve && std::fabs(cfg.corner_scale - 1.0f) > 0.01f) {
+        for (size_t i = 0; i < corner_count; ++i) {
+            float cur_start = 0.0f;
+            float cur_end = 0.0f;
+            std::memcpy(&cur_start, corner_ptrs[i] + 0x10, sizeof(float));
+            std::memcpy(&cur_end, corner_ptrs[i] + 0x14, sizeof(float));
+            const float new_start = std::max(0.0f, cur_start * cfg.corner_scale);
+            const float new_end = std::max(0.0f, cur_end * cfg.corner_scale);
+            std::memcpy(corner_ptrs[i] + 0x10, &new_start, sizeof(float));
+            std::memcpy(corner_ptrs[i] + 0x14, &new_end, sizeof(float));
         }
     }
 
@@ -879,7 +955,7 @@ void hooked_on_sf_anim_status(void *listener, int status, int anim_id) {
 void *hooked_start_sf_animation(void *tx, const void *sp_sc, const void *sp_params) {
     const uint64_t calls = g_start_calls.fetch_add(1, std::memory_order_relaxed) + 1;
     const LaunchCurveConfig cfg = read_curve_config();
-    if (!cfg.enabled || sp_sc == nullptr || sp_params == nullptr) {
+    if ((!cfg.enabled && !cfg.icon_no_clip) || sp_sc == nullptr || sp_params == nullptr) {
         return g_orig_start_sf(tx, sp_sc, sp_params);
     }
 
@@ -893,8 +969,18 @@ void *hooked_start_sf_animation(void *tx, const void *sp_sc, const void *sp_para
     // Always rewrite hardware SpringAnimPropertySet in-place so SurfaceFlinger executes
     // our custom spring curve at 120Hz with full native superellipse rounded corners and
     // native SFAnimationListener Start/End notifications.
-    const bool parsed_ok = parse_and_rewrite_sf_animation_params(raw_params, cfg, parsed, true);
-    if (!parsed_ok) {
+    const bool parsed_ok = parse_and_rewrite_sf_animation_params(
+        raw_params, cfg, parsed, cfg.enabled, cfg.icon_no_clip);
+    if (parsed.icon_corners_zeroed) {
+        const uint64_t noclip_hits = g_icon_noclip_rewrites.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (tx != nullptr && g_tx_set_corner_radius != nullptr) {
+            g_tx_set_corner_radius(tx, sp_sc, 0.0f);
+        }
+        if (!cfg.enabled && (noclip_hits <= 3 || (noclip_hits % 10) == 0)) {
+            write_status_file("active-noclip");
+        }
+    }
+    if (!cfg.enabled || !parsed_ok) {
         return g_orig_start_sf(tx, sp_sc, sp_params);
     }
 
@@ -1013,16 +1099,23 @@ void *hooked_start_sf_animation(void *tx, const void *sp_sc, const void *sp_para
 }
 
 void *hooked_adjust_sf_animation(void *tx, const void *sp_sc, const void *sp_params) {
-    if (sp_sc != nullptr) {
-        void *raw_sc = *static_cast<void *const *>(sp_sc);
+    void *raw_sc = (sp_sc != nullptr) ? *static_cast<void *const *>(sp_sc) : nullptr;
+    if (raw_sc != nullptr) {
         cancel_active_for(tx, raw_sc);
     }
     const LaunchCurveConfig cfg = read_curve_config();
-    if (cfg.enabled && sp_params != nullptr) {
+    if ((cfg.enabled || cfg.icon_no_clip) && sp_params != nullptr) {
         void *raw_params = *static_cast<void *const *>(sp_params);
         if (raw_params != nullptr) {
             ParsedSfAnim dummy{};
-            parse_and_rewrite_sf_animation_params(raw_params, cfg, dummy, true);
+            parse_and_rewrite_sf_animation_params(
+                raw_params, cfg, dummy, cfg.enabled, cfg.icon_no_clip);
+            if (dummy.icon_corners_zeroed) {
+                g_icon_noclip_rewrites.fetch_add(1, std::memory_order_relaxed);
+                if (tx != nullptr && raw_sc != nullptr && g_tx_set_corner_radius != nullptr) {
+                    g_tx_set_corner_radius(tx, sp_sc, 0.0f);
+                }
+            }
         }
     }
     return g_orig_adjust_sf(tx, sp_sc, sp_params);
@@ -1069,6 +1162,8 @@ bool try_hook_libgui(HookFn hook_func) {
         "_ZN7android21SurfaceComposerClient11Transaction5clearEv"));
     g_tx_set_surface_rotation = reinterpret_cast<TxSetSurfaceRotationFn>(resolve_symbol(gui_elf,
         "_ZN7android21SurfaceComposerClient11Transaction18setSurfaceRotationERKNS_2spINS_14SurfaceControlEEEffffffffff"));
+    g_tx_set_corner_radius = reinterpret_cast<TxSetCornerRadiusFn>(resolve_symbol(gui_elf,
+        "_ZN7android21SurfaceComposerClient11Transaction15setCornerRadiusERKNS_2spINS_14SurfaceControlEEEf"));
     g_tx_apply = reinterpret_cast<TxApplyFn>(resolve_symbol(gui_elf,
         "_ZN7android21SurfaceComposerClient11Transaction5applyEbb"));
 

@@ -18,6 +18,7 @@ public final class HomeSolidifierEntry {
     private static final String[] CONFIG_FILES = {
         "hyperpatch.bin",
         "hyperchanger-launch-tilt",
+        "hyperchanger-icon-no-clip",
         "hyperdock-reveal-duration",
         "hyperchanger-safety"
     };
