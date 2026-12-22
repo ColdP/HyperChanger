@@ -65,6 +65,8 @@ entry \name
 .endm
 icon home_icon_scale,     0x451c, 0x01ec, 0x1de8, 0x2c8
 icon home_icon_scale_338, 0xd51c, 0x0209, 0x1e28, 0x3c8
+// 8.01.03.1383 HyperTransform and DockGlassWidget allocation stubs.
+icon home_icon_scale_8_01_03_1383, 0xd51c, 0x0216, 0x1e38, 0x450
 
 .macro factor
     add w16, w16, #100
@@ -196,6 +198,7 @@ entry \name
 .endm
 menu_widget shortcut_static,     0x22b, 0x121c
 menu_widget shortcut_static_338, 0x24a, 0x921c
+menu_widget shortcut_static_8_01_03_1383, 0x259, 0x021c
 
 .macro menu_caller index
     adrp x16, home_menu_callers

@@ -264,6 +264,44 @@ inline constexpr auto kRelease338PaddingShape = [] {
     shape[8] = 0xfd467a20;
     return shape;
 }();
+// 8.01.03.1383. The background spill moved to FP-0x30. The three
+// isNoWordModel calls use the original (unshifted) offset layout again.
+inline constexpr auto kRelease8_01_03_1383GateShape = [] {
+    auto shape = kRelease338GateShape;
+    shape[9] = 0xf81d03a2;
+    return shape;
+}();
+inline constexpr auto kRelease8_01_03_1383StrategyShape = [] {
+    auto shape = kRelease338StrategyShape;
+    shape[34] = 0xf971fb60;
+    for (size_t i : {48, 56, 80, 93}) shape[i] = 0x9143e761;
+    for (size_t i : {49, 57, 94}) shape[i] = 0xf944c821;
+    for (size_t i : {62, 70}) shape[i] = 0x9143e764;
+    for (size_t i : {63, 71}) shape[i] = 0xf944c884;
+    shape[81] = 0xf944cc21;
+    return shape;
+}();
+inline constexpr auto kRelease8_01_03_1383GlassRadiusShape = [] {
+    auto shape = kRelease338GlassRadiusShape;
+    shape[8] = 0xf9567000;
+    shape[18] = 0x9143ff70;
+    shape[19] = 0xf943b210;
+    return shape;
+}();
+inline constexpr auto kRelease8_01_03_1383AdvancedRadiusShape = [] {
+    auto shape = kRelease338AdvancedRadiusShape;
+    shape[14] = 0xf9567000;
+    shape[24] = 0x9143ff70;
+    shape[25] = 0xf943a210;
+    return shape;
+}();
+// The non-Q18 path now uses FMOV #4.0. Both paths join at the LDP at index 8.
+inline constexpr std::array<uint32_t, 25> kRelease8_01_03_1383PaddingShape{
+    0xa9bf79fd, 0xaa0f03fd, 0x97fe8eba, 0x37200080, 0x91407b71, 0xfd436220,
+    0x14000002, 0x1e621000, 0xa9460740, 0x91004000, 0xeb00003f, 0x54000149,
+    0xf9003340, 0xd1003c00, 0xd29c2b81, 0xf2a00061, 0xf81ff001, 0xfc007000,
+    0xaa1d03ef, 0xa8c179fd, 0xd65f03c0, 0x3c9f0de0, 0x9455ff4e, 0x3cc105e0, 0x17fffff9,
+};
 template<size_t N> inline bool matches(std::span<const uint32_t> code, const std::array<uint32_t,N> &shape) {
     if(code.size()<N) return false;
     for(size_t i=0;i<N;++i) {

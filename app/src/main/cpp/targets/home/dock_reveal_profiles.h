@@ -21,6 +21,7 @@ struct Profile {
     uintptr_t capture, icon, keyguard;
     uint32_t keyguard_call, icon_entry_word3, box_shift;
     std::array<uint32_t, kClassIdCount> cids;
+    bool local_graph = false;
 };
 // Application CIDs are verified individually from allocation stubs in each named
 // image; RenderBox subclass field offsets shifted by +0xc in 8.01.02.9239.
@@ -40,7 +41,11 @@ inline constexpr std::array kProfiles{
     Profile{"338", "4f1bdaed6e39b00ffb2dd5edd6583691",
         0x11b57c0, 0x17c6a0c, 0x70cc88, 0x941da048, 0xb84a7022, 12,
         {5973, 5971, 5966, 9662, 5839, 5881, 6018, 5983, 5991, 5989,
-         5949, 5908, 5953, 5865, 6143, 9975, 5735, 5755, 9988, 11490}},
+         5949, 5908, 5953, 5865, 6143, 9975, 5735, 5755, 9988, 11490}, true},
+    Profile{"8.01.03.1383", "4f1bdaedb6fbea5315d905125696fac3",
+        0x1253f58, 0x18ae678, 0x748e4c, 0x941e4a83, 0xb84a7022, 12,
+        {6138, 6136, 6131, 9899, 5994, 6037, 6188, 6150, 6159, 6157,
+         6114, 6065, 6118, 6021, 6314, 10217, 5886, 5906, 10230, 11750}, true},
 };
 struct EngineProfile {
     std::string_view build;

@@ -11,6 +11,7 @@
  * construction: any ambiguity returns nothing at all.
  */
 #pragma once
+#include "home_aot_fingerprint.h"
 #include "nativehook/arm64_decode.h"
 #include "nativehook/resolver.h"
 
@@ -163,6 +164,13 @@ inline std::vector<Match> functions(std::span<const CodeRange> ranges) {
                     break;
                 }
             }
+            // 8.01.03.1383 setTo returns early for the international assistant.
+            // Only this reviewed body may extend beyond that first RET. Keep
+            // the three boxed setter calls in the ordinary relation checks.
+            if (length == 40 && available >= 225 && range.words[start + 34] == 0x94000265 &&
+                range.words[start + 35] == 0x372000a0 &&
+                home_compatibility::fingerprint(range.words.subspan(start, 225), true) == 0x505e5762b4470e8eULL)
+                length = 225;
             if (length != 0) {
                 result.push_back({range.address + start * sizeof(uint32_t),
                     range.words.subspan(start, length)});
@@ -429,7 +437,16 @@ inline std::vector<ScaleCallback> scale_callbacks(const std::vector<Match> &all_
             0x8b1c8021, 0x94288e9f, 0xaa0003e1, 0xf85f03a0, 0xfc407001, 0xfc407020,
             0xf85f83a1, 0x97feab10, 0xaa1603e0, 0xaa1d03ef, 0xa8c179fd, 0xd65f03c0,
         };
-        if (std::ranges::equal(function.words, scale338) && targets.size() == 4
+        // 8.01.03.1383 has the same data flow with four relocated calls.
+        constexpr auto scale8_01_03_1383 = [](auto code) {
+            code[10] = 0x97e1082d;
+            code[15] = 0x97e10828;
+            code[19] = 0x97fbf690;
+            code[25] = 0x97fe8bd8;
+            return code;
+        }(scale338);
+        if ((std::ranges::equal(function.words, scale338) ||
+             std::ranges::equal(function.words, scale8_01_03_1383)) && targets.size() == 4
             && targets[0] == targets[1] && fields.size() == 3) {
             result.push_back({function, targets[0], {fields[0], fields[1]}});
             continue;

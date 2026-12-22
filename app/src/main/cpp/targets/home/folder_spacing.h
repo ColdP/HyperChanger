@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 
+#include "home_aot_fingerprint.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -313,6 +314,14 @@ inline bool matches_338(std::span<const uint32_t> code) {
     return true;
 }
 
+// 8.01.03.1383 has the short pair of exits but still writes the gap at +0x3f.
+// Check the entire function, including its two receiver stores and both epilogues.
+inline bool matches_8_01_03_1383(std::span<const uint32_t> code) {
+    if (code.size() < kFunctionWords || code[24] != 0xf803f01f ||
+        code[70] != 0xfc03f020) return false;
+    return home_compatibility::fingerprint(code.first(kFunctionWords), true) == 0x173bed5b20d05d51ULL;
+}
+
 struct SpacingLayout {
     size_t words;
     std::array<size_t, 2> returns;
@@ -320,6 +329,7 @@ struct SpacingLayout {
 };
 inline std::optional<SpacingLayout> identify_spacing(std::span<const uint32_t> code) {
     if (matches(code)) return SpacingLayout{kFunctionWords, kReturnIndices, false};
+    if (matches_8_01_03_1383(code)) return SpacingLayout{kFunctionWords, kReturnIndices, true};
     if (matches_338(code)) return SpacingLayout{kRelease9239FunctionWords, kRelease9239ReturnIndices, true};
     if (matches_9239(code)) return SpacingLayout{kRelease9239FunctionWords, kRelease9239ReturnIndices, false};
     return {};

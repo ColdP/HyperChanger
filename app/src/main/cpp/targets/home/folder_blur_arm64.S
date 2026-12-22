@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Dart AOT leaves for com.miui.home 8.01.02.9239 and 8.01.03.338 (libapp.so).
+// Dart AOT leaves for com.miui.home 8.01.02.9239, 8.01.03.338 and 8.01.03.1383 (libapp.so).
 .text
 
 .macro object offset, header
@@ -68,6 +68,7 @@ edge_entry \name
 
 grid_divider divider,     0, 0x01f0d21c
 grid_divider divider_338, 0, 0x020ee21c
+grid_divider divider_8_01_03_1383, 0, 0x021c921c
 
 // Each edge is an independent, tightly constrained sibling of the grid.
 // The stock GradientBlurWidget builds its own ClipRect and BackdropFilter.
@@ -112,7 +113,7 @@ grid_divider divider_338, 0, 0x020ee21c
     stp w10, w22, [x12, #40] // Explicit height, no vertical stretching.
 .endm
 
-.macro wrap_grid name, next, axis, rows, height, gradient, ignore, positioned, stack, width, dirpage, dirslot, page, slot, types, clippage, clipslot, rotated, fade, fadepage, fadeslot
+.macro wrap_grid name, next, axis, rows, height, gradient, ignore, positioned, stack, width, dirpage, dirslot, page, slot, types, clippage, clipslot, rotated, fade, fadepage, fadeslot, zero=0x18f8
 edge_entry \name
     edge_enabled \next, .Ledge_wrap_resume\@
     ldur w9, [x0, #0xb]
@@ -148,7 +149,7 @@ edge_entry \name
     ldr d20, [x27, #\width]
     pool 5, \dirpage, \dirslot
     pool 7, \page, \slot
-    ldr x8, [x27, #0x18f8] // Boxed zero.
+    ldr x8, [x27, #\zero] // Boxed zero.
     edge_strip 0, 0, \gradient, \ignore, \positioned
     edge_strip 160, 1, \gradient, \ignore, \positioned
     object 320, 0x0003e15c
@@ -217,6 +218,7 @@ edge_entry \name
 // Pool references mirror the native grid Stack, _buildGridEdge and gradient constructor.
 wrap_grid wrap, 1, 0x6eb8, 0x63, 0x5b, 0x01fe551c, 0x01efc21c, 0x01f3831c, 0x01e8f21c, 0x3b80, 0xa7, 0xbc8, 0x26, 0x8a0, 0x68e0, 0x1c, 0xb80, 0x01f1221c, 0x01ebb31c, 0xd, 0xb18
 wrap_grid wrap_338, 1, 0x6f80, 0x67, 0x5f, 0x021d351c, 0x020de21c, 0x0211a31c, 0x0206821c, 0x3bb0, 0xb2, 0xd00, 0x2b, 0xdf0, 0x6a18, 0x12, 0x880, 0x020f321c, 0x0209431c, 0x19, 0xec0
+wrap_grid wrap_8_01_03_1383, 1, 0x6f90, 0x67, 0x5f, 0x022b151c, 0x021b921c, 0x021f631c, 0x0213521c, 0x3bc0, 0xba, 0x518, 0x30, 0x80, 0x6a28, 0x14, 0xab8, 0x021ce21c, 0x0216331c, 0x1e, 0x6c0, 0x1908
 
 // Normalized local Y coordinates. Never replace the launcher's filter or child.
 edge_entry endpoints

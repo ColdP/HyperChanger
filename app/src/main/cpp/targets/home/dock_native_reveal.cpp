@@ -343,7 +343,7 @@ bool install(const Images &image) {
     dock_reveal_backdrop_vtable = image.engine + engine->backdrop_vtable;
     std::memcpy(dock_reveal_cids, profile.cids.data(), sizeof(dock_reveal_cids));
     dock_reveal_box_shift = profile.box_shift;
-    dock_reveal_local_graph = std::string_view(profile.version) == "338";
+    dock_reveal_local_graph = profile.local_graph;
     struct Target { uintptr_t address; void *replacement; void **continuation; };
     const std::array<Target, 6> targets{{
         {image.engine+engine->paint, reinterpret_cast<void *>(paint), reinterpret_cast<void **>(&original_paint)},

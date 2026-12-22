@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+#include "home_aot_fingerprint.h"
 #include "home_compatibility.h"
 #include "home_native_dock.h"
 
@@ -13,27 +14,16 @@ enum Site : size_t {
     Thumbnail, Anim, Stacked, Gesture, ThumbCall0, ThumbCall1, Background,
     Icon, Surface, Endpoints, Divider, Wrap, Count
 };
-inline uint32_t normalized(uint32_t w) {
-    if ((w >> 26) == 0x25) return 0x94000000;
-    const auto base = w & 0xffc003e0;
-    const auto op = w & 0xffc00000;
-    const auto rn = (w >> 5) & 31;
-    if (base == 0x91400360 || base == 0xf9400360 || base == 0xfd400360 ||
-        ((op == 0xf9400000 || op == 0xfd400000) && (rn <= 4 || rn == 16 || rn == 17)))
-        return w & 0xffc003ff;
-    return w;
-}
-inline uint64_t fingerprint(std::span<const uint32_t> words, bool exact) {
-    uint64_t h = 14695981039346656037ULL;
-    for (auto word : words) h = (h ^ (exact ? word : normalized(word))) * 1099511628211ULL;
-    return h;
-}
-enum class ObjectLayout { unknown, original, shifted };
+enum class ObjectLayout { unknown, original, shifted, r8_01_03_1383 };
 inline ObjectLayout object_layout(const std::array<uint8_t, 16> &id) {
     constexpr std::array<uint8_t, 16> original{
         0x4f,0x1b,0xda,0xed,0x01,0x1b,0xbe,0x71,0x56,0xbd,0xe6,0x44,0x9a,0x5e,0xfb,0x49};
     constexpr std::array<uint8_t, 16> shifted{
         0x4f,0x1b,0xda,0xed,0x6e,0x39,0xb0,0x0f,0xfb,0x2d,0xd5,0xed,0xd6,0x58,0x36,0x91};
+    // 8.01.03.1383, arm64-v8a libapp.so. Object headers and pool slots are image-specific.
+    constexpr std::array<uint8_t, 16> release8_01_03_1383{
+        0x4f,0x1b,0xda,0xed,0xb6,0xfb,0xea,0x53,0x15,0xd9,0x05,0x12,0x56,0x96,0xfa,0xc3};
+    if (id == release8_01_03_1383) return ObjectLayout::r8_01_03_1383;
     return id == original ? ObjectLayout::original :
         id == shifted ? ObjectLayout::shifted : ObjectLayout::unknown;
 }
@@ -75,12 +65,15 @@ struct Sites {
                     case 0xaa1d03ef:
                         record(Dark, 14, 2, {0x50375d5ab967bdbdULL});
                         record(Style, 20, 2, {0x4ce216d0f5d191a7ULL, 0x6de0a91dccde51a7ULL, 0xb8d921a781d711a7ULL});
-                        record(Icon, 20, 3, {0x823f804d6b3df337ULL, 0xb8199f24bc21d4d0ULL});
-                        record(Surface, 20, 3, {0xa7f80ecc70752fccULL, 0xbdc23e0bfbc602bfULL});
+                        record(Icon, 20, 3, {0x823f804d6b3df337ULL, 0xb8199f24bc21d4d0ULL,
+                            0xdfec774ba48d43e2ULL /* 8.01.03.1383 */});
+                        record(Surface, 20, 3, {0xa7f80ecc70752fccULL, 0xbdc23e0bfbc602bfULL,
+                            0x48ebf42f8e03f16bULL /* 8.01.03.1383 */});
                         break;
                     case 0xfc1d83a0:
                         record(Owner, 3, 18, {0x682489b5dfb68a70ULL, 0xf976765c2bef7d7bULL});
-                        record(Gesture, 3, 20, {0x345e4aba8623b1ceULL, 0x58c06177242571ceULL});
+                        record(Gesture, 3, 20, {0x345e4aba8623b1ceULL, 0x58c06177242571ceULL,
+                            0xe52d3e182f38f4a4ULL /* 8.01.03.1383 */});
                         break;
                     case 0xaa0003e1:
                         record(Window, 14, 8, {0xa68d8f090d1fd9c3ULL});
@@ -93,25 +86,31 @@ struct Sites {
                         record(Drag, 16, 14, {0xcd54821ea5185dbaULL});
                         break;
                     case 0xfc1583a0:
-                        record(Thumbnail, 13, 16, {0xbd7d899d9ea12112ULL, 0xff3bff365b04bd32ULL});
+                        record(Thumbnail, 13, 16, {0xbd7d899d9ea12112ULL, 0xff3bff365b04bd32ULL,
+                            0xf58b390f22db8df2ULL /* 8.01.03.1383 */});
                         break;
                     case 0xfc1e83a0:
-                        record(Anim, 12, 13, {0x6fb4cfd95a7d8a26ULL});
+                        record(Anim, 12, 13, {0x6fb4cfd95a7d8a26ULL,
+                            0x431364583851b05fULL /* 8.01.03.1383 */});
                         break;
                     case 0xfc1d03a0:
                         record(Stacked, 10, 11, {0xa1b384083aeb334ULL, 0x17e9bb3fb470755cULL});
                         break;
                     case 0x37200101:
-                        record(Background, 14, 11, {0x2d900dda3a584f1bULL, 0x702719852c258f1bULL, 0x7ec402bc9da5cf1bULL});
+                        record(Background, 14, 11, {0x2d900dda3a584f1bULL, 0x702719852c258f1bULL, 0x7ec402bc9da5cf1bULL,
+                            0x9b17a4f9adfc277fULL /* 8.01.03.1383 */});
                         break;
                     case 0xf85f83a1:
-                        record(Endpoints, 20, 12, {0x359805e8b4a16c0fULL, 0x93ede1cbc9d5c07bULL});
+                        record(Endpoints, 20, 12, {0x359805e8b4a16c0fULL, 0x93ede1cbc9d5c07bULL,
+                            0x8fe15a89b8535aeaULL /* 8.01.03.1383 */});
                         break;
                     case 0xb800b040:
-                        record(Divider, 20, 12, {0x5022ee0fef2f87fdULL, 0xd9b2279fd8cfb88eULL});
+                        record(Divider, 20, 12, {0x5022ee0fef2f87fdULL, 0xd9b2279fd8cfb88eULL,
+                            0xbe2ca85ee0671cbbULL /* 8.01.03.1383 */});
                         break;
                     case 0xb800b060:
-                        record(Wrap, 20, 12, {0xb577417055c1f15ULL, 0x16215d3b85ff6024ULL});
+                        record(Wrap, 20, 12, {0xb577417055c1f15ULL, 0x16215d3b85ff6024ULL,
+                            0xef51c896432d7c1eULL /* 8.01.03.1383 */});
                         break;
                 }
             } else {
@@ -121,9 +120,12 @@ struct Sites {
                         break;
                     case 0xf85f03a1:
                         record(Item1, 13, 9, {0x98ef26fcd620d696ULL});
-                        record(Item2, 13, 9, {0x1c84cb1f1b21642ULL, 0x1e3633355089f502ULL, 0x223bb33552ae2ae2ULL});
-                        record(Item3, 13, 9, {0x70a2331a69e91ff4ULL});
-                        record(Item4, 13, 9, {0x1885ac58452a7ff4ULL});
+                        record(Item2, 13, 9, {0x1c84cb1f1b21642ULL, 0x1e3633355089f502ULL, 0x223bb33552ae2ae2ULL,
+                            0xbdd04cb1b7f2e242ULL /* 8.01.03.1383 */});
+                        record(Item3, 13, 9, {0x70a2331a69e91ff4ULL,
+                            0x6ce0f5ccd9f3dff4ULL /* 8.01.03.1383 */});
+                        record(Item4, 13, 9, {0x1885ac58452a7ff4ULL,
+                            0x63a23318e23d9ff4ULL /* 8.01.03.1383 */});
                         record(Item5, 13, 9, {0xb85ac3b8d7efff4ULL, 0xd6a23319e7121ff4ULL});
                         break;
                     case 0xaa1603e0:
@@ -132,8 +134,10 @@ struct Sites {
                         record(Owner2, 11, 3, {0xb2d2d5bd5f5b76b5ULL});
                         break;
                     case 0xaa0003e5:
-                        record(ThumbCall0, 10, 8, {0x4f98b1bee6c29a3aULL});
-                        record(ThumbCall1, 10, 8, {0x747f4aaa8217343aULL});
+                        record(ThumbCall0, 10, 8, {0x4f98b1bee6c29a3aULL,
+                            0xa29b480113a48268ULL /* 8.01.03.1383 */});
+                        record(ThumbCall1, 10, 8, {0x747f4aaa8217343aULL,
+                            0xf5d1322c2d72a6e8ULL /* 8.01.03.1383 */});
                         break;
                 }
             }
@@ -159,11 +163,12 @@ struct Sites {
 
 // All of these branches must describe the same Dock. Record the material
 // family from its constructor and parameter writers, independently of RVAs.
-enum class DockFamily { legacy, r8583, r8593, r9239, r338, count };
+enum class DockFamily { legacy, r8583, r8593, r9239, r338, r8_01_03_1383, count };
 struct DockSites {
     Result support, capability, layout, offset, position;
     struct Material { Result strategy, glass, advanced, padding; };
     std::array<Material, static_cast<size_t>(DockFamily::count)> families{};
+    bool release8_01_03_1383 = false;
     bool shifted = false;
     bool shifted_offset = false;
     void collect(std::span<const uint32_t> code, uintptr_t base) {
@@ -171,8 +176,10 @@ struct DockSites {
         for (size_t i = 0; i < code.size(); ++i) {
             const auto at = code.subspan(i);
             const auto pc = base + 4 * i;
-            if (code[i] == kGateShape[0] && (matches(at, kGateShape) || matches(at, kRelease338GateShape))) {
-                shifted = at[2] == kRelease338GateShape[2];
+            if (code[i] == kGateShape[0] && (matches(at, kGateShape) ||
+                matches(at, kRelease338GateShape) || matches(at, kRelease8_01_03_1383GateShape))) {
+                release8_01_03_1383 = matches(at, kRelease8_01_03_1383GateShape);
+                shifted = !release8_01_03_1383 && at[2] == kRelease338GateShape[2];
                 capability.add(pc);
             }
             if (code[i] == kNewSupportShape[0] || code[i] == kNewerSupportShape[0] ||
@@ -208,12 +215,16 @@ struct DockSites {
                    kRelease9239AdvancedRadiusShape, kRelease9239PaddingShape);
             family(DockFamily::r338, kRelease338StrategyShape, kRelease338GlassRadiusShape,
                    kRelease338AdvancedRadiusShape, kRelease338PaddingShape);
+            family(DockFamily::r8_01_03_1383, kRelease8_01_03_1383StrategyShape,
+                   kRelease8_01_03_1383GlassRadiusShape, kRelease8_01_03_1383AdvancedRadiusShape,
+                   kRelease8_01_03_1383PaddingShape);
         }
     }
     Result family() const {
         Result selected;
         for (size_t i = 0; i < families.size(); ++i) {
             const auto &f = families[i];
+            if ((i == static_cast<size_t>(DockFamily::r8_01_03_1383)) != release8_01_03_1383) continue;
             if ((i == static_cast<size_t>(DockFamily::r338)) != shifted) continue;
             if (f.strategy.status == MatchStatus::missing || f.glass.status == MatchStatus::missing ||
                 f.advanced.status == MatchStatus::missing || f.padding.status == MatchStatus::missing) continue;
