@@ -121,11 +121,20 @@ internal fun HomeCustomIconsPage(
 
     var showAddAppDialog by remember { mutableStateOf(false) }
     var showPackSelectorDialog by remember { mutableStateOf(false) }
-    var packPickerTargetPkg by remember { mutableStateOf<String?>(null) }
-    var uploadTargetPkg by remember { mutableStateOf<String?>(null) }
+    var packPickerTargetKey by remember { mutableStateOf<String?>(null) }
+    var uploadTargetKey by remember { mutableStateOf<String?>(null) }
     var confirmRestore by remember { mutableStateOf(false) }
     var pendingDeleteApp by remember { mutableStateOf<HomeCustomAppIconEntry?>(null) }
-    var expandedOverridePkgs by remember { mutableStateOf(setOf<String>()) }
+    var expandedOverrideKeys by remember { mutableStateOf(setOf<String>()) }
+
+    val multiEntryPackages = remember(launchableApps, settings.apps) {
+        buildSet {
+            launchableApps.groupingBy { it.packageName }.eachCount()
+                .forEach { (pkg, count) -> if (count > 1) add(pkg) }
+            settings.apps.groupingBy { it.packageName }.eachCount()
+                .forEach { (pkg, count) -> if (count > 1) add(pkg) }
+        }
+    }
 
     // Keep state synchronized when returning from the Icon Pack Manager subpage.
     DisposableEffect(store) {
@@ -175,11 +184,11 @@ internal fun HomeCustomIconsPage(
         settings = store.update(service, transform)
     }
 
-    fun updateAppEntry(packageName: String, transform: (HomeCustomAppIconEntry) -> HomeCustomAppIconEntry) {
+    fun updateAppEntry(entryKey: String, transform: (HomeCustomAppIconEntry) -> HomeCustomAppIconEntry) {
         update { current ->
             current.copy(
                 apps = current.apps.map { entry ->
-                    if (entry.packageName == packageName) transform(entry) else entry
+                    if (entry.entryKey == entryKey) transform(entry) else entry
                 },
             )
         }
@@ -249,14 +258,14 @@ internal fun HomeCustomIconsPage(
     }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val targetPkg = uploadTargetPkg
-        uploadTargetPkg = null
-        if (uri == null || targetPkg.isNullOrBlank()) return@rememberLauncherForActivityResult
+        val targetKey = uploadTargetKey
+        uploadTargetKey = null
+        if (uri == null || targetKey.isNullOrBlank()) return@rememberLauncherForActivityResult
         scope.launch {
             busy = true
             try {
                 val asset = withContext(Dispatchers.IO) { store.importImage(uri) }
-                updateAppEntry(targetPkg) { entry ->
+                updateAppEntry(targetKey) { entry ->
                     entry.copy(
                         customImages = entry.customImages + asset,
                         selectionType = HomeIconSelectionType.CUSTOM_IMAGE,
@@ -534,30 +543,32 @@ internal fun HomeCustomIconsPage(
                             }
                         }
                     } else {
-                        items(settings.apps, key = { "card_${it.packageName}" }) { entry ->
+                        items(settings.apps, key = { "card_${it.entryKey}" }) { entry ->
+                            val entryKey = entry.entryKey
                             HomeCustomAppIconCard(
                                 entry = entry,
+                                showActivitySubtitle = entry.packageName in multiEntryPackages,
                                 settings = settings,
                                 store = store,
                                 catalog = activeCatalog,
                                 activePackIcon = activePackIcon,
                                 busy = busy,
-                                overrideExpanded = entry.packageName in expandedOverridePkgs,
+                                overrideExpanded = entryKey in expandedOverrideKeys,
                                 onToggleOverrideExpanded = {
-                                    expandedOverridePkgs = if (entry.packageName in expandedOverridePkgs) {
-                                        expandedOverridePkgs - entry.packageName
+                                    expandedOverrideKeys = if (entryKey in expandedOverrideKeys) {
+                                        expandedOverrideKeys - entryKey
                                     } else {
-                                        expandedOverridePkgs + entry.packageName
+                                        expandedOverrideKeys + entryKey
                                     }
                                 },
                                 onSelectSystem = {
-                                    updateAppEntry(entry.packageName) {
+                                    updateAppEntry(entryKey) {
                                         it.copy(selectionType = HomeIconSelectionType.SYSTEM)
                                     }
                                 },
                                 onSelectIconPack = { packPkg, matchedDrawable ->
                                     if (packPkg.isNotBlank() && matchedDrawable.isNotBlank()) {
-                                        updateAppEntry(entry.packageName) {
+                                        updateAppEntry(entryKey) {
                                             it.copy(
                                                 selectionType = HomeIconSelectionType.ICON_PACK,
                                                 selectedPackPackage = packPkg,
@@ -566,14 +577,14 @@ internal fun HomeCustomIconsPage(
                                             )
                                         }
                                     } else {
-                                        packPickerTargetPkg = entry.packageName
+                                        packPickerTargetKey = entryKey
                                     }
                                 },
                                 onBrowseIconPack = {
-                                    packPickerTargetPkg = entry.packageName
+                                    packPickerTargetKey = entryKey
                                 },
                                 onSelectCustomImage = { assetId ->
-                                    updateAppEntry(entry.packageName) {
+                                    updateAppEntry(entryKey) {
                                         it.copy(
                                             selectionType = HomeIconSelectionType.CUSTOM_IMAGE,
                                             selectedCustomImageId = assetId,
@@ -581,12 +592,12 @@ internal fun HomeCustomIconsPage(
                                     }
                                 },
                                 onAddCustomImage = {
-                                    uploadTargetPkg = entry.packageName
+                                    uploadTargetKey = entryKey
                                     imagePicker.launch(arrayOf("image/*"))
                                 },
                                 onDeleteCustomImage = { assetId ->
                                     store.deleteAsset(assetId)
-                                    updateAppEntry(entry.packageName) { current ->
+                                    updateAppEntry(entryKey) { current ->
                                         val remaining = current.customImages.filterNot { it.id == assetId }
                                         val wasSelected = current.selectionType == HomeIconSelectionType.CUSTOM_IMAGE &&
                                             current.selectedCustomImageId == assetId
@@ -610,7 +621,7 @@ internal fun HomeCustomIconsPage(
                                     }
                                 },
                                 onUpdateOverride = { transform ->
-                                    updateAppEntry(entry.packageName) {
+                                    updateAppEntry(entryKey) {
                                         it.copy(overrideParams = transform(it.overrideParams))
                                     }
                                 },
@@ -958,7 +969,7 @@ internal fun HomeCustomIconsPage(
         show = showAddAppDialog,
         apps = launchableApps,
         loaded = appsLoaded,
-        existingPackages = settings.apps.map { it.packageName }.toSet(),
+        existingEntryKeys = settings.apps.map { it.entryKey }.toSet(),
         onSelect = { app ->
             val matchedDrawable = if (settings.iconPackEnabled && activeCatalog != null) {
                 activeCatalog?.resolveDrawable(app.packageName, app.activityName, settings.preferActivityMatch).orEmpty()
@@ -975,7 +986,7 @@ internal fun HomeCustomIconsPage(
                 packAutoSelected = matchedDrawable.isNotBlank(),
             )
             update { current ->
-                if (current.apps.any { it.packageName == app.packageName }) current
+                if (current.apps.any { it.entryKey == app.entryKey }) current
                 else current.copy(apps = listOf(newEntry) + current.apps)
             }
             showAddAppDialog = false
@@ -983,17 +994,17 @@ internal fun HomeCustomIconsPage(
         onDismiss = { showAddAppDialog = false },
     )
 
-    val pickerEntry = settings.apps.firstOrNull { it.packageName == packPickerTargetPkg }
+    val pickerEntry = settings.apps.firstOrNull { it.entryKey == packPickerTargetKey }
     HomeIconPackDrawablePickerSheet(
-        show = packPickerTargetPkg != null,
+        show = packPickerTargetKey != null,
         installedPacks = installedPacks,
         initialPackPackage = pickerEntry?.selectedPackPackage?.ifBlank { settings.iconPackPackage }
             ?: settings.iconPackPackage,
         onSelectDrawable = { chosenPackPkg, drawableName ->
-            val targetPkg = packPickerTargetPkg
-            packPickerTargetPkg = null
-            if (!targetPkg.isNullOrBlank()) {
-                updateAppEntry(targetPkg) {
+            val targetKey = packPickerTargetKey
+            packPickerTargetKey = null
+            if (!targetKey.isNullOrBlank()) {
+                updateAppEntry(targetKey) {
                     it.copy(
                         selectionType = HomeIconSelectionType.ICON_PACK,
                         selectedPackPackage = chosenPackPkg,
@@ -1003,7 +1014,7 @@ internal fun HomeCustomIconsPage(
                 }
             }
         },
-        onDismiss = { packPickerTargetPkg = null },
+        onDismiss = { packPickerTargetKey = null },
     )
 
     WindowDialog(
@@ -1053,9 +1064,9 @@ internal fun HomeCustomIconsPage(
                 GlassDialogButton(
                     onClick = {
                         target.customImages.forEach { store.deleteAsset(it.id) }
-                        expandedOverridePkgs = expandedOverridePkgs - target.packageName
+                        expandedOverrideKeys = expandedOverrideKeys - target.entryKey
                         update { current ->
-                            current.copy(apps = current.apps.filterNot { it.packageName == target.packageName })
+                            current.copy(apps = current.apps.filterNot { it.entryKey == target.entryKey })
                         }
                         pendingDeleteApp = null
                     },
@@ -1169,6 +1180,7 @@ private fun HomeCustomIconsStatusCard(
 @Composable
 private fun HomeCustomAppIconCard(
     entry: HomeCustomAppIconEntry,
+    showActivitySubtitle: Boolean,
     settings: HomeCustomIconSettings,
     store: HomeCustomIconSettingsStore,
     catalog: IconPackCatalog?,
@@ -1199,9 +1211,9 @@ private fun HomeCustomAppIconCard(
         }
     }
 
-    val systemBitmap by produceState<Bitmap?>(null, entry.packageName) {
+    val systemBitmap by produceState<Bitmap?>(null, entry.packageName, entry.activityName) {
         value = withContext(Dispatchers.IO) {
-            HomeCustomIconEngine.loadAppSystemBitmap(context, entry.packageName, 144)
+            HomeCustomIconEngine.loadAppSystemBitmap(context, entry.packageName, 144, entry.activityName)
         }
     }
 
@@ -1257,9 +1269,19 @@ private fun HomeCustomAppIconCard(
         }
     }
 
-    val appTitle by produceState(entry.appLabel.ifBlank { entry.packageName }, entry.packageName, entry.appLabel) {
+    val appTitle by produceState(
+        entry.appLabel.ifBlank { entry.packageName },
+        entry.packageName,
+        entry.activityName,
+        entry.appLabel,
+    ) {
         value = withContext(Dispatchers.IO) {
-            HomeCustomIconEngine.resolveLocalizedAppLabel(context, entry.packageName, entry.appLabel)
+            HomeCustomIconEngine.resolveLocalizedAppLabel(
+                context = context,
+                packageName = entry.packageName,
+                fallback = entry.appLabel,
+                activityName = entry.activityName,
+            )
         }
     }
     val previewShape = remember { RoundedRectangle(14.dp, RoundedCornerStyle.Continuous) }
@@ -1303,7 +1325,11 @@ private fun HomeCustomAppIconCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = entry.packageName,
+                        text = if (showActivitySubtitle) {
+                            formatHomeIconEntrySubtitle(entry.packageName, entry.activityName)
+                        } else {
+                            entry.packageName
+                        },
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         maxLines = 1,
