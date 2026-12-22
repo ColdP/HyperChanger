@@ -104,6 +104,27 @@ internal data class HomeIconAppOverride(
     val backgroundColor: Int? = null,
 )
 
+internal fun normalizeActivityName(packageName: String, activityName: String): String {
+    val pkg = packageName.trim()
+    val act = activityName.trim()
+    return when {
+        act.isEmpty() -> ""
+        act.startsWith(".") && pkg.isNotEmpty() -> "$pkg$act"
+        else -> act
+    }
+}
+
+internal fun homeIconEntryKey(packageName: String, activityName: String): String {
+    val pkg = packageName.trim()
+    val act = normalizeActivityName(pkg, activityName)
+    return if (act.isNotEmpty()) "$pkg/$act" else pkg
+}
+
+internal fun formatHomeIconEntrySubtitle(packageName: String, activityName: String): String {
+    val shortActivity = activityName.substringAfterLast('.').trim()
+    return if (shortActivity.isNotEmpty()) "$packageName · $shortActivity" else packageName
+}
+
 internal data class HomeCustomAppIconEntry(
     val packageName: String,
     val activityName: String = "",
@@ -115,7 +136,10 @@ internal data class HomeCustomAppIconEntry(
     val packAutoSelected: Boolean = false,
     val customImages: List<HomeCustomIconAsset> = emptyList(),
     val overrideParams: HomeIconAppOverride = HomeIconAppOverride(),
-)
+) {
+    val entryKey: String
+        get() = homeIconEntryKey(packageName, activityName)
+}
 
 internal data class HomeCustomIconRenderParams(
     val outputSizePx: Int = 256,
@@ -288,10 +312,13 @@ internal fun decodeHomeCustomApps(raw: String?): List<HomeCustomAppIconEntry> {
     return runCatching {
         val array = JSONArray(raw)
         val result = ArrayList<HomeCustomAppIconEntry>(array.length())
+        val seenKeys = HashSet<String>(array.length())
         for (i in 0 until array.length()) {
             val obj = array.optJSONObject(i) ?: continue
             val pkg = obj.optString("packageName").trim()
             if (pkg.isEmpty()) continue
+            val activityName = normalizeActivityName(pkg, obj.optString("activityName"))
+            if (!seenKeys.add(homeIconEntryKey(pkg, activityName))) continue
             val imagesJson = obj.optJSONArray("customImages")
             val images = mutableListOf<HomeCustomIconAsset>()
             if (imagesJson != null) {
@@ -329,7 +356,7 @@ internal fun decodeHomeCustomApps(raw: String?): List<HomeCustomAppIconEntry> {
             }
             result += HomeCustomAppIconEntry(
                 packageName = pkg,
-                activityName = obj.optString("activityName"),
+                activityName = activityName,
                 appLabel = obj.optString("appLabel"),
                 selectionType = HomeIconSelectionType.fromId(obj.optString("selectionType")),
                 selectedCustomImageId = obj.optString("selectedCustomImageId"),

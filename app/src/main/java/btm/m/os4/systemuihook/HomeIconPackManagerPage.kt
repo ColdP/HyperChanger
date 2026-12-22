@@ -177,6 +177,12 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
         }
     }
 
+    val multiEntryPackages = remember(launchableApps) {
+        launchableApps.groupingBy { it.packageName }.eachCount()
+            .filterValues { it > 1 }
+            .keys
+    }
+
     val filteredItems = remember(filterMode, allItems, matchedItems, searchQuery) {
         val base = if (filterMode == 1) matchedItems else allItems
         val q = searchQuery.trim().lowercase(Locale.getDefault())
@@ -184,7 +190,8 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
         else base.filter { item ->
             item.drawableName.lowercase(Locale.getDefault()).contains(q) ||
                 item.matchedApp?.label?.lowercase(Locale.getDefault())?.contains(q) == true ||
-                item.matchedApp?.packageName?.lowercase(Locale.getDefault())?.contains(q) == true
+                item.matchedApp?.packageName?.lowercase(Locale.getDefault())?.contains(q) == true ||
+                item.matchedApp?.activityName?.lowercase(Locale.getDefault())?.contains(q) == true
         }
     }
 
@@ -236,11 +243,13 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
         val pack = viewingPack ?: return
         // Assign ONLY to this app's custom card without turning on global icon pack replacement.
         update { current ->
-            val exists = current.apps.any { it.packageName == app.packageName }
+            val exists = current.apps.any { it.entryKey == app.entryKey }
             val nextApps = if (exists) {
                 current.apps.map { entry ->
-                    if (entry.packageName == app.packageName) {
+                    if (entry.entryKey == app.entryKey) {
                         entry.copy(
+                            activityName = app.activityName,
+                            appLabel = app.label,
                             selectionType = HomeIconSelectionType.ICON_PACK,
                             selectedPackPackage = pack.packageName,
                             selectedPackDrawable = drawableName,
@@ -547,7 +556,10 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
                         }
                     }
                 } else {
-                    items(gridRows, key = { row -> row.joinToString("|") { it.drawableName } }) { rowItems ->
+                    items(
+                        gridRows,
+                        key = { row -> row.joinToString("|") { "${it.drawableName}#${it.matchedApp?.entryKey.orEmpty()}" } },
+                    ) { rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -609,6 +621,7 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
     IconPackDetailSheet(
         item = selectedItem,
         packPackage = viewingPackPkg,
+        multiEntryPackages = multiEntryPackages,
         renderParams = settings.renderParams,
         onDismiss = { selectedItem = null },
         onAssignMatched = { item ->
@@ -634,7 +647,7 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
         title = tr("home_custom_icons_assign_to_app_title", "选择要应用该图标的应用"),
         apps = launchableApps,
         loaded = appsLoaded,
-        existingPackages = emptySet(),
+        existingEntryKeys = emptySet(),
         onSelect = { app ->
             val drawable = assignTargetDrawable
             assignTargetDrawable = null
@@ -730,6 +743,7 @@ private fun IconPackGridCell(
 private fun IconPackDetailSheet(
     item: IconPackPreviewItem?,
     packPackage: String,
+    multiEntryPackages: Set<String>,
     renderParams: HomeCustomIconRenderParams,
     onDismiss: () -> Unit,
     onAssignMatched: (IconPackPreviewItem) -> Unit,
@@ -754,8 +768,17 @@ private fun IconPackDetailSheet(
         show = item != null,
         title = item?.matchedApp?.label ?: item?.drawableName,
         summary = item?.let { target ->
-            if (target.matchedApp != null) "${target.matchedApp.packageName} · ${target.drawableName}"
-            else target.drawableName
+            val matched = target.matchedApp
+            if (matched != null) {
+                val targetDesc = if (matched.packageName in multiEntryPackages) {
+                    formatHomeIconEntrySubtitle(matched.packageName, matched.activityName)
+                } else {
+                    matched.packageName
+                }
+                "$targetDesc · ${target.drawableName}"
+            } else {
+                target.drawableName
+            }
         },
         onDismissRequest = onDismiss,
     ) {
@@ -1028,7 +1051,7 @@ internal fun HomeCustomIconAddAppSheet(
     title: String = tr("home_custom_icons_add_app_title", "添加自定义应用"),
     apps: List<HomeLaunchableApp>,
     loaded: Boolean,
-    existingPackages: Set<String>,
+    existingEntryKeys: Set<String>,
     onSelect: (HomeLaunchableApp) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1036,13 +1059,20 @@ internal fun HomeCustomIconAddAppSheet(
     var query by remember(show) { mutableStateOf("") }
     var showSystem by remember(show) { mutableStateOf(true) }
 
-    val filtered = remember(apps, query, showSystem, existingPackages) {
+    val multiEntryPackages = remember(apps) {
+        apps.groupingBy { it.packageName }.eachCount()
+            .filterValues { it > 1 }
+            .keys
+    }
+
+    val filtered = remember(apps, query, showSystem, existingEntryKeys) {
         val q = query.trim().lowercase(Locale.getDefault())
         apps.filter { app ->
             if (!showSystem && app.isSystemApp) return@filter false
             if (q.isEmpty()) return@filter true
             app.label.lowercase(Locale.getDefault()).contains(q) ||
-                app.packageName.lowercase(Locale.getDefault()).contains(q)
+                app.packageName.lowercase(Locale.getDefault()).contains(q) ||
+                app.activityName.lowercase(Locale.getDefault()).contains(q)
         }
     }
 
@@ -1085,16 +1115,20 @@ internal fun HomeCustomIconAddAppSheet(
                 contentPadding = contentPadding,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(filtered, key = { it.packageName }) { app ->
-                    val alreadyAdded = app.packageName in existingPackages
-                    val appIcon by produceState<Bitmap?>(null, app.packageName) {
+                items(filtered, key = { it.entryKey }) { app ->
+                    val alreadyAdded = app.entryKey in existingEntryKeys
+                    val appIcon by produceState<Bitmap?>(null, app.packageName, app.activityName) {
                         value = withContext(Dispatchers.IO) {
-                            HomeCustomIconEngine.loadAppSystemBitmap(context, app.packageName, 96)
+                            HomeCustomIconEngine.loadAppSystemBitmap(context, app.packageName, 96, app.activityName)
                         }
                     }
                     HomeIconSheetRowItem(
                         title = app.label,
-                        summary = app.packageName,
+                        summary = if (app.packageName in multiEntryPackages) {
+                            formatHomeIconEntrySubtitle(app.packageName, app.activityName)
+                        } else {
+                            app.packageName
+                        },
                         enabled = !alreadyAdded,
                         leading = {
                             Box(

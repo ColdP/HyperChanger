@@ -2,8 +2,10 @@
 // Copyright 2026 btm_m
 package btm.m.os4.systemuihook
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
@@ -76,7 +78,10 @@ internal data class HomeLaunchableApp(
     val activityName: String,
     val label: String,
     val isSystemApp: Boolean,
-)
+) {
+    val entryKey: String
+        get() = homeIconEntryKey(packageName, activityName)
+}
 
 internal data class InstalledIconPack(
     val packageName: String,
@@ -91,7 +96,8 @@ internal data class IconPackCatalog(
     val allDrawables: List<String>,
 ) {
     fun resolveDrawable(packageName: String, activityName: String, preferActivity: Boolean): String? {
-        val componentKey = if (activityName.isNotBlank()) "$packageName/$activityName" else ""
+        val normalizedActivity = normalizeActivityName(packageName, activityName)
+        val componentKey = if (normalizedActivity.isNotEmpty()) "$packageName/$normalizedActivity" else ""
         return if (preferActivity) {
             if (componentKey.isNotEmpty()) byComponent[componentKey] ?: byPackage[packageName]
             else byPackage[packageName]
@@ -140,6 +146,35 @@ internal object HomeCustomIconEngine {
         return applicationLabelLocales(context)
     }
 
+    private fun resolveLocalizedResourceText(
+        context: Context,
+        packageName: String,
+        resId: Int,
+        locales: LocaleList,
+    ): String? {
+        if (resId == 0 || packageName.isBlank()) return null
+        return runCatching {
+            val pkgContext = context.createPackageContext(packageName, 0)
+            val config = Configuration(pkgContext.resources.configuration).apply {
+                setLocales(locales)
+            }
+            pkgContext.createConfigurationContext(config).resources.getText(resId).toString().trim()
+        }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun resolveLocalizedActivityLabel(
+        context: Context,
+        ai: ActivityInfo,
+        locales: LocaleList,
+    ): String {
+        val pkg = ai.packageName.orEmpty()
+        ai.nonLocalizedLabel?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        resolveLocalizedResourceText(context, pkg, ai.labelRes, locales)?.let { return it }
+        ai.applicationInfo?.let { return localizedApplicationLabel(context, it, locales) }
+        return runCatching { ai.loadLabel(context.packageManager).toString().trim() }
+            .getOrNull()?.takeIf { it.isNotEmpty() } ?: pkg
+    }
+
     private fun resolveLocalizedLabel(
         context: Context,
         ri: ResolveInfo,
@@ -150,30 +185,32 @@ internal object HomeCustomIconEngine {
         val pkg = ai?.packageName ?: appInfo?.packageName.orEmpty()
         if (pkg.isBlank()) return ""
 
-        val labelRes = when {
-            ri.labelRes != 0 -> ri.labelRes
-            ai != null && ai.labelRes != 0 -> ai.labelRes
-            appInfo != null && appInfo.labelRes != 0 -> appInfo.labelRes
-            else -> 0
-        }
-        if (labelRes != 0) {
-            runCatching {
-                val pkgContext = context.createPackageContext(pkg, 0)
-                val config = Configuration(pkgContext.resources.configuration).apply {
-                    setLocales(locales)
-                }
-                pkgContext.createConfigurationContext(config).resources.getText(labelRes).toString().trim()
-            }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
-        }
-        if (appInfo != null) {
-            return localizedApplicationLabel(context, appInfo, locales)
+        ri.nonLocalizedLabel?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        resolveLocalizedResourceText(context, pkg, ri.labelRes, locales)?.let { return it }
+        if (ai != null) {
+            return resolveLocalizedActivityLabel(context, ai, locales)
         }
         return runCatching { ri.loadLabel(context.packageManager).toString().trim() }
             .getOrNull()?.takeIf { it.isNotEmpty() } ?: pkg
     }
 
-    fun resolveLocalizedAppLabel(context: Context, packageName: String, fallback: String = packageName): String {
+    fun resolveLocalizedAppLabel(
+        context: Context,
+        packageName: String,
+        fallback: String = packageName,
+        activityName: String = "",
+    ): String {
         val locales = modulePreferredLocales(context)
+        val normalizedActivity = normalizeActivityName(packageName, activityName)
+        if (normalizedActivity.isNotEmpty()) {
+            val activityInfo = runCatching {
+                context.packageManager.getActivityInfo(ComponentName(packageName, normalizedActivity), 0)
+            }.getOrNull()
+            if (activityInfo != null) {
+                val label = resolveLocalizedActivityLabel(context, activityInfo, locales)
+                if (label.isNotEmpty()) return label
+            }
+        }
         val appInfo = runCatching { context.packageManager.getApplicationInfo(packageName, 0) }.getOrNull()
         if (appInfo != null) {
             return localizedApplicationLabel(context, appInfo, locales).ifBlank { fallback.ifBlank { packageName } }
@@ -188,27 +225,33 @@ internal object HomeCustomIconEngine {
         val collator = Collator.getInstance(primaryLocale)
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val resolved = pm.queryIntentActivities(intent, 0)
-        val byPackage = LinkedHashMap<String, HomeLaunchableApp>()
+        // Deduplicate by full component key so multi-entry packages (e.g. Contacts + Dialer)
+        // stay independently selectable and matchable.
+        val byEntry = LinkedHashMap<String, HomeLaunchableApp>()
         for (ri in resolved) {
             val ai = ri.activityInfo ?: continue
             val pkg = ai.packageName ?: continue
-            if (byPackage.containsKey(pkg)) continue
+            val activityName = normalizeActivityName(pkg, ai.name.orEmpty())
+            val key = homeIconEntryKey(pkg, activityName)
+            if (byEntry.containsKey(key)) continue
             val label = resolveLocalizedLabel(context, ri, locales).ifBlank { pkg }
             val flags = ai.applicationInfo?.flags ?: 0
             val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0
-            byPackage[pkg] = HomeLaunchableApp(
+            byEntry[key] = HomeLaunchableApp(
                 packageName = pkg,
-                activityName = ai.name.orEmpty(),
+                activityName = activityName,
                 label = label,
                 isSystemApp = isSystem,
             )
         }
-        return byPackage.values.sortedWith(
+        return byEntry.values.sortedWith(
             Comparator { a, b ->
                 val sysCmp = a.isSystemApp.compareTo(b.isSystemApp)
                 if (sysCmp != 0) return@Comparator sysCmp
                 val labelCmp = collator.compare(a.label, b.label)
-                if (labelCmp != 0) labelCmp else a.packageName.compareTo(b.packageName)
+                if (labelCmp != 0) return@Comparator labelCmp
+                val pkgCmp = a.packageName.compareTo(b.packageName)
+                if (pkgCmp != 0) pkgCmp else a.activityName.compareTo(b.activityName)
             },
         )
     }
@@ -274,8 +317,7 @@ internal object HomeCustomIconEngine {
                             val matcher = componentPattern.matcher(component)
                             if (matcher.find()) {
                                 val pkg = matcher.group(1).orEmpty()
-                                var cls = matcher.group(2).orEmpty()
-                                if (cls.startsWith(".")) cls = pkg + cls
+                                val cls = normalizeActivityName(pkg, matcher.group(2).orEmpty())
                                 if (pkg.isNotEmpty() && cls.isNotEmpty()) {
                                     byComponent.putIfAbsent("$pkg/$cls", drawable)
                                     byPackage.putIfAbsent(pkg, drawable)
@@ -326,10 +368,21 @@ internal object HomeCustomIconEngine {
         return drawableToBitmap(d, sizePx)
     }
 
-    fun loadAppSystemBitmap(context: Context, packageName: String, sizePx: Int = 192): Bitmap? {
+    fun loadAppSystemBitmap(
+        context: Context,
+        packageName: String,
+        sizePx: Int = 192,
+        activityName: String = "",
+    ): Bitmap? {
         return runCatching {
-            val d = context.packageManager.getApplicationIcon(packageName)
-            drawableToBitmap(d, sizePx)
+            val pm = context.packageManager
+            val normalizedActivity = normalizeActivityName(packageName, activityName)
+            val drawable = if (normalizedActivity.isNotEmpty()) {
+                runCatching { pm.getActivityIcon(ComponentName(packageName, normalizedActivity)) }.getOrNull()
+            } else {
+                null
+            } ?: pm.getApplicationIcon(packageName)
+            drawableToBitmap(drawable, sizePx)
         }.getOrNull()
     }
 
@@ -713,38 +766,47 @@ internal object HomeCustomIconEngine {
         }
 
         val pm = context.packageManager
-        val allResolved = pm.queryIntentActivities(
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
-            0,
-        )
-        val activitiesByPkg = LinkedHashMap<String, LinkedHashSet<String>>()
-        for (ri in allResolved) {
-            val ai = ri.activityInfo ?: continue
-            val pkg = ai.packageName ?: continue
-            val act = ai.name.orEmpty()
-            val set = activitiesByPkg.getOrPut(pkg) { LinkedHashSet() }
-            if (act.isNotBlank()) set.add(act)
-        }
         val launchableApps = queryLaunchableApps(context)
-        val cardsByPkg = settings.apps.associateBy { it.packageName }
+        val launcherActivitiesByPkg = LinkedHashMap<String, LinkedHashSet<String>>()
+        for (app in launchableApps) {
+            val set = launcherActivitiesByPkg.getOrPut(app.packageName) { LinkedHashSet() }
+            if (app.activityName.isNotBlank()) set.add(app.activityName)
+        }
 
-        // Build complete target map: packageName -> primary activityName
-        val targets = LinkedHashMap<String, String>()
-        launchableApps.forEach { targets[it.packageName] = it.activityName }
-        settings.apps.forEach { entry ->
-            if (!targets.containsKey(entry.packageName)) {
-                targets[entry.packageName] = entry.activityName
-            } else if (entry.activityName.isNotBlank() && targets[entry.packageName].isNullOrBlank()) {
-                targets[entry.packageName] = entry.activityName
-            }
+        // Exact component cards take precedence; blank-activity cards act as legacy package fallbacks.
+        val cardsByKey = HashMap<String, HomeCustomAppIconEntry>(settings.apps.size)
+        val legacyCardsByPkg = HashMap<String, HomeCustomAppIconEntry>()
+        for (entry in settings.apps) {
             if (entry.activityName.isNotBlank()) {
-                activitiesByPkg.getOrPut(entry.packageName) { LinkedHashSet() }.add(entry.activityName)
+                cardsByKey.putIfAbsent(entry.entryKey, entry)
+            } else {
+                legacyCardsByPkg.putIfAbsent(entry.packageName, entry)
             }
+        }
+
+        data class IconTarget(
+            val packageName: String,
+            val activityName: String,
+        ) {
+            val key: String get() = homeIconEntryKey(packageName, activityName)
+        }
+
+        val targets = LinkedHashMap<String, IconTarget>()
+        for (app in launchableApps) {
+            val target = IconTarget(app.packageName, app.activityName)
+            targets.putIfAbsent(target.key, target)
+        }
+        for (entry in settings.apps) {
+            if (entry.activityName.isBlank() && launcherActivitiesByPkg.containsKey(entry.packageName)) {
+                continue
+            }
+            val target = IconTarget(entry.packageName, entry.activityName)
+            targets.putIfAbsent(target.key, target)
         }
 
         data class PreparedIcon(
             val packageName: String,
-            val activityNames: List<String>,
+            val activityName: String,
             val pngBytes: ByteArray,
             val nightPngBytes: ByteArray?,
             val fromCard: Boolean,
@@ -757,11 +819,13 @@ internal object HomeCustomIconEngine {
         var processed = 0
 
         val renderSize = settings.renderParams.outputSizePx
-        for ((pkg, primaryActivity) in targets) {
+        for (target in targets.values) {
             processed++
             onProgress(processed, totalTargets)
 
-            val card = cardsByPkg[pkg]
+            val pkg = target.packageName
+            val activityName = target.activityName
+            val card = cardsByKey[target.key] ?: legacyCardsByPkg[pkg]
             var rawBitmap: Bitmap? = null
             var fromCard = false
             var fromPack = false
@@ -782,10 +846,14 @@ internal object HomeCustomIconEngine {
                         val packPkg = card.selectedPackPackage.ifBlank { settings.iconPackPackage }
                         if (packPkg.isNotBlank()) {
                             val packCatalog = catalogFor(packPkg)
-                            val drawableName = card.selectedPackDrawable.ifBlank {
+                            val useDirectDrawable = card.selectedPackDrawable.isNotBlank() &&
+                                (card.activityName.isNotBlank() || !card.packAutoSelected)
+                            val drawableName = if (useDirectDrawable) {
+                                card.selectedPackDrawable
+                            } else {
                                 packCatalog?.resolveDrawable(
                                     pkg,
-                                    card.activityName.ifBlank { primaryActivity },
+                                    activityName.ifBlank { card.activityName },
                                     settings.preferActivityMatch,
                                 ).orEmpty()
                             }
@@ -798,7 +866,7 @@ internal object HomeCustomIconEngine {
                     }
                 }
             } else if (settings.iconPackEnabled && settings.iconPackScope == HomeIconPackScope.ALL_APPS && catalog != null) {
-                val drawableName = catalog.resolveDrawable(pkg, primaryActivity, settings.preferActivityMatch)
+                val drawableName = catalog.resolveDrawable(pkg, activityName, settings.preferActivityMatch)
                 if (!drawableName.isNullOrBlank()) {
                     rawBitmap = loadPackBitmap(context, settings.iconPackPackage, drawableName, renderSize)
                     fromPack = rawBitmap != null
@@ -832,14 +900,9 @@ internal object HomeCustomIconEngine {
             }
             rawBitmap.recycle()
 
-            val allActs = LinkedHashSet<String>()
-            if (!card?.activityName.isNullOrBlank()) allActs.add(card!!.activityName)
-            if (primaryActivity.isNotBlank()) allActs.add(primaryActivity)
-            activitiesByPkg[pkg]?.let { allActs.addAll(it) }
-
             prepared += PreparedIcon(
                 packageName = pkg,
-                activityNames = allActs.toList(),
+                activityName = activityName,
                 pngBytes = pngBytes,
                 nightPngBytes = nightBytes,
                 fromCard = fromCard,
@@ -852,18 +915,52 @@ internal object HomeCustomIconEngine {
             error(tr("home_custom_icons_no_icons_to_apply", "没有可应用的自定义图标，请先启用图标包或为应用添加图标"))
         }
 
+        val preparedActsByPkg = HashMap<String, HashSet<String>>()
+        for (item in prepared) {
+            if (item.activityName.isNotBlank()) {
+                preparedActsByPkg.getOrPut(item.packageName) { HashSet() }.add(item.activityName)
+            }
+        }
+        val primaryActivityByPkg = HashMap<String, String>()
+        for ((pkg, launcherActs) in launcherActivitiesByPkg) {
+            if (launcherActs.size <= 1) continue
+            val preparedActs = preparedActsByPkg[pkg] ?: continue
+            if (!launcherActs.all { it in preparedActs }) continue
+            val launchAct = pm.getLaunchIntentForPackage(pkg)
+                ?.component
+                ?.className
+                ?.let { normalizeActivityName(pkg, it) }
+                ?.takeIf { it in preparedActs }
+            val primary = launchAct ?: launcherActs.firstOrNull { it in preparedActs }
+            if (primary != null) primaryActivityByPkg[pkg] = primary
+        }
+
         val overriddenKeys = HashSet<String>()
         val overriddenPkgs = HashSet<String>()
         val iconKeysByItem = ArrayList<Pair<PreparedIcon, Set<String>>>(prepared.size)
+        fun MutableSet<String>.addActivityKeys(pkg: String, act: String) {
+            if (act.isBlank()) return
+            add(themeClassEntryName(pkg, act))
+            add("$pkg#$act")
+        }
         prepared.forEach { item ->
             val keys = LinkedHashSet<String>()
-            overriddenPkgs.add(item.packageName)
-            keys.add(item.packageName)
-            item.activityNames.forEach { act ->
-                if (act.isNotBlank()) {
-                    keys.add(themeClassEntryName(item.packageName, act))
-                    keys.add("${item.packageName}#$act")
-                }
+            val launcherActs = launcherActivitiesByPkg[item.packageName].orEmpty()
+            // For multi-entry packages, only emit the package-level fallback icon from the primary
+            // entry when every launcher entry is overridden, preserving untouched sibling entries.
+            val includePackageKey = when {
+                item.activityName.isBlank() -> true
+                launcherActs.size <= 1 -> true
+                else -> primaryActivityByPkg[item.packageName] == item.activityName
+            }
+            if (includePackageKey) {
+                overriddenPkgs.add(item.packageName)
+                keys.add(item.packageName)
+            }
+            keys.addActivityKeys(item.packageName, item.activityName)
+            // Keep single-entry cards working if the app renamed its launcher activity.
+            if (launcherActs.size == 1 && (preparedActsByPkg[item.packageName]?.size ?: 0) <= 1) {
+                keys.addActivityKeys(item.packageName, launcherActs.first())
             }
             overriddenKeys.addAll(keys)
             iconKeysByItem += item to keys
