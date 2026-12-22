@@ -34,6 +34,8 @@ internal const val KEY_HOME_CUSTOM_ICONS_LAST_COUNT = "home_custom_icons_last_co
 internal const val KEY_HOME_CUSTOM_ICONS_LAST_APPLIED_AT = "home_custom_icons_last_applied_at"
 internal const val KEY_HOME_CUSTOM_ICONS_RENDER_JSON = "home_custom_icons_render_json"
 internal const val KEY_HOME_CUSTOM_ICONS_APPS_JSON = "home_custom_icons_apps_json"
+internal const val KEY_HOME_CUSTOM_ICONS_ADAPT_SHORTCUTS = "home_custom_icons_adapt_shortcuts"
+internal const val KEY_HOME_CUSTOM_ICONS_SHORTCUTS_JSON = "home_custom_icons_shortcuts_json"
 
 internal enum class HomeIconFitMode(val id: String) {
     CENTER_CROP("center_crop"),
@@ -139,6 +141,24 @@ internal data class HomeCustomAppIconEntry(
 ) {
     val entryKey: String
         get() = homeIconEntryKey(packageName, activityName)
+}
+
+internal data class HomeCustomShortcutIconEntry(
+    val packageName: String,
+    val shortcutId: String,
+    val targetActivity: String = "",
+    val shortcutLabel: String = "",
+    val bitmapPath: String = "",
+    val selectionType: HomeIconSelectionType = HomeIconSelectionType.SYSTEM,
+    val selectedCustomImageId: String = "",
+    val selectedPackPackage: String = "",
+    val selectedPackDrawable: String = "",
+    val packAutoSelected: Boolean = false,
+    val customImages: List<HomeCustomIconAsset> = emptyList(),
+    val overrideParams: HomeIconAppOverride = HomeIconAppOverride(),
+) {
+    val entryKey: String
+        get() = homeShortcutEntryKey(packageName, shortcutId)
 }
 
 internal data class HomeCustomIconRenderParams(
@@ -261,35 +281,80 @@ internal data class HomeCustomIconSettings(
     val lastAppliedAt: Long = 0L,
     val renderParams: HomeCustomIconRenderParams = HomeCustomIconRenderParams(),
     val apps: List<HomeCustomAppIconEntry> = emptyList(),
+    val adaptPinnedShortcuts: Boolean = true,
+    val shortcuts: List<HomeCustomShortcutIconEntry> = emptyList(),
 )
+
+private fun encodeCustomIconAssets(images: List<HomeCustomIconAsset>): JSONArray {
+    val imagesArray = JSONArray()
+    images.forEach { img ->
+        imagesArray.put(
+            JSONObject()
+                .put("id", img.id)
+                .put("displayName", img.displayName)
+                .put("addedAt", img.addedAt),
+        )
+    }
+    return imagesArray
+}
+
+private fun decodeCustomIconAssets(imagesJson: JSONArray?): List<HomeCustomIconAsset> {
+    if (imagesJson == null) return emptyList()
+    val images = mutableListOf<HomeCustomIconAsset>()
+    for (j in 0 until imagesJson.length()) {
+        val imgObj = imagesJson.optJSONObject(j) ?: continue
+        val id = imgObj.optString("id").trim()
+        if (id.isNotEmpty() && isValidCustomIconAssetId(id)) {
+            images += HomeCustomIconAsset(
+                id = id,
+                displayName = imgObj.optString("displayName"),
+                addedAt = imgObj.optLong("addedAt", 0L),
+            )
+        }
+    }
+    return images
+}
+
+private fun encodeIconAppOverride(ov: HomeIconAppOverride): JSONObject {
+    val overrideJson = JSONObject()
+        .put("enabled", ov.enabled)
+        .put("scalePercent", ov.scalePercent)
+        .put("paddingPercent", ov.paddingPercent)
+        .put("offsetXPercent", ov.offsetXPercent)
+        .put("offsetYPercent", ov.offsetYPercent)
+        .put("rotationDegrees", ov.rotationDegrees)
+        .put("cornerRadiusPercent", ov.cornerRadiusPercent)
+        .put("brightness", ov.brightness)
+        .put("contrastPercent", ov.contrastPercent)
+        .put("saturationPercent", ov.saturationPercent)
+    ov.shapeMode?.let { overrideJson.put("shapeMode", it.id) }
+    ov.backgroundEnabled?.let { overrideJson.put("backgroundEnabled", it) }
+    ov.backgroundColor?.let { overrideJson.put("backgroundColor", it) }
+    return overrideJson
+}
+
+private fun decodeIconAppOverride(ovObj: JSONObject?): HomeIconAppOverride {
+    if (ovObj == null) return HomeIconAppOverride()
+    return HomeIconAppOverride(
+        enabled = ovObj.optBoolean("enabled", false),
+        scalePercent = ovObj.optInt("scalePercent", 100).coerceIn(50, 150),
+        paddingPercent = ovObj.optInt("paddingPercent", 0).coerceIn(0, 35),
+        offsetXPercent = ovObj.optInt("offsetXPercent", 0).coerceIn(-30, 30),
+        offsetYPercent = ovObj.optInt("offsetYPercent", 0).coerceIn(-30, 30),
+        rotationDegrees = ovObj.optInt("rotationDegrees", 0).coerceIn(-180, 180),
+        shapeMode = if (ovObj.has("shapeMode")) HomeIconShapeMode.fromId(ovObj.optString("shapeMode")) else null,
+        cornerRadiusPercent = ovObj.optInt("cornerRadiusPercent", -1).coerceIn(-1, 50),
+        brightness = ovObj.optInt("brightness", 0).coerceIn(-100, 100),
+        contrastPercent = ovObj.optInt("contrastPercent", 100).coerceIn(50, 200),
+        saturationPercent = ovObj.optInt("saturationPercent", 100).coerceIn(0, 200),
+        backgroundEnabled = if (ovObj.has("backgroundEnabled")) ovObj.optBoolean("backgroundEnabled") else null,
+        backgroundColor = if (ovObj.has("backgroundColor")) ovObj.optInt("backgroundColor") else null,
+    )
+}
 
 internal fun encodeHomeCustomApps(apps: List<HomeCustomAppIconEntry>): String {
     val array = JSONArray()
     apps.forEach { entry ->
-        val imagesArray = JSONArray()
-        entry.customImages.forEach { img ->
-            imagesArray.put(
-                JSONObject()
-                    .put("id", img.id)
-                    .put("displayName", img.displayName)
-                    .put("addedAt", img.addedAt),
-            )
-        }
-        val ov = entry.overrideParams
-        val overrideJson = JSONObject()
-            .put("enabled", ov.enabled)
-            .put("scalePercent", ov.scalePercent)
-            .put("paddingPercent", ov.paddingPercent)
-            .put("offsetXPercent", ov.offsetXPercent)
-            .put("offsetYPercent", ov.offsetYPercent)
-            .put("rotationDegrees", ov.rotationDegrees)
-            .put("cornerRadiusPercent", ov.cornerRadiusPercent)
-            .put("brightness", ov.brightness)
-            .put("contrastPercent", ov.contrastPercent)
-            .put("saturationPercent", ov.saturationPercent)
-        ov.shapeMode?.let { overrideJson.put("shapeMode", it.id) }
-        ov.backgroundEnabled?.let { overrideJson.put("backgroundEnabled", it) }
-        ov.backgroundColor?.let { overrideJson.put("backgroundColor", it) }
         array.put(
             JSONObject()
                 .put("packageName", entry.packageName)
@@ -300,8 +365,8 @@ internal fun encodeHomeCustomApps(apps: List<HomeCustomAppIconEntry>): String {
                 .put("selectedPackPackage", entry.selectedPackPackage)
                 .put("selectedPackDrawable", entry.selectedPackDrawable)
                 .put("packAutoSelected", entry.packAutoSelected)
-                .put("customImages", imagesArray)
-                .put("overrideParams", overrideJson),
+                .put("customImages", encodeCustomIconAssets(entry.customImages))
+                .put("overrideParams", encodeIconAppOverride(entry.overrideParams)),
         )
     }
     return array.toString()
@@ -319,41 +384,6 @@ internal fun decodeHomeCustomApps(raw: String?): List<HomeCustomAppIconEntry> {
             if (pkg.isEmpty()) continue
             val activityName = normalizeActivityName(pkg, obj.optString("activityName"))
             if (!seenKeys.add(homeIconEntryKey(pkg, activityName))) continue
-            val imagesJson = obj.optJSONArray("customImages")
-            val images = mutableListOf<HomeCustomIconAsset>()
-            if (imagesJson != null) {
-                for (j in 0 until imagesJson.length()) {
-                    val imgObj = imagesJson.optJSONObject(j) ?: continue
-                    val id = imgObj.optString("id").trim()
-                    if (id.isNotEmpty() && isValidCustomIconAssetId(id)) {
-                        images += HomeCustomIconAsset(
-                            id = id,
-                            displayName = imgObj.optString("displayName"),
-                            addedAt = imgObj.optLong("addedAt", 0L),
-                        )
-                    }
-                }
-            }
-            val ovObj = obj.optJSONObject("overrideParams")
-            val overrideParams = if (ovObj == null) {
-                HomeIconAppOverride()
-            } else {
-                HomeIconAppOverride(
-                    enabled = ovObj.optBoolean("enabled", false),
-                    scalePercent = ovObj.optInt("scalePercent", 100).coerceIn(50, 150),
-                    paddingPercent = ovObj.optInt("paddingPercent", 0).coerceIn(0, 35),
-                    offsetXPercent = ovObj.optInt("offsetXPercent", 0).coerceIn(-30, 30),
-                    offsetYPercent = ovObj.optInt("offsetYPercent", 0).coerceIn(-30, 30),
-                    rotationDegrees = ovObj.optInt("rotationDegrees", 0).coerceIn(-180, 180),
-                    shapeMode = if (ovObj.has("shapeMode")) HomeIconShapeMode.fromId(ovObj.optString("shapeMode")) else null,
-                    cornerRadiusPercent = ovObj.optInt("cornerRadiusPercent", -1).coerceIn(-1, 50),
-                    brightness = ovObj.optInt("brightness", 0).coerceIn(-100, 100),
-                    contrastPercent = ovObj.optInt("contrastPercent", 100).coerceIn(50, 200),
-                    saturationPercent = ovObj.optInt("saturationPercent", 100).coerceIn(0, 200),
-                    backgroundEnabled = if (ovObj.has("backgroundEnabled")) ovObj.optBoolean("backgroundEnabled") else null,
-                    backgroundColor = if (ovObj.has("backgroundColor")) ovObj.optInt("backgroundColor") else null,
-                )
-            }
             result += HomeCustomAppIconEntry(
                 packageName = pkg,
                 activityName = activityName,
@@ -363,8 +393,61 @@ internal fun decodeHomeCustomApps(raw: String?): List<HomeCustomAppIconEntry> {
                 selectedPackPackage = obj.optString("selectedPackPackage"),
                 selectedPackDrawable = obj.optString("selectedPackDrawable"),
                 packAutoSelected = obj.optBoolean("packAutoSelected", false),
-                customImages = images,
-                overrideParams = overrideParams,
+                customImages = decodeCustomIconAssets(obj.optJSONArray("customImages")),
+                overrideParams = decodeIconAppOverride(obj.optJSONObject("overrideParams")),
+            )
+        }
+        result
+    }.getOrDefault(emptyList())
+}
+
+internal fun encodeHomeCustomShortcuts(shortcuts: List<HomeCustomShortcutIconEntry>): String {
+    val array = JSONArray()
+    shortcuts.forEach { entry ->
+        array.put(
+            JSONObject()
+                .put("packageName", entry.packageName)
+                .put("shortcutId", entry.shortcutId)
+                .put("targetActivity", entry.targetActivity)
+                .put("shortcutLabel", entry.shortcutLabel)
+                .put("bitmapPath", entry.bitmapPath)
+                .put("selectionType", entry.selectionType.id)
+                .put("selectedCustomImageId", entry.selectedCustomImageId)
+                .put("selectedPackPackage", entry.selectedPackPackage)
+                .put("selectedPackDrawable", entry.selectedPackDrawable)
+                .put("packAutoSelected", entry.packAutoSelected)
+                .put("customImages", encodeCustomIconAssets(entry.customImages))
+                .put("overrideParams", encodeIconAppOverride(entry.overrideParams)),
+        )
+    }
+    return array.toString()
+}
+
+internal fun decodeHomeCustomShortcuts(raw: String?): List<HomeCustomShortcutIconEntry> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+        val array = JSONArray(raw)
+        val result = ArrayList<HomeCustomShortcutIconEntry>(array.length())
+        val seenKeys = HashSet<String>(array.length())
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val pkg = obj.optString("packageName").trim()
+            val shortcutId = obj.optString("shortcutId").trim()
+            if (pkg.isEmpty() || shortcutId.isEmpty()) continue
+            if (!seenKeys.add(homeShortcutEntryKey(pkg, shortcutId))) continue
+            result += HomeCustomShortcutIconEntry(
+                packageName = pkg,
+                shortcutId = shortcutId,
+                targetActivity = normalizeActivityName(pkg, obj.optString("targetActivity")),
+                shortcutLabel = obj.optString("shortcutLabel"),
+                bitmapPath = HomePinnedShortcutScanner.sanitizeBitmapPath(obj.optString("bitmapPath")).orEmpty(),
+                selectionType = HomeIconSelectionType.fromId(obj.optString("selectionType")),
+                selectedCustomImageId = obj.optString("selectedCustomImageId"),
+                selectedPackPackage = obj.optString("selectedPackPackage"),
+                selectedPackDrawable = obj.optString("selectedPackDrawable"),
+                packAutoSelected = obj.optBoolean("packAutoSelected", false),
+                customImages = decodeCustomIconAssets(obj.optJSONArray("customImages")),
+                overrideParams = decodeIconAppOverride(obj.optJSONObject("overrideParams")),
             )
         }
         result
@@ -392,6 +475,8 @@ internal fun readHomeCustomIconSettings(preferences: SharedPreferences): HomeCus
         lastAppliedAt = preferences.getLong(KEY_HOME_CUSTOM_ICONS_LAST_APPLIED_AT, 0L).coerceAtLeast(0L),
         renderParams = HomeCustomIconRenderParams.decode(preferences.getString(KEY_HOME_CUSTOM_ICONS_RENDER_JSON, null)),
         apps = decodeHomeCustomApps(preferences.getString(KEY_HOME_CUSTOM_ICONS_APPS_JSON, null)),
+        adaptPinnedShortcuts = preferences.getBoolean(KEY_HOME_CUSTOM_ICONS_ADAPT_SHORTCUTS, true),
+        shortcuts = decodeHomeCustomShortcuts(preferences.getString(KEY_HOME_CUSTOM_ICONS_SHORTCUTS_JSON, null)),
     )
 
 internal fun completeHomeCustomIconPreset(values: JSONObject) {
@@ -423,6 +508,8 @@ internal fun completeHomeCustomIconPreset(values: JSONObject) {
     putLong(KEY_HOME_CUSTOM_ICONS_LAST_APPLIED_AT, 0L)
     putString(KEY_HOME_CUSTOM_ICONS_RENDER_JSON, HomeCustomIconRenderParams().encode())
     putString(KEY_HOME_CUSTOM_ICONS_APPS_JSON, "[]")
+    putBool(KEY_HOME_CUSTOM_ICONS_ADAPT_SHORTCUTS, true)
+    putString(KEY_HOME_CUSTOM_ICONS_SHORTCUTS_JSON, "[]")
 }
 
 internal class HomeCustomIconSettingsStore(context: Context) {
@@ -470,7 +557,9 @@ internal class HomeCustomIconSettingsStore(context: Context) {
     }
 
     fun pruneUnusedAssets(current: HomeCustomIconSettings) {
-        val used = current.apps.flatMap { it.customImages }.map { it.id }.toSet()
+        val used = (current.apps.flatMap { it.customImages } + current.shortcuts.flatMap { it.customImages })
+            .map { it.id }
+            .toSet()
         iconsDir.listFiles()?.forEach { file ->
             if (file.isFile && file.name.endsWith(".png")) {
                 val id = file.name.removeSuffix(".png")
@@ -508,6 +597,8 @@ internal class HomeCustomIconSettingsStore(context: Context) {
             .putLong(KEY_HOME_CUSTOM_ICONS_LAST_APPLIED_AT, value.lastAppliedAt.coerceAtLeast(0L))
             .putString(KEY_HOME_CUSTOM_ICONS_RENDER_JSON, value.renderParams.encode())
             .putString(KEY_HOME_CUSTOM_ICONS_APPS_JSON, encodeHomeCustomApps(value.apps))
+            .putBoolean(KEY_HOME_CUSTOM_ICONS_ADAPT_SHORTCUTS, value.adaptPinnedShortcuts)
+            .putString(KEY_HOME_CUSTOM_ICONS_SHORTCUTS_JSON, encodeHomeCustomShortcuts(value.shortcuts))
             .apply()
     }
 }

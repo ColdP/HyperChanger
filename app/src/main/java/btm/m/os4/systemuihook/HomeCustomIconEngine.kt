@@ -33,8 +33,11 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.security.MessageDigest
 import java.text.Collator
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.regex.Pattern
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -52,6 +55,9 @@ internal const val HOME_DEFAULT_ICON_FLAG_BACKUP_PATH = "/data/system/theme/.hc_
 internal const val HOME_CUSTOMIZED_ICONS_DIR = "/data/system/theme_magic/customized_icons"
 internal const val HOME_DEFAULT_THEME_ICONS_PATH = "/product/media/theme/default/icons"
 internal const val HOME_PROVISION_THEME_ICONS_PATH = "/product/media/theme/provision/icons"
+internal const val HOME_SHORTCUT_ICONS_ROOT_DIR = "/data/system/hyperchanger"
+internal const val HOME_SHORTCUT_ICONS_DIR = "/data/system/hyperchanger/shortcut_icons"
+internal const val HOME_SHORTCUT_ICONS_INDEX_PATH = "$HOME_SHORTCUT_ICONS_DIR/index.json"
 internal const val HOME_LAUNCHER_PACKAGE = "com.miui.home"
 private const val HOME_DEFAULT_ICON_SETTING_KEY = "is_default_icon"
 internal const val HOME_ICON_NO_CLIP_FLAG_NAME = "hyperchanger-icon-no-clip"
@@ -76,6 +82,20 @@ private val SYSTEM_MASK_FILES = setOf(
     "transform_config.xml",
 )
 
+// Explicit maskless theme passthrough for HyperOS 4 (com.miui.home):
+// Simply omitting SYSTEM_MASK_FILES causes ThemeResourcesSystem to fall back to
+// /product/media/theme/default/icons (isFullMask=true -> solid white rounded-rect backing).
+// Defining a non-full configiconmask path plus an opaque square icon_mask.png and transparent
+// icon_background/pattern/border PNGs routes IconComposer through renderThemed with
+// whiteBacking=false and preserves irregular contours & drop shadows without cropping.
+private const val MASKLESS_TRANSFORM_CONFIG_XML =
+    "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+        "<IconTransform>\n" +
+        "    <Config name=\"configiconmask\" value=\"M4,4 L96,4 L96,96 L4,96 Z\" />\n" +
+        "    <OverridedIrregularContentWidth value=\"59dp\" />\n" +
+        "    <OverridedIrregularContentHeight value=\"59dp\" />\n" +
+        "</IconTransform>\n"
+
 internal data class HomeLaunchableApp(
     val packageName: String,
     val activityName: String,
@@ -96,6 +116,7 @@ internal data class IconPackCatalog(
     val packageName: String,
     val byComponent: Map<String, String>,
     val byPackage: Map<String, String>,
+    val byShortcut: Map<String, String> = emptyMap(),
     val allDrawables: List<String>,
 ) {
     fun resolveDrawable(packageName: String, activityName: String, preferActivity: Boolean): String? {
@@ -108,16 +129,41 @@ internal data class IconPackCatalog(
             byPackage[packageName] ?: if (componentKey.isNotEmpty()) byComponent[componentKey] else null
         }
     }
+
+    fun resolveShortcutDrawable(
+        packageName: String,
+        shortcutId: String,
+        targetActivity: String,
+        allowPackageFallback: Boolean,
+        preferActivity: Boolean,
+    ): String? {
+        val shortcutKey = homeShortcutEntryKey(packageName, shortcutId)
+        byShortcut[shortcutKey]?.let { return it }
+        val componentKey = if (targetActivity.isNotBlank()) "$packageName/$targetActivity" else ""
+        if (preferActivity) {
+            if (componentKey.isNotEmpty()) byComponent[componentKey]?.let { return it }
+            if (allowPackageFallback) return byPackage[packageName]
+        } else {
+            if (allowPackageFallback) byPackage[packageName]?.let { return it }
+            if (componentKey.isNotEmpty()) byComponent[componentKey]?.let { return it }
+        }
+        return null
+    }
 }
 
 internal data class HomeCustomIconsApplyResult(
     val totalApplied: Int,
     val customCardApplied: Int,
     val iconPackApplied: Int,
+    val shortcutApplied: Int = 0,
 )
 
 internal object HomeCustomIconEngine {
     private val componentPattern = Pattern.compile("ComponentInfo\\{([^/}]+)/([^}]+)\\}")
+    private val shortcutPattern = Pattern.compile("ShortcutInfo\\{([^/}]+)/([^}]+)\\}")
+    private val suMountNsLock = Any()
+    @Volatile private var suMountNsSupported: Boolean? = null
+    private const val MAX_ROOT_READ_BYTES = 16 * 1024 * 1024
 
     fun modulePreferredLocales(context: Context): LocaleList {
         val prefs = context.applicationContext.getSharedPreferences("languages", Context.MODE_PRIVATE)
@@ -295,6 +341,7 @@ internal object HomeCustomIconEngine {
         val res = runCatching { pm.getResourcesForApplication(packPackage) }.getOrNull() ?: return null
         val byComponent = LinkedHashMap<String, String>()
         val byPackage = LinkedHashMap<String, String>()
+        val byShortcut = LinkedHashMap<String, String>()
         val allDrawables = LinkedHashSet<String>()
 
         var stream: InputStream? = null
@@ -325,6 +372,15 @@ internal object HomeCustomIconEngine {
                                     byComponent.putIfAbsent("$pkg/$cls", drawable)
                                     byPackage.putIfAbsent(pkg, drawable)
                                 }
+                            } else {
+                                val scMatcher = shortcutPattern.matcher(component)
+                                if (scMatcher.find()) {
+                                    val pkg = scMatcher.group(1).orEmpty().trim()
+                                    val scId = scMatcher.group(2).orEmpty().trim()
+                                    if (pkg.isNotEmpty() && scId.isNotEmpty()) {
+                                        byShortcut.putIfAbsent(homeShortcutEntryKey(pkg, scId), drawable)
+                                    }
+                                }
                             }
                         }
                     }
@@ -332,7 +388,7 @@ internal object HomeCustomIconEngine {
                 ev = parser.next()
             }
         } catch (_: Exception) {
-            if (byComponent.isEmpty() && byPackage.isEmpty() && allDrawables.isEmpty()) return null
+            if (byComponent.isEmpty() && byPackage.isEmpty() && byShortcut.isEmpty() && allDrawables.isEmpty()) return null
         } finally {
             runCatching { stream?.close() }
         }
@@ -341,6 +397,7 @@ internal object HomeCustomIconEngine {
             packageName = packPackage,
             byComponent = byComponent,
             byPackage = byPackage,
+            byShortcut = byShortcut,
             allDrawables = allDrawables.sorted(),
         )
     }
@@ -414,6 +471,64 @@ internal object HomeCustomIconEngine {
         val drawableSet = catalog.allDrawables.toHashSet()
         return apps.map { entry ->
             val matched = catalog.resolveDrawable(entry.packageName, entry.activityName, preferActivity)
+            if (matched != null) {
+                entry.copy(
+                    selectionType = HomeIconSelectionType.ICON_PACK,
+                    selectedPackPackage = catalog.packageName,
+                    selectedPackDrawable = matched,
+                    packAutoSelected = true,
+                )
+            } else if (entry.selectionType == HomeIconSelectionType.ICON_PACK && entry.packAutoSelected) {
+                if (entry.selectedPackDrawable.isNotBlank() && entry.selectedPackDrawable in drawableSet) {
+                    entry.copy(selectedPackPackage = catalog.packageName)
+                } else {
+                    val hasValidCustom = entry.selectedCustomImageId.isNotBlank() &&
+                        entry.customImages.any { it.id == entry.selectedCustomImageId }
+                    entry.copy(
+                        selectionType = if (hasValidCustom) HomeIconSelectionType.CUSTOM_IMAGE else HomeIconSelectionType.SYSTEM,
+                        selectedPackPackage = "",
+                        selectedPackDrawable = "",
+                        packAutoSelected = false,
+                    )
+                }
+            } else {
+                entry
+            }
+        }
+    }
+
+    fun syncShortcutsWithIconPack(
+        shortcuts: List<HomeCustomShortcutIconEntry>,
+        packEnabled: Boolean,
+        catalog: IconPackCatalog?,
+        preferActivity: Boolean,
+        launchablePackages: Set<String> = emptySet(),
+    ): List<HomeCustomShortcutIconEntry> {
+        if (!packEnabled || catalog == null) {
+            return shortcuts.map { entry ->
+                if (entry.selectionType == HomeIconSelectionType.ICON_PACK && entry.packAutoSelected) {
+                    val hasValidCustom = entry.selectedCustomImageId.isNotBlank() &&
+                        entry.customImages.any { it.id == entry.selectedCustomImageId }
+                    entry.copy(
+                        selectionType = if (hasValidCustom) HomeIconSelectionType.CUSTOM_IMAGE else HomeIconSelectionType.SYSTEM,
+                        packAutoSelected = false,
+                    )
+                } else {
+                    entry
+                }
+            }
+        }
+
+        val drawableSet = catalog.allDrawables.toHashSet()
+        return shortcuts.map { entry ->
+            val allowPkgFallback = entry.packageName !in launchablePackages || !preferActivity
+            val matched = catalog.resolveShortcutDrawable(
+                packageName = entry.packageName,
+                shortcutId = entry.shortcutId,
+                targetActivity = entry.targetActivity,
+                allowPackageFallback = allowPkgFallback,
+                preferActivity = preferActivity,
+            )
             if (matched != null) {
                 entry.copy(
                     selectionType = HomeIconSelectionType.ICON_PACK,
@@ -775,6 +890,7 @@ internal object HomeCustomIconEngine {
             val set = launcherActivitiesByPkg.getOrPut(app.packageName) { LinkedHashSet() }
             if (app.activityName.isNotBlank()) set.add(app.activityName)
         }
+        val launchablePkgs = launcherActivitiesByPkg.keys
 
         // Exact component cards take precedence; blank-activity cards act as legacy package fallbacks.
         val cardsByKey = HashMap<String, HomeCustomAppIconEntry>(settings.apps.size)
@@ -807,6 +923,39 @@ internal object HomeCustomIconEngine {
             targets.putIfAbsent(target.key, target)
         }
 
+        val needShortcutScan = settings.adaptPinnedShortcuts && (
+            (settings.iconPackEnabled && settings.iconPackScope == HomeIconPackScope.ALL_APPS && catalog != null) ||
+                settings.shortcuts.any {
+                    it.selectionType == HomeIconSelectionType.ICON_PACK &&
+                        it.selectedPackDrawable.isBlank() &&
+                        it.targetActivity.isBlank()
+                }
+            )
+        val discoveredShortcuts = if (needShortcutScan) {
+            HomePinnedShortcutScanner.queryPinnedShortcuts(context)
+        } else {
+            emptyList()
+        }
+        val shortcutCardsByKey = settings.shortcuts.associateBy { it.entryKey }
+        val shortcutTargets = LinkedHashMap<String, HomePinnedShortcut>()
+        if (settings.adaptPinnedShortcuts) {
+            discoveredShortcuts.forEach { shortcutTargets[it.entryKey] = it }
+            settings.shortcuts.forEach { card ->
+                val existing = shortcutTargets[card.entryKey]
+                if (existing == null) {
+                    shortcutTargets[card.entryKey] = HomePinnedShortcut(
+                        packageName = card.packageName,
+                        shortcutId = card.shortcutId,
+                        label = card.shortcutLabel.ifBlank { card.shortcutId },
+                        targetActivity = card.targetActivity,
+                        bitmapPath = card.bitmapPath,
+                    )
+                } else if (existing.targetActivity.isBlank() && card.targetActivity.isNotBlank()) {
+                    shortcutTargets[card.entryKey] = existing.copy(targetActivity = card.targetActivity)
+                }
+            }
+        }
+
         data class PreparedIcon(
             val packageName: String,
             val activityName: String,
@@ -815,10 +964,19 @@ internal object HomeCustomIconEngine {
             val fromCard: Boolean,
         )
 
+        data class PreparedShortcutIcon(
+            val packageName: String,
+            val shortcutId: String,
+            val fileName: String,
+            val pngBytes: ByteArray,
+            val fromCard: Boolean,
+        )
+
         val prepared = ArrayList<PreparedIcon>()
+        val preparedShortcuts = ArrayList<PreparedShortcutIcon>()
         var customCardCount = 0
         var packCount = 0
-        val totalTargets = targets.size.coerceAtLeast(1)
+        val totalTargets = (targets.size + shortcutTargets.size).coerceAtLeast(1)
         var processed = 0
 
         val renderSize = settings.renderParams.outputSizePx
@@ -914,7 +1072,91 @@ internal object HomeCustomIconEngine {
             if (fromPack) packCount++
         }
 
-        if (prepared.isEmpty()) {
+        for ((entryKey, shortcut) in shortcutTargets) {
+            processed++
+            onProgress(processed, totalTargets)
+
+            val card = shortcutCardsByKey[entryKey]
+            var rawBitmap: Bitmap? = null
+            var fromCard = false
+            var fromPack = false
+            val targetActivity = card?.targetActivity?.ifBlank { shortcut.targetActivity } ?: shortcut.targetActivity
+            val allowPkgFallback = shortcut.packageName !in launchablePkgs || !settings.preferActivityMatch
+
+            if (card != null) {
+                when (card.selectionType) {
+                    HomeIconSelectionType.SYSTEM -> continue
+                    HomeIconSelectionType.CUSTOM_IMAGE -> {
+                        if (card.selectedCustomImageId.isNotBlank()) {
+                            rawBitmap = store.loadAssetBitmap(card.selectedCustomImageId, maxOf(512, renderSize))
+                            fromCard = rawBitmap != null
+                        }
+                    }
+                    HomeIconSelectionType.ICON_PACK -> {
+                        val packPkg = card.selectedPackPackage.ifBlank { settings.iconPackPackage }
+                        if (packPkg.isNotBlank()) {
+                            val drawableName = card.selectedPackDrawable.ifBlank {
+                                catalogFor(packPkg)?.resolveShortcutDrawable(
+                                    packageName = shortcut.packageName,
+                                    shortcutId = shortcut.shortcutId,
+                                    targetActivity = targetActivity,
+                                    allowPackageFallback = allowPkgFallback,
+                                    preferActivity = settings.preferActivityMatch,
+                                ).orEmpty()
+                            }
+                            if (drawableName.isNotBlank()) {
+                                rawBitmap = loadPackBitmap(context, packPkg, drawableName, renderSize)
+                                fromCard = rawBitmap != null
+                                fromPack = rawBitmap != null
+                            }
+                        }
+                    }
+                }
+            } else if (settings.iconPackEnabled && settings.iconPackScope == HomeIconPackScope.ALL_APPS && catalog != null) {
+                val drawableName = catalog.resolveShortcutDrawable(
+                    packageName = shortcut.packageName,
+                    shortcutId = shortcut.shortcutId,
+                    targetActivity = targetActivity,
+                    allowPackageFallback = allowPkgFallback,
+                    preferActivity = settings.preferActivityMatch,
+                )
+                if (!drawableName.isNullOrBlank()) {
+                    rawBitmap = loadPackBitmap(context, settings.iconPackPackage, drawableName, renderSize)
+                    fromPack = rawBitmap != null
+                }
+            }
+
+            if (rawBitmap == null) continue
+
+            val pngBytes = try {
+                val rendered = renderCustomIconBitmap(
+                    source = rawBitmap,
+                    globalParams = settings.renderParams,
+                    appOverride = card?.overrideParams,
+                    overrideSizePx = renderSize,
+                    nightDimPercent = null,
+                )
+                try {
+                    bitmapToPng(rendered)
+                } finally {
+                    rendered.recycle()
+                }
+            } finally {
+                rawBitmap.recycle()
+            }
+
+            preparedShortcuts += PreparedShortcutIcon(
+                packageName = shortcut.packageName,
+                shortcutId = shortcut.shortcutId,
+                fileName = shortcutIconFileName(shortcut.packageName, shortcut.shortcutId),
+                pngBytes = pngBytes,
+                fromCard = fromCard,
+            )
+            if (fromCard) customCardCount++
+            if (fromPack) packCount++
+        }
+
+        if (prepared.isEmpty() && preparedShortcuts.isEmpty()) {
             error(tr("home_custom_icons_no_icons_to_apply", "没有可应用的自定义图标，请先启用图标包或为应用添加图标"))
         }
 
@@ -971,98 +1213,166 @@ internal object HomeCustomIconEngine {
 
         val tempZip = File(context.cacheDir, "hc_home_icons_stage.zip")
         val tempCustomDir = File(context.cacheDir, "hc_customized_icons_stage")
+        val tempShortcutDir = File(context.cacheDir, "hc_shortcut_icons_stage")
         val tempBaseCopy = File(context.cacheDir, "hc_default_icons_copy.zip")
         try {
             if (tempCustomDir.exists()) tempCustomDir.deleteRecursively()
             tempCustomDir.mkdirs()
+            if (tempShortcutDir.exists()) tempShortcutDir.deleteRecursively()
+            tempShortcutDir.mkdirs()
 
-            val writtenNames = HashSet<String>()
-            val densityDirs = listOf("res/drawable-xxxhdpi", "res/drawable-xxhdpi", "res/drawable-xhdpi", "res/drawable")
-            val nightDensityDirs = listOf("nightmode/res/drawable-xxxhdpi", "nightmode/res/drawable-xxhdpi")
+            val appliedAt = System.currentTimeMillis()
+            val shortcutIndexEntries = JSONArray()
+            for (sc in preparedShortcuts) {
+                val outFile = File(tempShortcutDir, sc.fileName)
+                outFile.writeBytes(sc.pngBytes)
+                outFile.setReadable(true, false)
+                shortcutIndexEntries.put(
+                    JSONObject()
+                        .put("packageName", sc.packageName)
+                        .put("shortcutId", sc.shortcutId)
+                        .put("file", sc.fileName)
+                        .put("updatedAt", appliedAt),
+                )
+            }
+            val shortcutIndexFile = File(tempShortcutDir, "index.json")
+            shortcutIndexFile.writeText(
+                JSONObject()
+                    .put("version", 1)
+                    .put("updatedAt", appliedAt)
+                    .put("entries", shortcutIndexEntries)
+                    .toString(),
+            )
+            shortcutIndexFile.setReadable(true, false)
+            val noMaskLines = LinkedHashSet<String>()
+            for (sc in preparedShortcuts) {
+                val safePkg = sc.packageName.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').trim()
+                val safeId = sc.shortcutId.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').trim()
+                if (safePkg.isNotEmpty() && safeId.isNotEmpty()) {
+                    noMaskLines += "$safePkg\t$safeId"
+                }
+            }
+            val noMaskPayload = if (noMaskLines.isEmpty()) "" else noMaskLines.joinToString("\n", postfix = "\n")
+            tempShortcutDir.setReadable(true, false)
+            tempShortcutDir.setExecutable(true, false)
 
-            ZipOutputStream(FileOutputStream(tempZip)).use { zip ->
-                if (settings.preserveDefaultTheme) {
-                    val baseZipFile = resolveReadableBaseThemeZip(tempBaseCopy)
-                    if (baseZipFile != null) {
-                        runCatching {
-                            ZipFile(baseZipFile).use { baseZip ->
-                                val entries = baseZip.entries()
-                                while (entries.hasMoreElements()) {
-                                    val entry = entries.nextElement()
-                                    if (entry.isDirectory) continue
-                                    val name = entry.name
-                                    if (shouldSkipBaseEntry(
-                                            entryName = name,
-                                            overriddenPkgs = overriddenPkgs,
-                                            overriddenKeys = overriddenKeys,
-                                            overrideDynamic = settings.overrideDynamicIcons,
-                                            disableSystemMask = settings.disableSystemMask,
-                                        )
-                                    ) {
-                                        continue
+            if (prepared.isNotEmpty() || (preparedShortcuts.isNotEmpty() && settings.disableSystemMask)) {
+                val writtenNames = HashSet<String>()
+                val densityDirs = listOf("res/drawable-xxxhdpi", "res/drawable-xxhdpi", "res/drawable-xhdpi", "res/drawable")
+                val nightDensityDirs = listOf("nightmode/res/drawable-xxxhdpi", "nightmode/res/drawable-xxhdpi")
+
+                ZipOutputStream(FileOutputStream(tempZip)).use { zip ->
+                    if (settings.preserveDefaultTheme) {
+                        val baseZipFile = resolveReadableBaseThemeZip(tempBaseCopy)
+                        if (baseZipFile != null) {
+                            runCatching {
+                                ZipFile(baseZipFile).use { baseZip ->
+                                    val entries = baseZip.entries()
+                                    while (entries.hasMoreElements()) {
+                                        val entry = entries.nextElement()
+                                        if (entry.isDirectory) continue
+                                        val name = entry.name
+                                        if (shouldSkipBaseEntry(
+                                                entryName = name,
+                                                overriddenPkgs = overriddenPkgs,
+                                                overriddenKeys = overriddenKeys,
+                                                overrideDynamic = settings.overrideDynamicIcons,
+                                                disableSystemMask = settings.disableSystemMask,
+                                            )
+                                        ) {
+                                            continue
+                                        }
+                                        if (writtenNames.add(name)) {
+                                            zip.putNextEntry(ZipEntry(name))
+                                            baseZip.getInputStream(entry).use { it.copyTo(zip) }
+                                            zip.closeEntry()
+                                        }
                                     }
-                                    if (writtenNames.add(name)) {
-                                        zip.putNextEntry(ZipEntry(name))
-                                        baseZip.getInputStream(entry).use { it.copyTo(zip) }
+                                }
+                            }
+                        }
+                    }
+
+                    for ((item, fileKeys) in iconKeysByItem) {
+                        for (key in fileKeys) {
+                            for (dir in densityDirs) {
+                                val dayPath = "$dir/$key.png"
+                                if (writtenNames.add(dayPath)) {
+                                    zip.putNextEntry(ZipEntry(dayPath))
+                                    zip.write(item.pngBytes)
+                                    zip.closeEntry()
+                                }
+                            }
+                            if (item.nightPngBytes != null) {
+                                for (dir in nightDensityDirs) {
+                                    val nightPath = "$dir/$key.png"
+                                    if (writtenNames.add(nightPath)) {
+                                        zip.putNextEntry(ZipEntry(nightPath))
+                                        zip.write(item.nightPngBytes)
                                         zip.closeEntry()
                                     }
                                 }
                             }
+                            // Also stage direct PNGs for /data/system/theme_magic/customized_icons/
+                            val directFile = File(tempCustomDir, "$key.png")
+                            if (!directFile.exists()) {
+                                directFile.writeBytes(item.pngBytes)
+                                directFile.setReadable(true, false)
+                            }
                         }
+                    }
+
+                    if (settings.disableSystemMask) {
+                        writeMasklessSystemOverrides(
+                            zip = zip,
+                            writtenNames = writtenNames,
+                            renderSize = renderSize,
+                            densityDirs = densityDirs,
+                            nightDensityDirs = listOf(
+                                "nightmode/res/drawable-xxxhdpi",
+                                "nightmode/res/drawable-xxhdpi",
+                                "nightmode/res/drawable-xhdpi",
+                                "nightmode/res/drawable",
+                            ),
+                        )
                     }
                 }
 
-                for ((item, fileKeys) in iconKeysByItem) {
-                    for (key in fileKeys) {
-                        for (dir in densityDirs) {
-                            val dayPath = "$dir/$key.png"
-                            if (writtenNames.add(dayPath)) {
-                                zip.putNextEntry(ZipEntry(dayPath))
-                                zip.write(item.pngBytes)
-                                zip.closeEntry()
-                            }
-                        }
-                        if (item.nightPngBytes != null) {
-                            for (dir in nightDensityDirs) {
-                                val nightPath = "$dir/$key.png"
-                                if (writtenNames.add(nightPath)) {
-                                    zip.putNextEntry(ZipEntry(nightPath))
-                                    zip.write(item.nightPngBytes)
-                                    zip.closeEntry()
-                                }
-                            }
-                        }
-                        // Also stage direct PNGs for /data/system/theme_magic/customized_icons/
-                        val directFile = File(tempCustomDir, "$key.png")
-                        if (!directFile.exists()) {
-                            directFile.writeBytes(item.pngBytes)
-                            directFile.setReadable(true, false)
-                        }
-                    }
-                }
+                tempZip.setReadable(true, false)
+                tempCustomDir.setReadable(true, false)
+                tempCustomDir.setExecutable(true, false)
+
+                installThemeIconsArchive(
+                    archiveFile = tempZip,
+                    customizedIconsStageDir = tempCustomDir,
+                    shortcutIconsStageDir = tempShortcutDir,
+                    hasShortcuts = preparedShortcuts.isNotEmpty(),
+                    noMaskPayload = noMaskPayload,
+                    disableSystemMask = settings.disableSystemMask,
+                    clearCache = settings.clearLauncherCache,
+                    restartLauncher = settings.autoRestartLauncher,
+                )
+            } else {
+                installShortcutIconsOnly(
+                    shortcutIconsStageDir = tempShortcutDir,
+                    hasShortcuts = preparedShortcuts.isNotEmpty(),
+                    noMaskPayload = noMaskPayload,
+                    clearCache = settings.clearLauncherCache,
+                    restartLauncher = settings.autoRestartLauncher,
+                )
             }
-
-            tempZip.setReadable(true, false)
-            tempCustomDir.setReadable(true, false)
-            tempCustomDir.setExecutable(true, false)
-
-            installThemeIconsArchive(
-                archiveFile = tempZip,
-                customizedIconsStageDir = tempCustomDir,
-                disableSystemMask = settings.disableSystemMask,
-                clearCache = settings.clearLauncherCache,
-                restartLauncher = settings.autoRestartLauncher,
-            )
         } finally {
             runCatching { tempZip.delete() }
             runCatching { tempCustomDir.deleteRecursively() }
+            runCatching { tempShortcutDir.deleteRecursively() }
             runCatching { tempBaseCopy.delete() }
         }
 
         return HomeCustomIconsApplyResult(
-            totalApplied = prepared.size,
+            totalApplied = prepared.size + preparedShortcuts.size,
             customCardApplied = customCardCount,
             iconPackApplied = packCount,
+            shortcutApplied = preparedShortcuts.size,
         )
     }
 
@@ -1113,6 +1423,18 @@ internal object HomeCustomIconEngine {
             append("fi; ")
             appendRestoreDefaultIconFlag()
             append("rm -f '/data/user/0/$HOME_LAUNCHER_PACKAGE/files/$HOME_ICON_NO_CLIP_FLAG_NAME' 2>/dev/null || true; ")
+            // Clean staged pinned shortcut icon overrides and bump restore timestamp so launcher reloads originals.
+            val restoredAt = System.currentTimeMillis()
+            append("SDIR='$HOME_SHORTCUT_ICONS_DIR'; ")
+            append("if [ -d \"\$SDIR\" ]; then ")
+            append("rm -f \"\$SDIR\"/*.png; ")
+            append("printf '{\"version\":1,\"updatedAt\":%s,\"entries\":[]}' '$restoredAt' > \"\$SDIR/index.json.tmp\"; ")
+            append("(chown system:system \"\$SDIR/index.json.tmp\" 2>/dev/null || chown 1000:1000 \"\$SDIR/index.json.tmp\" 2>/dev/null || true); ")
+            append("chmod 0644 \"\$SDIR/index.json.tmp\" 2>/dev/null || true; ")
+            append("(chcon u:object_r:system_data_file:s0 \"\$SDIR/index.json.tmp\" 2>/dev/null || restorecon \"\$SDIR/index.json.tmp\" 2>/dev/null || true); ")
+            append("mv -f \"\$SDIR/index.json.tmp\" \"\$SDIR/index.json\"; ")
+            append("fi; ")
+            append("rm -f /data/user/0/$HOME_LAUNCHER_PACKAGE/files/hyperchanger-shortcut-nomask 2>/dev/null || true; ")
             if (clearCache) {
                 append("rm -rf /data/user/0/$HOME_LAUNCHER_PACKAGE/cache/* /data/user/0/$HOME_LAUNCHER_PACKAGE/code_cache/* /data/user_de/0/$HOME_LAUNCHER_PACKAGE/cache/* /data/user_de/0/$HOME_LAUNCHER_PACKAGE/code_cache/* 2>/dev/null || true; ")
             }
@@ -1138,6 +1460,47 @@ internal object HomeCustomIconEngine {
 
     private fun themeClassEntryName(pkg: String, activity: String): String =
         if (activity.startsWith(pkg)) activity else "$pkg#$activity"
+
+    private fun writeMasklessSystemOverrides(
+        zip: ZipOutputStream,
+        writtenNames: MutableSet<String>,
+        renderSize: Int,
+        densityDirs: List<String>,
+        nightDensityDirs: List<String>,
+    ) {
+        val size = renderSize.coerceIn(128, 512)
+        val maskBmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val maskBytes = try {
+            maskBmp.eraseColor(Color.BLACK)
+            bitmapToPng(maskBmp)
+        } finally {
+            maskBmp.recycle()
+        }
+        val transparentBmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val transparentBytes = try {
+            bitmapToPng(transparentBmp)
+        } finally {
+            transparentBmp.recycle()
+        }
+        val configBytes = MASKLESS_TRANSFORM_CONFIG_XML.toByteArray(Charsets.UTF_8)
+
+        fun putOnce(path: String, bytes: ByteArray) {
+            if (writtenNames.add(path)) {
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+
+        putOnce("transform_config.xml", configBytes)
+        putOnce("nightmode/transform_config.xml", configBytes)
+        for (dir in densityDirs + nightDensityDirs) {
+            putOnce("$dir/icon_mask.png", maskBytes)
+            putOnce("$dir/icon_background.png", transparentBytes)
+            putOnce("$dir/icon_pattern.png", transparentBytes)
+            putOnce("$dir/icon_border.png", transparentBytes)
+        }
+    }
 
     private fun shouldSkipBaseEntry(
         entryName: String,
@@ -1189,9 +1552,124 @@ internal object HomeCustomIconEngine {
         append("fi; ")
     }
 
+    private fun shortcutIconFileName(packageName: String, shortcutId: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$packageName\u0000$shortcutId".toByteArray(Charsets.UTF_8))
+        val hex = buildString(24) {
+            for (i in 0 until 12) {
+                append(String.format(Locale.US, "%02x", digest[i].toInt() and 0xFF))
+            }
+        }
+        return "sc_$hex.png"
+    }
+
+    private fun StringBuilder.appendInstallShortcutStage(
+        srcShortcutDirPath: String,
+        hasShortcuts: Boolean,
+        noMaskPayload: String,
+    ) {
+        append("SROOT='$HOME_SHORTCUT_ICONS_ROOT_DIR'; SDIR='$HOME_SHORTCUT_ICONS_DIR'; ")
+        if (hasShortcuts) {
+            append("mkdir -p \"\$SDIR\"; ")
+            append("(chown system:system \"\$SROOT\" \"\$SDIR\" 2>/dev/null || chown 1000:1000 \"\$SROOT\" \"\$SDIR\" 2>/dev/null || true); ")
+            append("chmod 0755 \"\$SROOT\" \"\$SDIR\" 2>/dev/null || true; ")
+            append("(chcon u:object_r:system_data_file:s0 \"\$SROOT\" \"\$SDIR\" 2>/dev/null || restorecon \"\$SROOT\" \"\$SDIR\" 2>/dev/null || true); ")
+            append("rm -f \"\$SDIR\"/*.png; ")
+            append("if [ -d '$srcShortcutDirPath' ]; then ")
+            append("HAS_PNG=0; ")
+            append("for sf in '$srcShortcutDirPath'/*.png; do ")
+            append("[ -f \"\$sf\" ] || continue; ")
+            append("cp -f \"\$sf\" \"\$SDIR/\${sf##*/}\"; ")
+            append("HAS_PNG=1; ")
+            append("done; ")
+            append("if [ \"\$HAS_PNG\" = 1 ]; then ")
+            append("(chown system:system \"\$SDIR\"/*.png 2>/dev/null || chown 1000:1000 \"\$SDIR\"/*.png 2>/dev/null || true); ")
+            append("chmod 0644 \"\$SDIR\"/*.png; ")
+            append("(chcon --reference=/data/system_ce/0/shortcut_service/bitmaps \"\$SDIR\"/*.png 2>/dev/null || chcon u:object_r:shortcut_manager_icons:s0 \"\$SDIR\"/*.png 2>/dev/null || chcon u:object_r:theme_data_file:s0 \"\$SDIR\"/*.png 2>/dev/null || true); ")
+            append("fi; ")
+            append("if [ -f '$srcShortcutDirPath/index.json' ]; then ")
+            append("cp -f '$srcShortcutDirPath/index.json' \"\$SDIR/index.json.tmp\"; ")
+            append("(chown system:system \"\$SDIR/index.json.tmp\" 2>/dev/null || chown 1000:1000 \"\$SDIR/index.json.tmp\" 2>/dev/null || true); ")
+            append("chmod 0644 \"\$SDIR/index.json.tmp\"; ")
+            append("(chcon u:object_r:system_data_file:s0 \"\$SDIR/index.json.tmp\" 2>/dev/null || restorecon \"\$SDIR/index.json.tmp\" 2>/dev/null || true); ")
+            append("mv -f \"\$SDIR/index.json.tmp\" \"\$SDIR/index.json\"; ")
+            append("fi; ")
+            append("fi; ")
+        } else {
+            // Only flush previously staged shortcut overrides so users who never adapt shortcuts
+            // do not get an empty index.json created on disk.
+            append("if [ -d \"\$SDIR\" ]; then ")
+            append("rm -f \"\$SDIR\"/*.png; ")
+            append("if [ -f '$srcShortcutDirPath/index.json' ]; then ")
+            append("cp -f '$srcShortcutDirPath/index.json' \"\$SDIR/index.json.tmp\"; ")
+            append("(chown system:system \"\$SDIR/index.json.tmp\" 2>/dev/null || chown 1000:1000 \"\$SDIR/index.json.tmp\" 2>/dev/null || true); ")
+            append("chmod 0644 \"\$SDIR/index.json.tmp\"; ")
+            append("(chcon u:object_r:system_data_file:s0 \"\$SDIR/index.json.tmp\" 2>/dev/null || restorecon \"\$SDIR/index.json.tmp\" 2>/dev/null || true); ")
+            append("mv -f \"\$SDIR/index.json.tmp\" \"\$SDIR/index.json\"; ")
+            append("fi; ")
+            append("fi; ")
+        }
+        // Mirror active adapted shortcut keys into com.miui.home/files so the native
+        // launcher hook can bypass IconComposer.applyStyle per-shortcut in
+        // UriIconMixin.setUriIconImage without disabling the system mask for unadapted apps.
+        append("LDATA='/data/user/0/$HOME_LAUNCHER_PACKAGE'; LFILES=\"\$LDATA/files\"; LNOMASK=\"\$LFILES/hyperchanger-shortcut-nomask\"; ")
+        append("if [ -d \"\$LDATA\" ]; then ")
+        if (noMaskPayload.isNotEmpty()) {
+            val quotedPayload = "'" + noMaskPayload.replace("'", "'\\''") + "'"
+            append("LOWN=\$(stat -c '%u:%g' \"\$LDATA\" 2>/dev/null || true); ")
+            append("LCTX=\$(ls -Zd \"\$LDATA\" 2>/dev/null || true); LCTX=\${LCTX%% *}; ")
+            append("if [ ! -d \"\$LFILES\" ]; then ")
+            append("mkdir -p \"\$LFILES\"; ")
+            append("[ -n \"\$LOWN\" ] && chown \"\$LOWN\" \"\$LFILES\" 2>/dev/null || true; ")
+            append("chmod 0700 \"\$LFILES\" 2>/dev/null || true; ")
+            append("case \"\$LCTX\" in *:*:*:*) chcon \"\$LCTX\" \"\$LFILES\" 2>/dev/null || true ;; esac; ")
+            append("fi; ")
+            append("LTMP=\$(mktemp \"\$LFILES/hyperchanger-shortcut-nomask.XXXXXX\" 2>/dev/null || echo \"\$LNOMASK.tmp\"); ")
+            append("printf '%s' $quotedPayload > \"\$LTMP\"; ")
+            append("[ -n \"\$LOWN\" ] && chown \"\$LOWN\" \"\$LTMP\" 2>/dev/null || true; ")
+            append("chmod 0600 \"\$LTMP\" 2>/dev/null || true; ")
+            append("case \"\$LCTX\" in *:*:*:*) chcon \"\$LCTX\" \"\$LTMP\" 2>/dev/null || true ;; esac; ")
+            append("mv -f \"\$LTMP\" \"\$LNOMASK\"; ")
+        } else {
+            append("rm -f \"\$LNOMASK\" \"\$LNOMASK.tmp\" 2>/dev/null || true; ")
+        }
+        append("fi; ")
+    }
+
+    private fun installShortcutIconsOnly(
+        shortcutIconsStageDir: File,
+        hasShortcuts: Boolean,
+        noMaskPayload: String,
+        clearCache: Boolean,
+        restartLauncher: Boolean,
+    ) {
+        val srcShortcutDirPath = shortcutIconsStageDir.absolutePath
+        val script = buildString {
+            append("set -e; ")
+            if (restartLauncher) {
+                append("(am force-stop --user current $HOME_LAUNCHER_PACKAGE 2>/dev/null || am force-stop $HOME_LAUNCHER_PACKAGE 2>/dev/null || true); ")
+            }
+            appendInstallShortcutStage(srcShortcutDirPath, hasShortcuts, noMaskPayload)
+            if (clearCache) {
+                append("rm -rf /data/user/0/$HOME_LAUNCHER_PACKAGE/cache/* /data/user/0/$HOME_LAUNCHER_PACKAGE/code_cache/* /data/user_de/0/$HOME_LAUNCHER_PACKAGE/cache/* /data/user_de/0/$HOME_LAUNCHER_PACKAGE/code_cache/* 2>/dev/null || true; ")
+            }
+            if (restartLauncher) {
+                append("(am force-stop --user current $HOME_LAUNCHER_PACKAGE 2>/dev/null || am force-stop $HOME_LAUNCHER_PACKAGE 2>/dev/null || true); ")
+                append("PIDS=\$(pidof $HOME_LAUNCHER_PACKAGE 2>/dev/null || true); [ -n \"\$PIDS\" ] && kill -15 \$PIDS 2>/dev/null || true; ")
+            }
+        }
+        val result = runSuCommand(script)
+        if (result.exitCode != 0) {
+            error(result.output.trim().ifBlank { "Exit code ${result.exitCode}" })
+        }
+    }
+
     private fun installThemeIconsArchive(
         archiveFile: File,
         customizedIconsStageDir: File,
+        shortcutIconsStageDir: File,
+        hasShortcuts: Boolean,
+        noMaskPayload: String,
         disableSystemMask: Boolean,
         clearCache: Boolean,
         restartLauncher: Boolean,
@@ -1201,6 +1679,7 @@ internal object HomeCustomIconEngine {
         val tmpTarget = "$HOME_THEME_ICONS_PATH.hc_tmp"
         val srcZipPath = archiveFile.absolutePath
         val srcCustomDirPath = customizedIconsStageDir.absolutePath
+        val srcShortcutDirPath = shortcutIconsStageDir.absolutePath
 
         val script = buildString {
             append("set -e; ")
@@ -1288,6 +1767,8 @@ internal object HomeCustomIconEngine {
                 append("rm -f '/data/user/0/$HOME_LAUNCHER_PACKAGE/files/$HOME_ICON_NO_CLIP_FLAG_NAME' 2>/dev/null || true; ")
             }
 
+            appendInstallShortcutStage(srcShortcutDirPath, hasShortcuts, noMaskPayload)
+
             if (clearCache) {
                 append("rm -rf /data/user/0/$HOME_LAUNCHER_PACKAGE/cache/* /data/user/0/$HOME_LAUNCHER_PACKAGE/code_cache/* /data/user_de/0/$HOME_LAUNCHER_PACKAGE/cache/* /data/user_de/0/$HOME_LAUNCHER_PACKAGE/code_cache/* 2>/dev/null || true; ")
             }
@@ -1308,6 +1789,90 @@ internal object HomeCustomIconEngine {
                     },
                 )
             }
+        }
+    }
+
+    internal fun runRootText(command: String, timeoutMs: Long = 20_000L): String? {
+        val bytes = runRootBytes(command, timeoutMs) ?: return null
+        return bytes.toString(Charsets.UTF_8)
+    }
+
+    internal fun runRootBytes(command: String, timeoutMs: Long = 5_000L): ByteArray? {
+        val useMountNs = suMountNsSupported ?: synchronized(suMountNsLock) {
+            suMountNsSupported ?: run {
+                val supported = execSuBytes(arrayOf("su", "-M", "-c", "true"), 3_000L) != null
+                if (supported) {
+                    suMountNsSupported = true
+                    true
+                } else if (execSuBytes(arrayOf("su", "-c", "true"), 3_000L) != null) {
+                    suMountNsSupported = false
+                    false
+                } else {
+                    return null
+                }
+            }
+        }
+        val cmd = if (useMountNs) arrayOf("su", "-M", "-c", command) else arrayOf("su", "-c", command)
+        return execSuBytes(cmd, timeoutMs)
+    }
+
+    private fun execSuBytes(command: Array<String>, timeoutMs: Long): ByteArray? {
+        var process: Process? = null
+        return try {
+            process = ProcessBuilder(*command)
+                .redirectErrorStream(false)
+                .start()
+            val out = ByteArrayOutputStream()
+            val overflow = AtomicBoolean(false)
+            val readerThread = Thread {
+                try {
+                    process.inputStream.use { input ->
+                        val buffer = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            total += read
+                            if (total > MAX_ROOT_READ_BYTES) {
+                                overflow.set(true)
+                                runCatching { process.destroyForcibly() }
+                                break
+                            }
+                            out.write(buffer, 0, read)
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            val errThread = Thread {
+                try {
+                    process.errorStream.use { err ->
+                        val sink = ByteArray(1024)
+                        while (err.read(sink) > 0) {
+                            // Drain stderr so child process cannot block on pipe buffer.
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            readerThread.start()
+            errThread.start()
+            val finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            if (!finished) {
+                process.destroyForcibly()
+                return null
+            }
+            readerThread.join(3_000L)
+            errThread.join(500L)
+            if (readerThread.isAlive || overflow.get()) {
+                process.destroyForcibly()
+                return null
+            }
+            if (process.exitValue() == 0) out.toByteArray() else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { process?.destroy() }
         }
     }
 
