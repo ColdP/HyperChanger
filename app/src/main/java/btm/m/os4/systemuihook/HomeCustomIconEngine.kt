@@ -35,6 +35,7 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 import java.text.Collator
+import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -96,6 +97,21 @@ private const val MASKLESS_TRANSFORM_CONFIG_XML =
         "    <OverridedIrregularContentHeight value=\"59dp\" />\n" +
         "</IconTransform>\n"
 
+// Common calendar packages eligible for Nova-style `<calendar component=":CALENDAR" ... />` wildcards.
+private val KNOWN_CALENDAR_PACKAGES = setOf(
+    "com.android.calendar",
+    "com.google.android.calendar",
+    "com.xiaomi.calendar",
+    "com.samsung.android.calendar",
+    "com.coloros.calendar",
+    "com.oneplus.calendar",
+    "com.oplus.calendar",
+    "com.huawei.calendar",
+    "com.vivo.calendar",
+    "com.bbk.calendar",
+    "com.meizu.flyme.calendar",
+)
+
 internal data class HomeLaunchableApp(
     val packageName: String,
     val activityName: String,
@@ -117,17 +133,73 @@ internal data class IconPackCatalog(
     val byComponent: Map<String, String>,
     val byPackage: Map<String, String>,
     val byShortcut: Map<String, String> = emptyMap(),
+    val calendarByComponent: Map<String, String> = emptyMap(),
+    val calendarByPackage: Map<String, String> = emptyMap(),
+    val calendarPrefixes: Set<String> = emptySet(),
+    val zeroPaddedCalendarPrefixes: Set<String> = emptySet(),
+    val fallbackCalendarPrefix: String? = null,
+    val dynamicClocks: Map<String, DynamicClockSpec> = emptyMap(),
     val allDrawables: List<String>,
 ) {
+    fun formatCalendarDrawable(prefix: String, day: Int): String {
+        val d = day.coerceIn(1, 31)
+        return if (d < 10 && prefix in zeroPaddedCalendarPrefixes) {
+            String.format(Locale.US, "%s%02d", prefix, d)
+        } else {
+            "$prefix$d"
+        }
+    }
+
     fun resolveDrawable(packageName: String, activityName: String, preferActivity: Boolean): String? {
         val normalizedActivity = normalizeActivityName(packageName, activityName)
         val componentKey = if (normalizedActivity.isNotEmpty()) "$packageName/$normalizedActivity" else ""
-        return if (preferActivity) {
+        val staticMatch = if (preferActivity) {
             if (componentKey.isNotEmpty()) byComponent[componentKey] ?: byPackage[packageName]
             else byPackage[packageName]
         } else {
             byPackage[packageName] ?: if (componentKey.isNotEmpty()) byComponent[componentKey] else null
         }
+        if (staticMatch != null) return staticMatch
+        val calPrefix = resolveCalendarPrefix(packageName, activityName, preferActivity) ?: return null
+        val today = Calendar.getInstance().get(Calendar.DAY_OF_MONTH).coerceIn(1, 31)
+        return formatCalendarDrawable(calPrefix, today)
+    }
+
+    fun resolveCalendarPrefix(packageName: String, activityName: String, preferActivity: Boolean): String? {
+        val normalizedActivity = normalizeActivityName(packageName, activityName)
+        val componentKey = if (normalizedActivity.isNotEmpty()) "$packageName/$normalizedActivity" else ""
+        val direct = if (preferActivity) {
+            if (componentKey.isNotEmpty()) calendarByComponent[componentKey] ?: calendarByPackage[packageName]
+            else calendarByPackage[packageName]
+        } else {
+            calendarByPackage[packageName] ?: if (componentKey.isNotEmpty()) calendarByComponent[componentKey] else null
+        }
+        if (direct != null) return direct
+        return if (fallbackCalendarPrefix != null && packageName in KNOWN_CALENDAR_PACKAGES) {
+            fallbackCalendarPrefix
+        } else {
+            null
+        }
+    }
+
+    /**
+     * Infers a declared `<calendar prefix="...">` from a manually picked drawable name
+     * such as `calendar_23` or `calendar_05`, preferring the longest matching prefix.
+     */
+    fun matchCalendarPrefixByDrawable(drawableName: String): String? {
+        if (drawableName.isBlank() || calendarPrefixes.isEmpty()) return null
+        var best: String? = null
+        for (prefix in calendarPrefixes) {
+            if (!drawableName.startsWith(prefix)) continue
+            val suffix = drawableName.removePrefix(prefix)
+            if (suffix.length !in 1..2 || !suffix.all { it.isDigit() }) continue
+            val day = suffix.toIntOrNull() ?: continue
+            if (day !in 1..31) continue
+            if (best == null || prefix.length > best.length) {
+                best = prefix
+            }
+        }
+        return best
     }
 
     fun resolveShortcutDrawable(
@@ -156,11 +228,14 @@ internal data class HomeCustomIconsApplyResult(
     val customCardApplied: Int,
     val iconPackApplied: Int,
     val shortcutApplied: Int = 0,
+    val dynamicApplied: Int = 0,
 )
 
 internal object HomeCustomIconEngine {
     private val componentPattern = Pattern.compile("ComponentInfo\\{([^/}]+)/([^}]+)\\}")
     private val shortcutPattern = Pattern.compile("ShortcutInfo\\{([^/}]+)/([^}]+)\\}")
+    private val LAYER_SUFFIX_REGEX = Regex("_[0-9]+$")
+    private val SAFE_CUSTOM_PNG_REGEX = Regex("[A-Za-z0-9._#$-]+\\.png")
     private val suMountNsLock = Any()
     @Volatile private var suMountNsSupported: Boolean? = null
     private const val MAX_ROOT_READ_BYTES = 16 * 1024 * 1024
@@ -342,44 +417,103 @@ internal object HomeCustomIconEngine {
         val byComponent = LinkedHashMap<String, String>()
         val byPackage = LinkedHashMap<String, String>()
         val byShortcut = LinkedHashMap<String, String>()
+        val calendarByComponent = LinkedHashMap<String, String>()
+        val calendarByPackage = LinkedHashMap<String, String>()
+        val calendarPrefixes = LinkedHashSet<String>()
+        var fallbackCalendarPrefix: String? = null
+        val dynamicClocks = LinkedHashMap<String, DynamicClockSpec>()
         val allDrawables = LinkedHashSet<String>()
+        val today = Calendar.getInstance().get(Calendar.DAY_OF_MONTH).coerceIn(1, 31)
 
         var stream: InputStream? = null
+        var xmlParser: android.content.res.XmlResourceParser? = null
         try {
             val xmlId = res.getIdentifier("appfilter", "xml", packPackage)
             val parser: XmlPullParser = if (xmlId != 0) {
-                res.getXml(xmlId)
+                res.getXml(xmlId).also { xmlParser = it }
             } else {
-                val packContext = context.createPackageContext(packPackage, 0)
-                stream = packContext.assets.open("appfilter.xml")
+                val rawId = res.getIdentifier("appfilter", "raw", packPackage)
+                stream = if (rawId != 0) {
+                    res.openRawResource(rawId)
+                } else {
+                    val packContext = context.createPackageContext(packPackage, 0)
+                    packContext.assets.open("appfilter.xml")
+                }
                 XmlPullParserFactory.newInstance().newPullParser().apply {
                     setInput(stream, "utf-8")
                 }
             }
             var ev = parser.eventType
             while (ev != XmlPullParser.END_DOCUMENT) {
-                if (ev == XmlPullParser.START_TAG && parser.name.equals("item", ignoreCase = true)) {
-                    val component = parser.getAttributeValue(null, "component")
-                    val drawable = parser.getAttributeValue(null, "drawable")?.trim()
-                    if (!drawable.isNullOrEmpty()) {
-                        allDrawables.add(drawable)
-                        if (!component.isNullOrBlank()) {
-                            val matcher = componentPattern.matcher(component)
-                            if (matcher.find()) {
-                                val pkg = matcher.group(1).orEmpty()
-                                val cls = normalizeActivityName(pkg, matcher.group(2).orEmpty())
-                                if (pkg.isNotEmpty() && cls.isNotEmpty()) {
-                                    byComponent.putIfAbsent("$pkg/$cls", drawable)
-                                    byPackage.putIfAbsent(pkg, drawable)
-                                }
-                            } else {
-                                val scMatcher = shortcutPattern.matcher(component)
-                                if (scMatcher.find()) {
-                                    val pkg = scMatcher.group(1).orEmpty().trim()
-                                    val scId = scMatcher.group(2).orEmpty().trim()
-                                    if (pkg.isNotEmpty() && scId.isNotEmpty()) {
-                                        byShortcut.putIfAbsent(homeShortcutEntryKey(pkg, scId), drawable)
+                if (ev == XmlPullParser.START_TAG) {
+                    val tag = parser.name.orEmpty()
+                    when {
+                        tag.equals("item", ignoreCase = true) -> {
+                            val component = parser.getAttributeValue(null, "component")
+                            val drawable = parser.getAttributeValue(null, "drawable")?.trim()
+                            if (!drawable.isNullOrEmpty()) {
+                                allDrawables.add(drawable)
+                                if (!component.isNullOrBlank()) {
+                                    val matcher = componentPattern.matcher(component)
+                                    if (matcher.find()) {
+                                        val pkg = matcher.group(1).orEmpty()
+                                        val cls = normalizeActivityName(pkg, matcher.group(2).orEmpty())
+                                        if (pkg.isNotEmpty() && cls.isNotEmpty()) {
+                                            byComponent.putIfAbsent("$pkg/$cls", drawable)
+                                            byPackage.putIfAbsent(pkg, drawable)
+                                        }
+                                    } else {
+                                        val scMatcher = shortcutPattern.matcher(component)
+                                        if (scMatcher.find()) {
+                                            val pkg = scMatcher.group(1).orEmpty().trim()
+                                            val scId = scMatcher.group(2).orEmpty().trim()
+                                            if (pkg.isNotEmpty() && scId.isNotEmpty()) {
+                                                byShortcut.putIfAbsent(homeShortcutEntryKey(pkg, scId), drawable)
+                                            }
+                                        }
                                     }
+                                }
+                            }
+                        }
+                        tag.equals("calendar", ignoreCase = true) -> {
+                            val component = parser.getAttributeValue(null, "component")?.trim()
+                            val prefix = parser.getAttributeValue(null, "prefix")?.trim()
+                            if (!prefix.isNullOrEmpty() && !component.isNullOrEmpty()) {
+                                calendarPrefixes.add(prefix)
+                                if (component.equals(":CALENDAR", ignoreCase = true)) {
+                                    if (fallbackCalendarPrefix == null) fallbackCalendarPrefix = prefix
+                                } else {
+                                    val matcher = componentPattern.matcher(component)
+                                    if (matcher.find()) {
+                                        val pkg = matcher.group(1).orEmpty()
+                                        val cls = normalizeActivityName(pkg, matcher.group(2).orEmpty())
+                                        if (pkg.isNotEmpty() && cls.isNotEmpty()) {
+                                            calendarByComponent.putIfAbsent("$pkg/$cls", prefix)
+                                            calendarByPackage.putIfAbsent(pkg, prefix)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        tag.equals("dynamic-clock", ignoreCase = true) -> {
+                            val drawable = parser.getAttributeValue(null, "drawable")?.trim()
+                            if (!drawable.isNullOrEmpty()) {
+                                val hourIdx = parser.getAttributeValue(null, "hourLayerIndex")?.trim()?.toIntOrNull() ?: -1
+                                val minIdx = parser.getAttributeValue(null, "minuteLayerIndex")?.trim()?.toIntOrNull() ?: -1
+                                val secIdx = parser.getAttributeValue(null, "secondLayerIndex")?.trim()?.toIntOrNull() ?: -1
+                                if (hourIdx >= 0 || minIdx >= 0 || secIdx >= 0) {
+                                    dynamicClocks.putIfAbsent(
+                                        drawable,
+                                        DynamicClockSpec(
+                                            drawable = drawable,
+                                            hourLayerIndex = hourIdx,
+                                            minuteLayerIndex = minIdx,
+                                            secondLayerIndex = secIdx,
+                                            defaultHour = parser.getAttributeValue(null, "defaultHour")?.trim()?.toIntOrNull() ?: 0,
+                                            defaultMinute = parser.getAttributeValue(null, "defaultMinute")?.trim()?.toIntOrNull() ?: 0,
+                                            defaultSecond = parser.getAttributeValue(null, "defaultSecond")?.trim()?.toIntOrNull() ?: 0,
+                                        ),
+                                    )
                                 }
                             }
                         }
@@ -388,9 +522,35 @@ internal object HomeCustomIconEngine {
                 ev = parser.next()
             }
         } catch (_: Exception) {
-            if (byComponent.isEmpty() && byPackage.isEmpty() && byShortcut.isEmpty() && allDrawables.isEmpty()) return null
+            if (byComponent.isEmpty() && byPackage.isEmpty() && byShortcut.isEmpty() &&
+                calendarByComponent.isEmpty() && calendarByPackage.isEmpty() &&
+                fallbackCalendarPrefix == null && allDrawables.isEmpty()
+            ) {
+                return null
+            }
         } finally {
+            runCatching { xmlParser?.close() }
             runCatching { stream?.close() }
+        }
+
+        // Detect zero-padded calendar naming (prefix_01..prefix_09) once per declared prefix.
+        val zeroPaddedCalendarPrefixes = LinkedHashSet<String>()
+        for (prefix in calendarPrefixes) {
+            val hasUnpadded1 = res.getIdentifier("${prefix}1", "drawable", packPackage) != 0 ||
+                res.getIdentifier("${prefix}1", "mipmap", packPackage) != 0
+            val isZeroPadded = !hasUnpadded1 && (
+                res.getIdentifier("${prefix}01", "drawable", packPackage) != 0 ||
+                    res.getIdentifier("${prefix}01", "mipmap", packPackage) != 0
+                )
+            if (isZeroPadded) zeroPaddedCalendarPrefixes.add(prefix)
+            if (hasUnpadded1 || isZeroPadded) {
+                val todayDrawable = if (today < 10 && isZeroPadded) {
+                    String.format(Locale.US, "%s%02d", prefix, today)
+                } else {
+                    "$prefix$today"
+                }
+                allDrawables.add(todayDrawable)
+            }
         }
 
         return IconPackCatalog(
@@ -398,8 +558,29 @@ internal object HomeCustomIconEngine {
             byComponent = byComponent,
             byPackage = byPackage,
             byShortcut = byShortcut,
+            calendarByComponent = calendarByComponent,
+            calendarByPackage = calendarByPackage,
+            calendarPrefixes = calendarPrefixes,
+            zeroPaddedCalendarPrefixes = zeroPaddedCalendarPrefixes,
+            fallbackCalendarPrefix = fallbackCalendarPrefix,
+            dynamicClocks = dynamicClocks,
             allDrawables = allDrawables.sorted(),
         )
+    }
+
+    internal fun loadPackDrawable(
+        res: Resources,
+        packPackage: String,
+        drawableName: String,
+        densityDpi: Int = 480,
+    ): Drawable? {
+        if (packPackage.isBlank() || drawableName.isBlank()) return null
+        return runCatching {
+            var id = res.getIdentifier(drawableName, "drawable", packPackage)
+            if (id == 0) id = res.getIdentifier(drawableName, "mipmap", packPackage)
+            if (id == 0) return null
+            res.getDrawableForDensity(id, densityDpi, null) ?: res.getDrawable(id, null)
+        }.getOrNull()
     }
 
     fun loadPackDrawable(
@@ -409,13 +590,20 @@ internal object HomeCustomIconEngine {
         densityDpi: Int = 480,
     ): Drawable? {
         if (packPackage.isBlank() || drawableName.isBlank()) return null
-        return runCatching {
-            val res: Resources = context.packageManager.getResourcesForApplication(packPackage)
-            var id = res.getIdentifier(drawableName, "drawable", packPackage)
-            if (id == 0) id = res.getIdentifier(drawableName, "mipmap", packPackage)
-            if (id == 0) return null
-            res.getDrawableForDensity(id, densityDpi, null) ?: res.getDrawable(id, null)
-        }.getOrNull()
+        val res = runCatching { context.packageManager.getResourcesForApplication(packPackage) }.getOrNull()
+            ?: return null
+        return loadPackDrawable(res, packPackage, drawableName, densityDpi)
+    }
+
+    internal fun loadPackBitmap(
+        res: Resources,
+        packPackage: String,
+        drawableName: String,
+        sizePx: Int = 192,
+        densityDpi: Int = 480,
+    ): Bitmap? {
+        val d = loadPackDrawable(res, packPackage, drawableName, densityDpi) ?: return null
+        return drawableToBitmap(d, sizePx)
     }
 
     fun loadPackBitmap(
@@ -423,8 +611,9 @@ internal object HomeCustomIconEngine {
         packPackage: String,
         drawableName: String,
         sizePx: Int = 192,
+        densityDpi: Int = 480,
     ): Bitmap? {
-        val d = loadPackDrawable(context, packPackage, drawableName) ?: return null
+        val d = loadPackDrawable(context, packPackage, drawableName, densityDpi) ?: return null
         return drawableToBitmap(d, sizePx)
     }
 
@@ -571,6 +760,7 @@ internal object HomeCustomIconEngine {
         appOverride: HomeIconAppOverride? = null,
         overrideSizePx: Int? = null,
         nightDimPercent: Int? = null,
+        isOverlayLayer: Boolean = false,
     ): Bitmap {
         val ov = if (appOverride?.enabled == true) appOverride else null
         val size = (overrideSizePx ?: globalParams.outputSizePx).coerceIn(48, 1024)
@@ -613,7 +803,7 @@ internal object HomeCustomIconEngine {
         )
         val shapePath = buildShapePath(frameRect, shapeMode, cornerRadiusPct)
 
-        if (shadowEnabled && shadowAlphaPct > 0) {
+        if (!isOverlayLayer && shadowEnabled && shadowAlphaPct > 0) {
             val blurRadius = (size * shadowRadiusPct / 100f).coerceAtLeast(1f)
             val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.FILL
@@ -628,11 +818,11 @@ internal object HomeCustomIconEngine {
 
         val layerSave = canvas.saveLayer(0f, 0f, size.toFloat(), size.toFloat(), null)
         canvas.save()
-        if (shapeMode != HomeIconShapeMode.ORIGINAL) {
+        if (!isOverlayLayer && shapeMode != HomeIconShapeMode.ORIGINAL) {
             canvas.clipPath(shapePath)
         }
 
-        if (bgEnabled) {
+        if (!isOverlayLayer && bgEnabled) {
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.FILL
                 color = bgColor
@@ -718,7 +908,7 @@ internal object HomeCustomIconEngine {
         canvas.restore()
         canvas.restoreToCount(layerSave)
 
-        if (borderEnabled && borderWidthPct > 0) {
+        if (!isOverlayLayer && borderEnabled && borderWidthPct > 0) {
             val strokePx = (frameRect.width() * borderWidthPct / 100f).coerceAtLeast(1f)
             val borderRect = RectF(frameRect).apply { inset(strokePx / 2f, strokePx / 2f) }
             val borderPath = buildShapePath(borderRect, shapeMode, cornerRadiusPct)
@@ -962,6 +1152,7 @@ internal object HomeCustomIconEngine {
             val pngBytes: ByteArray,
             val nightPngBytes: ByteArray?,
             val fromCard: Boolean,
+            val dynamicBundle: DynamicFancyIconBundle? = null,
         )
 
         data class PreparedShortcutIcon(
@@ -974,8 +1165,10 @@ internal object HomeCustomIconEngine {
 
         val prepared = ArrayList<PreparedIcon>()
         val preparedShortcuts = ArrayList<PreparedShortcutIcon>()
+        val translatedDynamicPkgs = HashSet<String>()
         var customCardCount = 0
         var packCount = 0
+        var dynamicCount = 0
         val totalTargets = (targets.size + shortcutTargets.size).coerceAtLeast(1)
         var processed = 0
 
@@ -987,9 +1180,16 @@ internal object HomeCustomIconEngine {
             val pkg = target.packageName
             val activityName = target.activityName
             val card = cardsByKey[target.key] ?: legacyCardsByPkg[pkg]
+            val overrideParams = card?.overrideParams
             var rawBitmap: Bitmap? = null
+            var dynamicBundle: DynamicFancyIconBundle? = null
             var fromCard = false
             var fromPack = false
+
+            var resolvedPackPkg: String? = null
+            var resolvedPackCatalog: IconPackCatalog? = null
+            var resolvedDrawableName: String? = null
+            var manualNonDefaultDrawable = false
 
             if (card != null) {
                 when (card.selectionType) {
@@ -1009,34 +1209,110 @@ internal object HomeCustomIconEngine {
                             val packCatalog = catalogFor(packPkg)
                             val useDirectDrawable = card.selectedPackDrawable.isNotBlank() &&
                                 (card.activityName.isNotBlank() || !card.packAutoSelected)
-                            val drawableName = if (useDirectDrawable) {
-                                card.selectedPackDrawable
-                            } else {
-                                packCatalog?.resolveDrawable(
-                                    pkg,
-                                    activityName.ifBlank { card.activityName },
-                                    settings.preferActivityMatch,
-                                ).orEmpty()
-                            }
-                            if (drawableName.isNotBlank()) {
-                                rawBitmap = loadPackBitmap(context, packPkg, drawableName, renderSize)
-                                fromCard = rawBitmap != null
-                                fromPack = rawBitmap != null
-                            }
+                            val autoDrawable = packCatalog?.resolveDrawable(
+                                pkg,
+                                activityName.ifBlank { card.activityName },
+                                settings.preferActivityMatch,
+                            ).orEmpty()
+                            val drawableName = if (useDirectDrawable) card.selectedPackDrawable else autoDrawable
+                            manualNonDefaultDrawable = useDirectDrawable && !card.packAutoSelected &&
+                                drawableName.isNotBlank() && drawableName != autoDrawable
+                            resolvedPackPkg = packPkg
+                            resolvedPackCatalog = packCatalog
+                            resolvedDrawableName = drawableName
+                            fromCard = true
                         }
                     }
                 }
             } else if (settings.iconPackEnabled && settings.iconPackScope == HomeIconPackScope.ALL_APPS && catalog != null) {
-                val drawableName = catalog.resolveDrawable(pkg, activityName, settings.preferActivityMatch)
-                if (!drawableName.isNullOrBlank()) {
-                    rawBitmap = loadPackBitmap(context, settings.iconPackPackage, drawableName, renderSize)
-                    fromPack = rawBitmap != null
+                resolvedPackPkg = settings.iconPackPackage
+                resolvedPackCatalog = catalog
+                resolvedDrawableName = catalog.resolveDrawable(pkg, activityName, settings.preferActivityMatch).orEmpty()
+            }
+
+            if (resolvedPackPkg != null && resolvedPackCatalog != null) {
+                val drawableName = resolvedDrawableName.orEmpty()
+                val effectiveActivity = activityName.ifBlank { card?.activityName.orEmpty() }
+                // MIUI fancy_icons/<pkg>/ applies package-wide, so restrict to single-entry apps
+                // to avoid clobbering sibling launcher activities in multi-entry packages.
+                val singleLauncherEntry = activityName.isBlank() || (launcherActivitiesByPkg[pkg]?.size ?: 0) <= 1
+                if (settings.adaptDynamicPackIcons && singleLauncherEntry && pkg !in translatedDynamicPkgs) {
+                    // 1) Dynamic clock (<dynamic-clock> + AdaptiveIconDrawable / LayerDrawable)
+                    val clockSpec = if (drawableName.isNotBlank()) resolvedPackCatalog.dynamicClocks[drawableName] else null
+                    if (clockSpec != null) {
+                        dynamicBundle = HomeDynamicPackIconTranslator.translateClock(
+                            context = context,
+                            packageName = pkg,
+                            packPackage = resolvedPackPkg,
+                            drawableName = drawableName,
+                            spec = clockSpec,
+                            renderSize = renderSize,
+                            settings = settings,
+                            overrideParams = overrideParams,
+                        )
+                    }
+                    // 2) Dynamic calendar (<calendar component="..." prefix="..." />)
+                    if (dynamicBundle == null) {
+                        val mappedCalPrefix = resolvedPackCatalog.resolveCalendarPrefix(
+                            pkg,
+                            effectiveActivity,
+                            settings.preferActivityMatch,
+                        )
+                        // Also allow manually picking a calendar day drawable (e.g. calendar_23) for an app
+                        // omitted from the pack's <calendar> list (common for Xiaomi Calendar on global packs).
+                        val inferredCalPrefix = if (drawableName.isNotBlank()) {
+                            resolvedPackCatalog.matchCalendarPrefixByDrawable(drawableName)
+                        } else {
+                            null
+                        }
+                        val activeCalPrefix = when {
+                            inferredCalPrefix != null -> inferredCalPrefix
+                            mappedCalPrefix != null && !manualNonDefaultDrawable -> mappedCalPrefix
+                            else -> null
+                        }
+                        if (activeCalPrefix != null) {
+                            dynamicBundle = HomeDynamicPackIconTranslator.translateCalendar(
+                                context = context,
+                                packageName = pkg,
+                                packPackage = resolvedPackPkg,
+                                prefix = activeCalPrefix,
+                                renderSize = renderSize,
+                                settings = settings,
+                                overrideParams = overrideParams,
+                            )
+                        }
+                    }
                 }
+
+                if (dynamicBundle != null) {
+                    translatedDynamicPkgs.add(pkg)
+                    fromPack = true
+                } else if (drawableName.isNotBlank()) {
+                    rawBitmap = loadPackBitmap(context, resolvedPackPkg, drawableName, renderSize)
+                    fromPack = rawBitmap != null
+                    if (card != null) fromCard = rawBitmap != null
+                } else {
+                    fromCard = false
+                }
+            }
+
+            if (dynamicBundle != null) {
+                prepared += PreparedIcon(
+                    packageName = pkg,
+                    activityName = activityName,
+                    pngBytes = dynamicBundle.fallbackDayPng,
+                    nightPngBytes = dynamicBundle.fallbackNightPng,
+                    fromCard = fromCard,
+                    dynamicBundle = dynamicBundle,
+                )
+                if (fromCard) customCardCount++
+                if (fromPack) packCount++
+                dynamicCount++
+                continue
             }
 
             if (rawBitmap == null) continue
 
-            val overrideParams = card?.overrideParams
             val rendered = renderCustomIconBitmap(
                 source = rawBitmap,
                 globalParams = settings.renderParams,
@@ -1182,6 +1458,8 @@ internal object HomeCustomIconEngine {
 
         val overriddenKeys = HashSet<String>()
         val overriddenPkgs = HashSet<String>()
+        val dynamicPkgs = HashSet<String>()
+        val dynamicCustomFilesToClear = LinkedHashSet<String>()
         val iconKeysByItem = ArrayList<Pair<PreparedIcon, Set<String>>>(prepared.size)
         fun MutableSet<String>.addActivityKeys(pkg: String, act: String) {
             if (act.isBlank()) return
@@ -1201,11 +1479,17 @@ internal object HomeCustomIconEngine {
             if (includePackageKey) {
                 overriddenPkgs.add(item.packageName)
                 keys.add(item.packageName)
+                if (item.dynamicBundle != null) {
+                    dynamicPkgs.add(item.packageName)
+                }
             }
             keys.addActivityKeys(item.packageName, item.activityName)
             // Keep single-entry cards working if the app renamed its launcher activity.
             if (launcherActs.size == 1 && (preparedActsByPkg[item.packageName]?.size ?: 0) <= 1) {
                 keys.addActivityKeys(item.packageName, launcherActs.first())
+            }
+            if (item.dynamicBundle != null && includePackageKey) {
+                keys.forEach { k -> dynamicCustomFilesToClear.add("$k.png") }
             }
             overriddenKeys.addAll(keys)
             iconKeysByItem += item to keys
@@ -1276,6 +1560,7 @@ internal object HomeCustomIconEngine {
                                                 entryName = name,
                                                 overriddenPkgs = overriddenPkgs,
                                                 overriddenKeys = overriddenKeys,
+                                                dynamicOverridePkgs = dynamicPkgs,
                                                 overrideDynamic = settings.overrideDynamicIcons,
                                                 disableSystemMask = settings.disableSystemMask,
                                             )
@@ -1313,11 +1598,25 @@ internal object HomeCustomIconEngine {
                                     }
                                 }
                             }
-                            // Also stage direct PNGs for /data/system/theme_magic/customized_icons/
-                            val directFile = File(tempCustomDir, "$key.png")
-                            if (!directFile.exists()) {
-                                directFile.writeBytes(item.pngBytes)
-                                directFile.setReadable(true, false)
+                            // Static icons are mirrored into /data/system/theme_magic/customized_icons/;
+                            // dynamic fancy_icons packages skip static cache files so MAML takes precedence.
+                            if (item.dynamicBundle == null && item.packageName !in dynamicPkgs) {
+                                val directFile = File(tempCustomDir, "$key.png")
+                                if (!directFile.exists()) {
+                                    directFile.writeBytes(item.pngBytes)
+                                    directFile.setReadable(true, false)
+                                }
+                            }
+                        }
+                        val bundle = item.dynamicBundle
+                        if (bundle != null && item.packageName in dynamicPkgs) {
+                            for ((relPath, data) in bundle.entries) {
+                                val entryPath = "fancy_icons/${bundle.folderName}/$relPath"
+                                if (writtenNames.add(entryPath)) {
+                                    zip.putNextEntry(ZipEntry(entryPath))
+                                    zip.write(data)
+                                    zip.closeEntry()
+                                }
                             }
                         }
                     }
@@ -1348,6 +1647,7 @@ internal object HomeCustomIconEngine {
                     shortcutIconsStageDir = tempShortcutDir,
                     hasShortcuts = preparedShortcuts.isNotEmpty(),
                     noMaskPayload = noMaskPayload,
+                    dynamicCustomFilesToClear = dynamicCustomFilesToClear,
                     disableSystemMask = settings.disableSystemMask,
                     clearCache = settings.clearLauncherCache,
                     restartLauncher = settings.autoRestartLauncher,
@@ -1373,6 +1673,7 @@ internal object HomeCustomIconEngine {
             customCardApplied = customCardCount,
             iconPackApplied = packCount,
             shortcutApplied = preparedShortcuts.size,
+            dynamicApplied = dynamicCount,
         )
     }
 
@@ -1506,6 +1807,7 @@ internal object HomeCustomIconEngine {
         entryName: String,
         overriddenPkgs: Set<String>,
         overriddenKeys: Set<String>,
+        dynamicOverridePkgs: Set<String>,
         overrideDynamic: Boolean,
         disableSystemMask: Boolean,
     ): Boolean {
@@ -1513,16 +1815,17 @@ internal object HomeCustomIconEngine {
         if (disableSystemMask && baseName in SYSTEM_MASK_FILES) {
             return true
         }
-        if (overrideDynamic) {
-            if (entryName.startsWith("fancy_icons/") ||
-                entryName.startsWith("layer_animating_icons/") ||
-                entryName.startsWith("maml_adaptive_icons/")
-            ) {
-                val remainder = entryName.substringAfter('/')
-                val folderOrFile = remainder.substringBefore('/').removeSuffix(".png")
-                if (folderOrFile in overriddenPkgs || folderOrFile in overriddenKeys) {
-                    return true
-                }
+        if (entryName.startsWith("fancy_icons/") ||
+            entryName.startsWith("layer_animating_icons/") ||
+            entryName.startsWith("maml_adaptive_icons/")
+        ) {
+            val remainder = entryName.substringAfter('/')
+            val folderOrFile = remainder.substringBefore('/').removeSuffix(".png")
+            if (folderOrFile in dynamicOverridePkgs) {
+                return true
+            }
+            if (overrideDynamic && (folderOrFile in overriddenPkgs || folderOrFile in overriddenKeys)) {
+                return true
             }
         }
         if (entryName.endsWith(".png")) {
@@ -1530,11 +1833,14 @@ internal object HomeCustomIconEngine {
             if (stem in overriddenKeys || stem in overriddenPkgs) {
                 return true
             }
-            if (overrideDynamic) {
+            if ((overrideDynamic || dynamicOverridePkgs.isNotEmpty()) && stem.lastOrNull()?.isDigit() == true) {
                 // Also skip layered icon slices like <pkg>_0.png, <pkg>_1.png
-                val layerStem = stem.replace(Regex("_[0-9]+$"), "")
-                if (layerStem != stem && (layerStem in overriddenKeys || layerStem in overriddenPkgs)) {
-                    return true
+                val layerStem = stem.replace(LAYER_SUFFIX_REGEX, "")
+                if (layerStem != stem) {
+                    if (layerStem in dynamicOverridePkgs) return true
+                    if (overrideDynamic && (layerStem in overriddenKeys || layerStem in overriddenPkgs)) {
+                        return true
+                    }
                 }
             }
         }
@@ -1670,6 +1976,7 @@ internal object HomeCustomIconEngine {
         shortcutIconsStageDir: File,
         hasShortcuts: Boolean,
         noMaskPayload: String,
+        dynamicCustomFilesToClear: Set<String> = emptySet(),
         disableSystemMask: Boolean,
         clearCache: Boolean,
         restartLauncher: Boolean,
@@ -1728,6 +2035,15 @@ internal object HomeCustomIconEngine {
             append("echo \"\$bn\" >> \"\$CDIR/.hc_manifest\"; ")
             append("done; ")
             append("fi; ")
+            // Remove any pre-existing static cache PNG for dynamic fancy_icons packages (backed up for restore).
+            for (bn in dynamicCustomFilesToClear) {
+                if (!bn.matches(SAFE_CUSTOM_PNG_REGEX)) continue
+                append("if [ -f \"\$CDIR/\"'$bn' ]; then ")
+                append("if [ ! -f \"\$CDIR/.hc_backup/\"'$bn' ]; then cp -p \"\$CDIR/\"'$bn' \"\$CDIR/.hc_backup/\"'$bn' 2>/dev/null || true; fi; ")
+                append("rm -f \"\$CDIR/\"'$bn'; ")
+                append("printf '%s\\n' '$bn' >> \"\$CDIR/.hc_manifest\"; ")
+                append("fi; ")
+            }
 
             // When removing the system mask for irregular/transparent icons:
             // 1) Set Settings.Global["is_default_icon"] = 1 so com.miui.home skips round-corner
@@ -1923,6 +2239,8 @@ internal object HomeCustomIconEngine {
     }.getOrElse { error ->
         SuResult(-1, error.message ?: error.javaClass.simpleName)
     }
+
+    internal fun bitmapToPngBytes(bitmap: Bitmap): ByteArray = bitmapToPng(bitmap)
 
     private fun bitmapToPng(bitmap: Bitmap): ByteArray {
         val out = ByteArrayOutputStream()

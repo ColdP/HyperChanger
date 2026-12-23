@@ -404,11 +404,20 @@ internal fun HomeCustomIconsPage(
                     )
                 }
                 desktopChanged()
-                val successMsg = if (result.shortcutApplied > 0) {
-                    tr("home_custom_icons_apply_success_with_shortcuts", "已应用 %d 个图标（含 %d 个桌面快捷方式）")
-                        .format(result.totalApplied, result.shortcutApplied)
-                } else {
-                    tr("home_custom_icons_apply_success", "已应用 %d 个图标").format(result.totalApplied)
+                val successMsg = when {
+                    result.shortcutApplied > 0 && result.dynamicApplied > 0 ->
+                        tr(
+                            "home_custom_icons_apply_success_shortcuts_and_dynamic",
+                            "已应用 %d 个图标（含 %d 个桌面快捷方式、%d 个动态图标）",
+                        ).format(result.totalApplied, result.shortcutApplied, result.dynamicApplied)
+                    result.shortcutApplied > 0 ->
+                        tr("home_custom_icons_apply_success_with_shortcuts", "已应用 %d 个图标（含 %d 个桌面快捷方式）")
+                            .format(result.totalApplied, result.shortcutApplied)
+                    result.dynamicApplied > 0 ->
+                        tr("home_custom_icons_apply_success_dynamic", "已应用 %d 个图标（含 %d 个动态图标）")
+                            .format(result.totalApplied, result.dynamicApplied)
+                    else ->
+                        tr("home_custom_icons_apply_success", "已应用 %d 个图标").format(result.totalApplied)
                 }
                 Toast.makeText(context, successMsg, Toast.LENGTH_LONG).show()
             } catch (cancelled: CancellationException) {
@@ -1162,6 +1171,15 @@ internal fun HomeCustomIconsPage(
                                 ),
                                 checked = settings.overrideDynamicIcons,
                                 onCheckedChange = { v -> update { it.copy(overrideDynamicIcons = v) } },
+                            )
+                            SwitchPreference(
+                                title = tr("home_custom_icons_adapt_dynamic_pack", "适配图标包动态图标"),
+                                summary = tr(
+                                    "home_custom_icons_adapt_dynamic_pack_summary",
+                                    "自动将图标包的标准动态日历与动态时钟转译为小米动态图标（MAML），在桌面实时显示日期与走针",
+                                ),
+                                checked = settings.adaptDynamicPackIcons,
+                                onCheckedChange = { v -> update { it.copy(adaptDynamicPackIcons = v) } },
                             )
                             SwitchPreference(
                                 title = tr("home_custom_icons_disable_mask", "移除系统图标蒙版与边框"),

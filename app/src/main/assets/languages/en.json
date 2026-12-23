@@ -3172,7 +3172,11 @@
     "home_custom_icons_apply_success_with_shortcuts": "Applied %d icons (%d pinned shortcuts)",
     "home_custom_icons_refresh_shortcuts": "Refresh",
     "home_custom_icons_copy_component": "Copy package & component",
-    "home_custom_icons_copied_component": "Copied:\n%s"
+    "home_custom_icons_copied_component": "Copied:\n%s",
+    "home_custom_icons_adapt_dynamic_pack": "Adapt Icon Pack Dynamic Icons",
+    "home_custom_icons_adapt_dynamic_pack_summary": "Translate standard dynamic calendar and clock icons from icon packs into MIUI/HyperOS MAML dynamic icons",
+    "home_custom_icons_apply_success_dynamic": "Applied %d icons (%d dynamic)",
+    "home_custom_icons_apply_success_shortcuts_and_dynamic": "Applied %d icons (%d pinned shortcuts, %d dynamic)"
   },
   "Xiaomi 18 Pro 系列 AI 背屏": "Xiaomi 18 Pro Series AI Rear Screen",
   "解锁 AI 功能": "Unlock AI features",

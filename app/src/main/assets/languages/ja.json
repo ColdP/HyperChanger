@@ -3172,7 +3172,11 @@
     "home_custom_icons_apply_success_with_shortcuts": "%d 個のアイコンを適用しました（ショートカット %d 個を含む）",
     "home_custom_icons_refresh_shortcuts": "更新",
     "home_custom_icons_copy_component": "パッケージ名と起動項目をコピー",
-    "home_custom_icons_copied_component": "コピーしました:\n%s"
+    "home_custom_icons_copied_component": "コピーしました:\n%s",
+    "home_custom_icons_adapt_dynamic_pack": "アイコンパックの動的アイコンに対応",
+    "home_custom_icons_adapt_dynamic_pack_summary": "アイコンパック標準の動的カレンダー・時計アイコンを MIUI/HyperOS の MAML 動的アイコンに自動変換し、ホーム画面に日付や針の動きを反映します",
+    "home_custom_icons_apply_success_dynamic": "%d 個のアイコンを適用しました（動的アイコン %d 個）",
+    "home_custom_icons_apply_success_shortcuts_and_dynamic": "%d 個のアイコンを適用しました（ショートカット %d 個、動的アイコン %d 個）"
   },
   "Xiaomi 18 Pro 系列 AI 背屏": "Xiaomi 18 Pro シリーズ AI 背面画面",
   "解锁 AI 功能": "AI 機能を解放",

@@ -3123,7 +3123,11 @@
     "home_custom_icons_apply_success_with_shortcuts": "已应用 %d 个图标（含 %d 个桌面快捷方式）",
     "home_custom_icons_refresh_shortcuts": "刷新",
     "home_custom_icons_copy_component": "复制包名与启动项",
-    "home_custom_icons_copied_component": "已复制：\n%s"
+    "home_custom_icons_copied_component": "已复制：\n%s",
+    "home_custom_icons_adapt_dynamic_pack": "适配图标包动态图标",
+    "home_custom_icons_adapt_dynamic_pack_summary": "自动将图标包的标准动态日历与动态时钟转译为小米动态图标（MAML），在桌面实时显示日期与走针",
+    "home_custom_icons_apply_success_dynamic": "已应用 %d 个图标（含 %d 个动态图标）",
+    "home_custom_icons_apply_success_shortcuts_and_dynamic": "已应用 %d 个图标（含 %d 个桌面快捷方式、%d 个动态图标）"
   },
   "Xiaomi 18 Pro 系列 AI 背屏": "Xiaomi 18 Pro Series AI Rear Screen",
   "解锁 AI 功能": "Unlock AI features",
