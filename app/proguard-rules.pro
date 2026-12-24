@@ -1,4 +1,11 @@
 -dontwarn io.github.libxposed.annotation.**
+
+# Mochi 0.3.0's default palette generator references MaterialKolor 4.x.
+# AppMochiTheme supplies explicit MIUIX colors with MaterialKolor 6.x.
+# Remove these exceptions when Mochi no longer references the legacy scheme.
+-dontwarn com.materialkolor.scheme.DynamicScheme
+-dontwarn com.materialkolor.scheme.DynamicScheme$Platform
+
 -adaptresourcefilecontents META-INF/xposed/java_init.list
 -keep,allowoptimization,allowobfuscation public class * extends io.github.libxposed.api.XposedModule {
     public <init>();
