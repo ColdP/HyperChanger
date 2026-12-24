@@ -17,7 +17,7 @@ internal const val KEY_LOCKSCREEN_CURTAIN_UNLOCK_VELOCITY_BOOST = "lockscreen_cu
 internal const val KEY_LOCKSCREEN_CURTAIN_UNLOCK_RETURN_SPEED = "lockscreen_curtain_unlock_return_speed"
 internal const val KEY_LOCKSCREEN_CURTAIN_UNLOCK_FADE_SPEED = "lockscreen_curtain_unlock_fade_speed"
 internal const val KEY_LOCKSCREEN_CURTAIN_UNLOCK_MATERIAL = "lockscreen_curtain_unlock_material"
-internal const val KEY_LOCKSCREEN_CURTAIN_UNLOCK_BLUR_RADIUS = "lockscreen_curtain_unlock_blur_radius"
+private const val LEGACY_CURTAIN_BLUR_RADIUS = "lockscreen_curtain_unlock_blur_radius"
 internal const val KEY_LOCKSCREEN_CURTAIN_UNLOCK_GLASS_BLUR_RADIUS = "lockscreen_curtain_unlock_glass_blur_radius"
 internal const val KEY_LOCKSCREEN_CURTAIN_UNLOCK_TINT_TONE = "lockscreen_curtain_unlock_tint_tone"
 internal const val KEY_LOCKSCREEN_CURTAIN_UNLOCK_TINT_ALPHA = "lockscreen_curtain_unlock_tint_alpha"
@@ -30,7 +30,8 @@ internal const val KEY_LOCKSCREEN_CURTAIN_UNLOCK_SYNC_NOTIFS = "lockscreen_curta
 internal const val KEY_LOCKSCREEN_CURTAIN_UNLOCK_HOLD_CLOCK = "lockscreen_curtain_unlock_hold_clock"
 internal const val KEY_LOCKSCREEN_CURTAIN_UNLOCK_EARLY_SOUND = "lockscreen_curtain_unlock_early_sound"
 
-internal const val LOCKSCREEN_CURTAIN_MATERIAL_BLUR = 0
+// Reuse the retired background blur slot so existing glass and veil presets keep their indices.
+internal const val LOCKSCREEN_CURTAIN_MATERIAL_LIQUID_GLASS = 0
 internal const val LOCKSCREEN_CURTAIN_MATERIAL_GLASS = 1
 internal const val LOCKSCREEN_CURTAIN_MATERIAL_VEIL = 2
 
@@ -70,10 +71,6 @@ internal const val LOCKSCREEN_CURTAIN_FADE_SPEED_MIN = 0.4f
 internal const val LOCKSCREEN_CURTAIN_FADE_SPEED_MAX = 3.0f
 internal const val LOCKSCREEN_CURTAIN_FADE_SPEED_DEFAULT = 1.0f
 
-internal const val LOCKSCREEN_CURTAIN_BLUR_RADIUS_MIN = 0
-internal const val LOCKSCREEN_CURTAIN_BLUR_RADIUS_MAX = 400
-internal const val LOCKSCREEN_CURTAIN_BLUR_RADIUS_DEFAULT = 200
-
 internal const val LOCKSCREEN_CURTAIN_GLASS_BLUR_MIN = 0
 internal const val LOCKSCREEN_CURTAIN_GLASS_BLUR_MAX = 80
 internal const val LOCKSCREEN_CURTAIN_GLASS_BLUR_DEFAULT = 40
@@ -108,7 +105,6 @@ internal val LOCKSCREEN_CURTAIN_UNLOCK_KEYS = setOf(
     KEY_LOCKSCREEN_CURTAIN_UNLOCK_RETURN_SPEED,
     KEY_LOCKSCREEN_CURTAIN_UNLOCK_FADE_SPEED,
     KEY_LOCKSCREEN_CURTAIN_UNLOCK_MATERIAL,
-    KEY_LOCKSCREEN_CURTAIN_UNLOCK_BLUR_RADIUS,
     KEY_LOCKSCREEN_CURTAIN_UNLOCK_GLASS_BLUR_RADIUS,
     KEY_LOCKSCREEN_CURTAIN_UNLOCK_TINT_TONE,
     KEY_LOCKSCREEN_CURTAIN_UNLOCK_TINT_ALPHA,
@@ -132,7 +128,6 @@ data class LockscreenCurtainUnlockSettings(
     val returnSpeed: Float = LOCKSCREEN_CURTAIN_RETURN_SPEED_DEFAULT,
     val fadeSpeed: Float = LOCKSCREEN_CURTAIN_FADE_SPEED_DEFAULT,
     val materialMode: Int = LOCKSCREEN_CURTAIN_MATERIAL_GLASS,
-    val blurRadius: Int = LOCKSCREEN_CURTAIN_BLUR_RADIUS_DEFAULT,
     val glassBlurRadius: Int = LOCKSCREEN_CURTAIN_GLASS_BLUR_DEFAULT,
     val tintTone: Int = LOCKSCREEN_CURTAIN_TINT_AUTO,
     val tintAlphaPercent: Int = LOCKSCREEN_CURTAIN_TINT_ALPHA_DEFAULT,
@@ -166,8 +161,7 @@ data class LockscreenCurtainUnlockSettings(
         fadeSpeed = roundTwoDecimals(
             fadeSpeed.coerceIn(LOCKSCREEN_CURTAIN_FADE_SPEED_MIN, LOCKSCREEN_CURTAIN_FADE_SPEED_MAX),
         ),
-        materialMode = materialMode.coerceIn(LOCKSCREEN_CURTAIN_MATERIAL_BLUR, LOCKSCREEN_CURTAIN_MATERIAL_VEIL),
-        blurRadius = blurRadius.coerceIn(LOCKSCREEN_CURTAIN_BLUR_RADIUS_MIN, LOCKSCREEN_CURTAIN_BLUR_RADIUS_MAX),
+        materialMode = materialMode.coerceIn(LOCKSCREEN_CURTAIN_MATERIAL_LIQUID_GLASS, LOCKSCREEN_CURTAIN_MATERIAL_VEIL),
         glassBlurRadius = glassBlurRadius.coerceIn(LOCKSCREEN_CURTAIN_GLASS_BLUR_MIN, LOCKSCREEN_CURTAIN_GLASS_BLUR_MAX),
         tintTone = tintTone.coerceIn(LOCKSCREEN_CURTAIN_TINT_AUTO, LOCKSCREEN_CURTAIN_TINT_LIGHT),
         tintAlphaPercent = tintAlphaPercent.coerceIn(
@@ -236,10 +230,6 @@ internal fun readLockscreenCurtainUnlockSettings(preferences: SharedPreferences)
             KEY_LOCKSCREEN_CURTAIN_UNLOCK_MATERIAL,
             LOCKSCREEN_CURTAIN_MATERIAL_GLASS,
         ),
-        blurRadius = preferences.getInt(
-            KEY_LOCKSCREEN_CURTAIN_UNLOCK_BLUR_RADIUS,
-            LOCKSCREEN_CURTAIN_BLUR_RADIUS_DEFAULT,
-        ),
         glassBlurRadius = preferences.getInt(
             KEY_LOCKSCREEN_CURTAIN_UNLOCK_GLASS_BLUR_RADIUS,
             LOCKSCREEN_CURTAIN_GLASS_BLUR_DEFAULT,
@@ -298,7 +288,7 @@ internal fun completeLockscreenCurtainUnlockPreset(values: JSONObject) {
     ensureFloat(KEY_LOCKSCREEN_CURTAIN_UNLOCK_RETURN_SPEED, LOCKSCREEN_CURTAIN_RETURN_SPEED_DEFAULT)
     ensureFloat(KEY_LOCKSCREEN_CURTAIN_UNLOCK_FADE_SPEED, LOCKSCREEN_CURTAIN_FADE_SPEED_DEFAULT)
     ensureInt(KEY_LOCKSCREEN_CURTAIN_UNLOCK_MATERIAL, LOCKSCREEN_CURTAIN_MATERIAL_GLASS)
-    ensureInt(KEY_LOCKSCREEN_CURTAIN_UNLOCK_BLUR_RADIUS, LOCKSCREEN_CURTAIN_BLUR_RADIUS_DEFAULT)
+    values.remove(LEGACY_CURTAIN_BLUR_RADIUS)
     ensureInt(KEY_LOCKSCREEN_CURTAIN_UNLOCK_GLASS_BLUR_RADIUS, LOCKSCREEN_CURTAIN_GLASS_BLUR_DEFAULT)
     ensureInt(KEY_LOCKSCREEN_CURTAIN_UNLOCK_TINT_TONE, LOCKSCREEN_CURTAIN_TINT_AUTO)
     ensureInt(KEY_LOCKSCREEN_CURTAIN_UNLOCK_TINT_ALPHA, LOCKSCREEN_CURTAIN_TINT_ALPHA_DEFAULT)
@@ -343,7 +333,7 @@ class LockscreenCurtainUnlockSettingsStore(context: Context) {
             .putFloat(KEY_LOCKSCREEN_CURTAIN_UNLOCK_RETURN_SPEED, settings.returnSpeed)
             .putFloat(KEY_LOCKSCREEN_CURTAIN_UNLOCK_FADE_SPEED, settings.fadeSpeed)
             .putInt(KEY_LOCKSCREEN_CURTAIN_UNLOCK_MATERIAL, settings.materialMode)
-            .putInt(KEY_LOCKSCREEN_CURTAIN_UNLOCK_BLUR_RADIUS, settings.blurRadius)
+            .remove(LEGACY_CURTAIN_BLUR_RADIUS)
             .putInt(KEY_LOCKSCREEN_CURTAIN_UNLOCK_GLASS_BLUR_RADIUS, settings.glassBlurRadius)
             .putInt(KEY_LOCKSCREEN_CURTAIN_UNLOCK_TINT_TONE, settings.tintTone)
             .putInt(KEY_LOCKSCREEN_CURTAIN_UNLOCK_TINT_ALPHA, settings.tintAlphaPercent)

@@ -995,7 +995,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.LOCKSCREEN_CAPSULE -> "锁屏 胶囊 通知 媒体 lockscreen capsule notification media"
     PageId.LOCKSCREEN_WIDGET_EDITOR -> "锁屏 小组件 编辑 电量 天气 lockscreen widgets editor battery weather"
     PageId.LOCKSCREEN_SHORTCUT_BACKGROUND -> "锁屏 快捷功能 背景 手电筒 相机 lockscreen shortcuts flashlight camera"
-    PageId.LOCKSCREEN_CURTAIN_UNLOCK -> "锁屏 解锁 退场 动效 动画 过渡层 上滑 物理 弹簧 模糊 柔光玻璃 蒙层 lockscreen unlock dismissal motion transition swipe spring blur glass veil"
+    PageId.LOCKSCREEN_CURTAIN_UNLOCK -> "锁屏 解锁 退场 动效 动画 过渡层 上滑 物理 弹簧 液态玻璃 折射 柔光玻璃 蒙层 リキッドガラス lockscreen unlock dismissal motion transition swipe spring liquid refraction glass veil"
     PageId.UNLOCK_ISLAND -> "解锁岛 指纹 人脸 动画 unlock island fingerprint face animation"
     PageId.LIFT_TO_WAKE_SCHEDULE -> "抬起亮屏 时间段 定时 raise lift wake schedule"
     PageId.CUSTOM_DEPTH_WALLPAPER -> "锁屏 景深 壁纸 depth wallpaper lockscreen"

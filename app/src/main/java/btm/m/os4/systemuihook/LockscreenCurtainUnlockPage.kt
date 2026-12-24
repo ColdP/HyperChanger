@@ -150,7 +150,7 @@ internal fun LockscreenCurtainUnlockPage(back: () -> Unit) {
                         OverlayDropdownPreference(
                             title = tr("lockscreenCurtainMaterial", "过渡层形态"),
                             items = listOf(
-                                tr("lockscreenCurtainMaterialBlur", "背景模糊"),
+                                tr("lockscreenCurtainMaterialLiquidGlass", "液态玻璃"),
                                 tr("lockscreenCurtainMaterialGlass", "柔光玻璃"),
                                 tr("lockscreenCurtainMaterialVeil", "纯净蒙层"),
                             ),
@@ -173,21 +173,6 @@ internal fun LockscreenCurtainUnlockPage(back: () -> Unit) {
                             range = LOCKSCREEN_CURTAIN_FADE_SPEED_MIN..LOCKSCREEN_CURTAIN_FADE_SPEED_MAX,
                             defaultValue = LOCKSCREEN_CURTAIN_FADE_SPEED_DEFAULT,
                         ) { value -> update { it.copy(fadeSpeed = value) } }
-
-                        AnimatedVisibility(
-                            visible = state.materialMode == LOCKSCREEN_CURTAIN_MATERIAL_BLUR,
-                            enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
-                            exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
-                        ) {
-                            Column {
-                                ParameterIntSlide(
-                                    title = tr("lockscreenCurtainBlurRadius", "背景模糊强度"),
-                                    value = state.blurRadius,
-                                    range = LOCKSCREEN_CURTAIN_BLUR_RADIUS_MIN..LOCKSCREEN_CURTAIN_BLUR_RADIUS_MAX,
-                                    defaultValue = LOCKSCREEN_CURTAIN_BLUR_RADIUS_DEFAULT,
-                                ) { value -> update { it.copy(blurRadius = value) } }
-                            }
-                        }
 
                         AnimatedVisibility(
                             visible = state.materialMode == LOCKSCREEN_CURTAIN_MATERIAL_GLASS,

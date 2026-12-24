@@ -27,10 +27,6 @@ add_library(hyperchanger_folder SHARED
 target_include_directories(hyperchanger_folder PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(hyperchanger_folder PRIVATE cxx_std_20)
 target_compile_options(hyperchanger_folder PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
-# The runtime observer and compatibility probe share inline AOT scanners.
-# Keep debug symbols, but avoid unoptimized loops over millions of words.
-set_source_files_properties(targets/home/folder_spacing.cpp targets/home/home_compatibility_probe.cpp
-    PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 target_link_options(hyperchanger_folder PRIVATE -Wl,-z,max-page-size=16384)
 target_link_libraries(hyperchanger_folder PRIVATE android log dl)
 

@@ -18,6 +18,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import btm.m.os4.systemuihook.ModuleLog as Log
+import btm.m.os4.systemuihook.newnotificationcenter.LiquidGlassEdgeView
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import java.lang.ref.WeakReference
 import java.lang.reflect.Constructor
@@ -36,7 +37,7 @@ import kotlin.math.sqrt
 
 /**
  * Owns the lockscreen swipe-up dismissal motion: lifting a rounded translucent overlay layer
- * (soft glass, background blur, or tinted veil) with the lockscreen elements on swipe-up,
+ * (liquid glass, soft glass, or tinted veil) with the lockscreen elements on swipe-up,
  * dimming the wallpaper underneath with screen-corner cutouts, optionally holding the clock
  * container pose, and smoothly crossfading into the home or app surface with spring physics.
  */
@@ -91,7 +92,6 @@ internal class LockscreenCurtainUnlockHooks(
     @Volatile private var viewGlassSdfMaxSizeMethod: Method? = null
     @Volatile private var miGlassCompatClass: Class<*>? = null
     @Volatile private var glassTokenClass: Class<*>? = null
-    @Volatile private var cachedMaxBlurRadiusPx = -1
     @Volatile private var cachedNativeGlassRecipe: FloatArray? = null
 
     // Panel state cache
@@ -213,7 +213,9 @@ internal class LockscreenCurtainUnlockHooks(
                             resetCurtainToIdle(state)
                         } else {
                             state.appliedGlassBlurRadius = -1
-                            state.appliedPureBlurRadius = -1
+                            if (updated.materialMode != LOCKSCREEN_CURTAIN_MATERIAL_LIQUID_GLASS) {
+                                state.curtainView?.clearEdge()
+                            }
                             state.appliedTintColor = Int.MIN_VALUE
                             state.appliedCornerRadiusPx = -1f
                             refreshStateConfig(state)
@@ -616,11 +618,6 @@ internal class LockscreenCurtainUnlockHooks(
                     runCatching {
                         if (state.curtainView == null && !dismissSpringActive && !state.dragging && state.rootView.isAttachedToWindow) {
                             ensureCurtainView(state)
-                            val curtain = state.curtainView
-                            if (curtain != null && curtain.width > 0 && settings.materialMode == LOCKSCREEN_CURTAIN_MATERIAL_BLUR) {
-                                applyPureBlurRadius(curtain, 0)
-                                state.appliedPureBlurRadius = 0
-                            }
                         }
                     }
                 }, 1500L)
@@ -1107,6 +1104,7 @@ internal class LockscreenCurtainUnlockHooks(
         state.hiddenForBouncer = false
         state.dimFadeStarted = false
         clearCurtainElevation(state)
+        state.curtainView?.clearEdge()
         try {
             controller?.let {
                 invokeMethod(it, "updateKeyguardElementsExpansionInternal", Float::class.javaPrimitiveType!!, 1f)
@@ -1167,7 +1165,12 @@ internal class LockscreenCurtainUnlockHooks(
                 curtain.visibility = View.VISIBLE
             }
             updateCurtainAppearance(state, curtain)
-            updateCurtainMaterial(state, curtain, curtainAlpha)
+            updateCurtainMaterial(state, curtain)
+            if (state.materialMode == LOCKSCREEN_CURTAIN_MATERIAL_LIQUID_GLASS && curtainAlpha > 0f && clamped < 1f) {
+                curtain.updateEdge(state.cornerRadiusPx)
+            } else {
+                curtain.clearEdge()
+            }
         }
 
         // Counter-translate depth foreground layers so they stay anchored while fading out
@@ -1207,60 +1210,31 @@ internal class LockscreenCurtainUnlockHooks(
             targetRadius, targetRadius,
             targetRadius, targetRadius,
         )
-        if (state.appliedMaterialMode == LOCKSCREEN_CURTAIN_MATERIAL_GLASS) {
+        if (state.appliedMaterialMode == LOCKSCREEN_CURTAIN_MATERIAL_GLASS ||
+            state.appliedMaterialMode == LOCKSCREEN_CURTAIN_MATERIAL_LIQUID_GLASS
+        ) {
             applyRoundedOutline(curtain, targetRadius, enabled = true)
         }
     }
 
-    private fun updateCurtainMaterial(state: PanelCurtainState, curtain: View, curtainAlpha: Float) {
-        if (curtain.width <= 0) return
-
+    private fun updateCurtainMaterial(state: PanelCurtainState, curtain: View) {
         val desiredMode = state.materialMode
         if (desiredMode != state.appliedMaterialMode) {
             if (state.appliedMaterialMode == LOCKSCREEN_CURTAIN_MATERIAL_GLASS) {
                 clearSoftGlassMaterial(curtain)
             }
-            if (state.appliedMaterialMode == LOCKSCREEN_CURTAIN_MATERIAL_BLUR && desiredMode == LOCKSCREEN_CURTAIN_MATERIAL_VEIL) {
-                clearPureBlur(curtain)
-            }
             state.appliedMaterialMode = desiredMode
-            state.appliedPureBlurRadius = -1
             state.appliedGlassBlurRadius = -1
-            when (desiredMode) {
-                LOCKSCREEN_CURTAIN_MATERIAL_GLASS -> {
-                    applyPureBlurRadius(curtain, 0)
-                    applyRoundedOutline(curtain, state.cornerRadiusPx, enabled = true)
-                }
-                LOCKSCREEN_CURTAIN_MATERIAL_VEIL -> {
-                    clearPureBlur(curtain)
-                    applyRoundedOutline(curtain, state.cornerRadiusPx, enabled = false)
-                }
-                else -> {
-                    applyRoundedOutline(curtain, state.cornerRadiusPx, enabled = false)
-                }
-            }
+            applyRoundedOutline(curtain, state.cornerRadiusPx, enabled = desiredMode != LOCKSCREEN_CURTAIN_MATERIAL_VEIL)
         }
 
-        if (state.appliedMaterialMode == LOCKSCREEN_CURTAIN_MATERIAL_GLASS) {
-            val targetGlassBlur = state.glassBlurRadius
-            if (targetGlassBlur != state.appliedGlassBlurRadius) {
-                val applied = applySoftGlassToCurtain(curtain, targetGlassBlur)
-                if (applied) {
-                    state.appliedGlassBlurRadius = targetGlassBlur
-                } else {
-                    clearSoftGlassMaterial(curtain)
-                    applyRoundedOutline(curtain, state.cornerRadiusPx, enabled = false)
-                    state.appliedMaterialMode = LOCKSCREEN_CURTAIN_MATERIAL_BLUR
-                    state.appliedGlassBlurRadius = -1
-                }
-            }
-        }
-
-        if (state.appliedMaterialMode == LOCKSCREEN_CURTAIN_MATERIAL_BLUR) {
-            val quantized = ((state.maxPureBlurRadius * curtainAlpha) / 6f).roundToInt() * 6
-            if (quantized != state.appliedPureBlurRadius) {
-                state.appliedPureBlurRadius = quantized
-                applyPureBlurRadius(curtain, quantized)
+        if (desiredMode == LOCKSCREEN_CURTAIN_MATERIAL_GLASS && curtain.width > 0 &&
+            state.glassBlurRadius != state.appliedGlassBlurRadius
+        ) {
+            if (applySoftGlassToCurtain(curtain, state.glassBlurRadius)) {
+                state.appliedGlassBlurRadius = state.glassBlurRadius
+            } else {
+                clearSoftGlassMaterial(curtain)
             }
         }
     }
@@ -1278,10 +1252,6 @@ internal class LockscreenCurtainUnlockHooks(
         if (curtain != null) {
             setTranslationYIfChanged(curtain, -state.liftHeightPx)
             setAlphaIfChanged(curtain, 0f)
-            if (state.appliedMaterialMode == LOCKSCREEN_CURTAIN_MATERIAL_BLUR) {
-                state.appliedPureBlurRadius = -1
-                applyPureBlurRadius(curtain, 0)
-            }
         }
         resetElementScales(state)
         setAlphaIfChanged(state.rootView, 0f)
@@ -1298,6 +1268,7 @@ internal class LockscreenCurtainUnlockHooks(
         if (!dismissSpringActive && !returnSpringActive) {
             frameDriver.stop(motionTick)
         }
+        state.curtainView?.clearEdge()
         val wasMoved = state.dragging || state.rootView.translationY != 0f
         state.dragging = false
         if (wasMoved || state.parkedOffscreen) {
@@ -1322,7 +1293,7 @@ internal class LockscreenCurtainUnlockHooks(
         val parent = root.parent as? ViewGroup ?: return
         val context = root.context ?: return
         try {
-            val view = View(context).apply {
+            val view = LiquidGlassEdgeView(context).apply {
                 background = GradientDrawable().apply {
                     setColor(0)
                     cornerRadii = floatArrayOf(
@@ -1597,7 +1568,7 @@ internal class LockscreenCurtainUnlockHooks(
         clearCurtainElevation(previous)
         val oldCurtain = previous.curtainView
         previous.curtainView = null
-        previous.appliedPureBlurRadius = -1
+        oldCurtain?.clearEdge()
         previous.appliedGlassBlurRadius = -1
         previous.appliedMaterialMode = -1
         previous.appliedTintColor = Int.MIN_VALUE
@@ -1617,8 +1588,6 @@ internal class LockscreenCurtainUnlockHooks(
         state.dragCurveMaxEase = (current.dragCurvePercent / 100f).coerceIn(0f, 1f)
         state.fadeSpeed = current.fadeSpeed
         state.materialMode = current.materialMode
-        val maxDeviceBlur = resolveMaxBlurRadiusPx(state.rootView)
-        state.maxPureBlurRadius = min(current.blurRadius, maxDeviceBlur)
         state.glassBlurRadius = current.glassBlurRadius
         state.tintTone = current.tintTone
         state.tintAlphaPercent = current.tintAlphaPercent
@@ -2057,7 +2026,7 @@ internal class LockscreenCurtainUnlockHooks(
     }
 
     // -------------------------------------------------------------------------
-    // Material APIs (Background Blur, Soft Glass & Translucent Veil)
+    // Material APIs (Soft Glass)
     // -------------------------------------------------------------------------
 
     private fun resolveMaterialApis(classLoader: ClassLoader) {
@@ -2085,25 +2054,6 @@ internal class LockscreenCurtainUnlockHooks(
             glassTokenClass = runCatching {
                 Class.forName(MIUIX_GLASS_TOKEN_CLASS, false, classLoader)
             }.getOrNull()
-        }
-    }
-
-    private fun applyPureBlurRadius(view: View, radiusPx: Int) {
-        runCatching {
-            passWindowBlurMethod?.invoke(view, true)
-            viewBlurModeMethod?.invoke(view, 1)
-            backgroundBlurModeMethod?.invoke(view, 1)
-            backgroundBlurRadiusMethod?.invoke(view, radiusPx)
-            disableContainBelowMethod?.invoke(view, true)
-        }
-    }
-
-    private fun clearPureBlur(view: View) {
-        runCatching {
-            backgroundBlurRadiusMethod?.invoke(view, 0)
-            backgroundBlurModeMethod?.invoke(view, 0)
-            viewBlurModeMethod?.invoke(view, 0)
-            passWindowBlurMethod?.invoke(view, false)
         }
     }
 
@@ -2137,6 +2087,14 @@ internal class LockscreenCurtainUnlockHooks(
         runCatching {
             applyMaterialType(view, 0)
             applyGlassParameters(view, FloatArray(42))
+        }
+        runCatching { applyGlassBlurRadius(view, 0, 0) }
+        runCatching {
+            backgroundBlurRadiusMethod?.invoke(view, 0)
+            backgroundBlurModeMethod?.invoke(view, 0)
+            viewBlurModeMethod?.invoke(view, 0)
+            passWindowBlurMethod?.invoke(view, false)
+            disableContainBelowMethod?.invoke(view, false)
         }
     }
 
@@ -2287,26 +2245,6 @@ internal class LockscreenCurtainUnlockHooks(
             }
             out
         }.getOrNull()
-    }
-
-    private fun resolveMaxBlurRadiusPx(view: View): Int {
-        if (cachedMaxBlurRadiusPx > 0) return cachedMaxBlurRadiusPx
-        val resolved = runCatching {
-            val res = view.context.resources
-            val combinedId = res.getIdentifier("combined_blur_max_radius", "dimen", "com.android.systemui")
-            if (combinedId != 0) {
-                val px = res.getDimensionPixelSize(combinedId)
-                if (px > 0) return@runCatching px
-            }
-            val notifId = res.getIdentifier("notification_container_blur_radius", "dimen", "com.android.systemui")
-            if (notifId != 0) {
-                val px = res.getDimensionPixelSize(notifId)
-                if (px > 0) return@runCatching px
-            }
-            max(1, (res.displayMetrics.density * 40f).roundToInt())
-        }.getOrDefault(100)
-        cachedMaxBlurRadiusPx = resolved
-        return resolved
     }
 
     private fun applyRoundedOutline(view: View, cornerRadius: Float, enabled: Boolean) {
@@ -2461,21 +2399,19 @@ internal class LockscreenCurtainUnlockHooks(
         val isTrackingMethod: Method?,
         val isClosingMethod: Method?,
     ) {
-        var curtainView: View? = null
+        var curtainView: LiquidGlassEdgeView? = null
         var dimScrimView: CurtainDimScrimView? = null
         var depthInitialTranslationY: FloatArray? = null
         var maxTrackedProgress = 0f
         var liftRatio = LOCKSCREEN_CURTAIN_LIFT_RATIO_DEFAULT
         var dragCurveMaxEase = LOCKSCREEN_CURTAIN_DRAG_CURVE_DEFAULT / 100f
         var fadeSpeed = LOCKSCREEN_CURTAIN_FADE_SPEED_DEFAULT
-        var maxPureBlurRadius = LOCKSCREEN_CURTAIN_BLUR_RADIUS_DEFAULT
         var glassBlurRadius = LOCKSCREEN_CURTAIN_GLASS_BLUR_DEFAULT
         var materialMode = LOCKSCREEN_CURTAIN_MATERIAL_GLASS
         var tintTone = LOCKSCREEN_CURTAIN_TINT_AUTO
         var tintAlphaPercent = LOCKSCREEN_CURTAIN_TINT_ALPHA_DEFAULT
         var liftHeightPx = 0f
         var cornerRadiusPx = 0f
-        var appliedPureBlurRadius = -1
         var appliedGlassBlurRadius = -1
         var appliedTintColor = Int.MIN_VALUE
         var appliedCornerRadiusPx = -1f
