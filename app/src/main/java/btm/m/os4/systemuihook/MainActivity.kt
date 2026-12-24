@@ -1602,7 +1602,6 @@ private fun Root(
                     ControlCenterTopContentSettingsStore(context).syncRemote(it)
                     IslandSmoothingSettingsStore(context).syncRemote(it)
                     IslandSpacingSettingsStore(context).syncRemote(it)
-                    MultiSmallIslandSettings.Store(context).syncRemote(it)
                     DynamicIslandAppearanceSettingsStore(context).syncRemote(it)
                     LockscreenFaceUnlockSettingsStore(context).syncRemote(it)
                     LockscreenCurtainUnlockSettingsStore(context).syncRemote(it)
@@ -10402,8 +10401,6 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
     var smoothingSettings by remember { mutableStateOf(smoothingStore.settings) }
     val spacingStore = remember(context) { IslandSpacingSettingsStore(context) }
     var spacingSettings by remember { mutableStateOf(spacingStore.settings) }
-    val multiSmallIslandStore = remember(context) { MultiSmallIslandSettings.Store(context) }
-    var multiSmallIslandEnabled by remember { mutableStateOf(multiSmallIslandStore.enabled) }
     val appearanceStore = remember(context) { DynamicIslandAppearanceSettingsStore(context) }
     var appearanceSettings by remember { mutableStateOf(appearanceStore.settings) }
     fun updateWidth(transform: (IslandWidthSettings) -> IslandWidthSettings) {
@@ -10429,24 +10426,10 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
         smoothingSettings = smoothingStore.settings
         service?.let(spacingStore::syncRemote)
         spacingSettings = spacingStore.settings
-        service?.let(multiSmallIslandStore::syncRemote)
-        multiSmallIslandEnabled = multiSmallIslandStore.enabled
         service?.let(appearanceStore::syncRemote)
         appearanceSettings = appearanceStore.settings
     }
     AppList(p, scroll, 28) {
-        item {
-            Group(tr("islandMultiSmallGroup", "多小岛")) {
-                SwitchPreference(
-                    title = tr("islandMultiSmallEnabled", "允许显示两个小岛"),
-                    checked = multiSmallIslandEnabled,
-                    onCheckedChange = { enabled ->
-                        multiSmallIslandStore.update(service, enabled)
-                        multiSmallIslandEnabled = multiSmallIslandStore.enabled
-                    },
-                )
-            }
-        }
         item {
             Group(tr("islandCollapsedSmoothingGroup", "背景平滑")) {
                 SwitchPreference(

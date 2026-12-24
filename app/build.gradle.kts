@@ -25,8 +25,8 @@ android {
         applicationId = "btm.m.os4.systemuihook"
         minSdk = 35
         targetSdk = 37
-        versionCode = 1020339
-        versionName = "1.2.3"
+        versionCode = 1020439
+        versionName = "1.2.4"
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         ndk { abiFilters += "arm64-v8a" }
 
@@ -69,6 +69,22 @@ android {
     }
 
     packaging {
+        // avif-coder is installed on demand from the pinned runtime archive.
+        jniLibs.excludes += setOf(
+            "**/libaom.so",
+            "**/libcoder.so",
+            "**/libdav1d.so",
+            "**/libde265.so",
+            "**/libheif.so",
+            "**/libx265.so",
+        )
+        // tesseract4android is installed on demand from the pinned runtime archive.
+        jniLibs.excludes += setOf(
+            "**/libjpeg.so",
+            "**/libleptonica.so",
+            "**/libpngx.so",
+            "**/libtesseract.so",
+        )
         resources {
             merges += "META-INF/xposed/*"
             excludes += "**"

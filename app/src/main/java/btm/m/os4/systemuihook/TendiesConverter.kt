@@ -12,13 +12,13 @@ internal object TendiesConverter {
     const val WIDTH = 864
     const val HEIGHT = 1872
 
-    fun convert(archive: TendiesArchive, variant: TendiesArchive.Variant, dark: Boolean,
+    fun convert(context: android.content.Context, archive: TendiesArchive, variant: TendiesArchive.Variant, dark: Boolean,
                 work: File, target: File, cover: File, progress: (Int, Int) -> Unit): String {
         val frame = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(frame)
             val encoder = TendiesEncoder(frame)
-            TendiesScene(archive, variant, dark).use { scene ->
+            TendiesScene(context, archive, variant, dark).use { scene ->
                 val id = scene.mode + UUID.randomUUID().toString().replace("-", "")
                 val lock = PersonaTrack.lock(id)
                 val home = PersonaTrack.home(id)

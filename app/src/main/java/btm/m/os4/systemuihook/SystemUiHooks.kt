@@ -29,20 +29,7 @@ internal class SystemUiHooks(
     private val logTag: String,
 ) {
     private val islandSimulationGlowBridgeClasses = mutableSetOf<Class<*>>()
-    private val multiSmallIslandHook = MultiSmallIslandHook(module, hookDeoptimized, logTag)
     private val powerMenuHooks = PowerMenuHooks(module, hookDeoptimized, logTag)
-
-    fun installMultiSmallIslandClockHook(classLoader: ClassLoader, preferences: SharedPreferences) {
-        if (ModuleSafetyRuntime.allows(SafetySection.ISLAND) && MultiSmallIslandSettings.isEnabled(preferences)) {
-            multiSmallIslandHook.installClock(classLoader)
-        }
-    }
-
-    fun installMultiSmallIslandHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
-        if (ModuleSafetyRuntime.allows(SafetySection.ISLAND) && MultiSmallIslandSettings.isEnabled(preferences)) {
-            multiSmallIslandHook.install(classLoader)
-        }
-    }
 
     fun installPowerMenuHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
         powerMenuHooks.install(classLoader, preferences)

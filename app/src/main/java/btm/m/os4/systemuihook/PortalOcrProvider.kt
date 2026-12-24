@@ -11,7 +11,6 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.Looper
-import com.googlecode.tesseract.android.TessBaseAPI
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -40,14 +39,13 @@ class PortalOcrProvider : ContentProvider() {
         val identity = Binder.clearCallingIdentity()
         return try {
             PortalOcrModelStore.get(context).withModel { directory ->
-                val engine = TessBaseAPI()
+                val factory = OptionalRuntime.ocr.bridge(context, directory.parentFile!!) as OcrFactory
+                val engine = factory.create()
                 val timerLock = Any()
                 var finished = false
                 val timedOut = AtomicBoolean(false)
                 try {
-                    check(engine.init(directory.absolutePath, PORTAL_OCR_LANGUAGES, TessBaseAPI.OEM_LSTM_ONLY))
-                    engine.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
-                    engine.setImage(bitmap)
+                    engine.start(directory.absolutePath, PORTAL_OCR_LANGUAGES, bitmap)
                     val timer = deadline.schedule({
                         synchronized(timerLock) {
                             if (!finished) { timedOut.set(true); engine.stop() }
@@ -56,8 +54,8 @@ class PortalOcrProvider : ContentProvider() {
                     val text = try {
                         // getUTF8Text alone cannot be cancelled. The HOCR pass installs
                         // Tesseract's monitor so stop() works, then UTF8 reads that result.
-                        engine.getHOCRText(0)
-                        if (timedOut.get()) null else engine.utF8Text
+                        engine.recognize()
+                        if (timedOut.get()) null else engine.text()
                     } finally {
                         synchronized(timerLock) { finished = true; timer.cancel(false) }
                     }

@@ -73,7 +73,6 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     p.toDynamicIslandAppearanceSettings()
     readIslandSmoothingSettings(p)
     readIslandSpacingSettings(p)
-    MultiSmallIslandSettings.isEnabled(p)
     readIslandWidthSettings(p)
     readLiftToWakeSchedulePreferences(p)
     readLockscreenFaceUnlockSettings(p)

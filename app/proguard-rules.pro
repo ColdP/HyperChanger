@@ -25,3 +25,14 @@
 
 # Standalone injected entry for solidified com.miui.home APK.
 -keep class btm.m.os4.hyperpatch.HomeSolidifierEntry { *; }
+
+# Separate native search paths for optional runtimes. Keep the child loader
+# implementations and the public interfaces shared with the app loader.
+-keep class btm.m.os4.systemuihook.OcrBridge { *; }
+-keep class btm.m.os4.systemuihook.HeifBridge { *; }
+-keep interface btm.m.os4.systemuihook.OcrFactory { *; }
+-keep interface btm.m.os4.systemuihook.OcrSession { *; }
+-keep interface btm.m.os4.systemuihook.HeifDecoder { *; }
+-keep class com.googlecode.tesseract.** { *; }
+-keep class com.googlecode.leptonica.** { *; }
+-keep class com.radzivon.bartoshyk.avif.** { *; }

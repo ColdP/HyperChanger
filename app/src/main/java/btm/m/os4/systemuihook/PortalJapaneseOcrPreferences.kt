@@ -44,11 +44,11 @@ internal fun PortalJapaneseOcrPreferences(enabled: Boolean, onChange: (Boolean) 
         exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
     ) {
         ArrowPreference(
-            title = tr("OCR 中日英本地识别模型下载", "OCR 中日英本地识别模型下载"),
+            title = tr("OCR 中日英本地识别模型下载", "下载中日英 OCR 模型和运行库"),
             summary = when (state.phase) {
                 PortalModelPhase.CHECKING -> tr("正在检查模型…", "正在检查模型…")
                 PortalModelPhase.MISSING -> tr("未下载，点击下载", "未下载，点击下载")
-                PortalModelPhase.DOWNLOADING -> tr("正在下载，点击取消", "正在下载，点击取消") + " (${state.downloaded * 100 / PORTAL_OCR_MODEL_BYTES}%)"
+                PortalModelPhase.DOWNLOADING -> tr("正在下载，点击取消", "正在下载，点击取消") + " (${state.downloaded * 100 / (PORTAL_OCR_MODEL_BYTES + OptionalRuntime.ocr.bytes)}%)"
                 PortalModelPhase.CANCELLING -> tr("正在取消下载…", "正在取消下载…")
                 PortalModelPhase.READY -> if (state.deleteFailed) tr("删除失败，点击重试", "删除失败，点击重试") else tr("已下载，点击管理", "已下载，点击管理")
                 PortalModelPhase.DELETING -> tr("正在删除模型…", "正在删除模型…")
@@ -68,7 +68,7 @@ internal fun PortalJapaneseOcrPreferences(enabled: Boolean, onChange: (Boolean) 
     WindowDialog(
         show = enabled && modelDialog,
         title = tr("中日英识别模型名称", PORTAL_OCR_MODEL_NAME),
-        summary = tr("中日英识别模型", "中日英识别模型"),
+        summary = tr("中日英识别模型", "包含本地识别模型和 Tesseract 运行库"),
         titleTextAlign = TextAlign.Start,
         summaryTextAlign = TextAlign.Start,
         onDismissRequest = { modelDialog = false },
@@ -82,7 +82,7 @@ internal fun PortalJapaneseOcrPreferences(enabled: Boolean, onChange: (Boolean) 
     }
     WindowDialog(
         show = enabled && deleteDialog,
-        title = tr("删除中日英识别模型？", "删除中日英识别模型？"),
+        title = tr("删除中日英识别模型？", "删除中日英 OCR 模型和运行库？"),
         summary = tr("删除后需要重新下载才能使用增强识别能力。", "删除后需要重新下载才能使用增强识别能力。"),
         titleTextAlign = TextAlign.Start,
         summaryTextAlign = TextAlign.Start,

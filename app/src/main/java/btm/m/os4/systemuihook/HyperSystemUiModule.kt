@@ -1365,7 +1365,6 @@ class HyperSystemUiModule : XposedModule() {
                     statusBarHooks.installImportedIconHooks(preferences)
                     if (param.packageName == SYSTEM_UI) {
                         statusBarHooks.installAdjustmentHooks(param.defaultClassLoader, preferences)
-                        systemUiHooks.installMultiSmallIslandClockHook(param.defaultClassLoader, preferences)
                     }
                     islandSmoothingHook.install(param.defaultClassLoader, preferences)
                     if (param.packageName == SYSTEM_UI) {
@@ -3594,7 +3593,6 @@ class HyperSystemUiModule : XposedModule() {
         installMediaSourceIconHooks(classLoader, preferences)
         systemUiHooks.installDynamicIslandMiniBarHook(classLoader, preferences)
         systemUiHooks.installDynamicIslandAppearanceHooks(classLoader, preferences)
-        systemUiHooks.installMultiSmallIslandHooks(classLoader, preferences)
         os4100ScreenRecorderIslandHook.installPluginHooks(classLoader, preferences)
         if (!focusIslandWhitelistPluginHooksInstalled) {
             focusIslandWhitelistPluginHooksInstalled =

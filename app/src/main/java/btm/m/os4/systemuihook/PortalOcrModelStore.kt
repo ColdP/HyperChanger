@@ -48,7 +48,7 @@ internal class PortalOcrModelStore private constructor(context: Context) {
                 if (!removeLegacyPortalOcrModel(noBackupFilesDir)) ModuleLog.w("PortalOcr", "Legacy model cleanup failed")
                 partial.delete() // An app/process exit may have left an incomplete download.
                 staging.deleteRecursively()
-                validPortalOcrModel(model) && validPortalOcrLanguages(installedModels)
+                validPortalOcrModel(model) && validPortalOcrLanguages(installedModels) && OptionalRuntime.ocr.ready(directory)
             }.getOrDefault(false) }
             mutableState.value = PortalModelState(if (ready) PortalModelPhase.READY else PortalModelPhase.MISSING)
         }
@@ -63,6 +63,19 @@ internal class PortalOcrModelStore private constructor(context: Context) {
             var ready = false
             try {
                 check(requireNotNull(model.parentFile).mkdirs() || model.parentFile!!.isDirectory)
+                val runtime = OptionalRuntime.ocr
+                runtime.install(directory, current.cancelled::get, { current.connection = it }) { count ->
+                    synchronized(gate) {
+                        if (!current.cancelled.get()) mutableState.value = PortalModelState(PortalModelPhase.DOWNLOADING, count)
+                    }
+                }
+                if (validPortalOcrModel(model) && validPortalOcrLanguages(installedModels)) {
+                    synchronized(gate) {
+                        check(!current.cancelled.get())
+                        ready = true
+                    }
+                    return@launch
+                }
                 val connection = URL(PORTAL_OCR_MODEL_URL).openConnection() as HttpURLConnection
                 current.connection = connection
                 connection.connectTimeout = 15_000
@@ -76,7 +89,7 @@ internal class PortalOcrModelStore private constructor(context: Context) {
                     partial.outputStream().use { output ->
                         transferPortalOcrModel(input, output, current.cancelled::get) { count ->
                             synchronized(gate) {
-                                if (!current.cancelled.get()) mutableState.value = PortalModelState(PortalModelPhase.DOWNLOADING, count)
+                                if (!current.cancelled.get()) mutableState.value = PortalModelState(PortalModelPhase.DOWNLOADING, runtime.bytes + count)
                             }
                         }
                         output.fd.sync()
@@ -99,6 +112,7 @@ internal class PortalOcrModelStore private constructor(context: Context) {
                 // Show a localized retry state, never raw connection errors to the user.
             } finally {
                 current.connection?.disconnect()
+                if (!ready) files.write { OptionalRuntime.ocr.remove(directory) }
                 partial.delete()
                 staging.deleteRecursively()
                 synchronized(gate) {
@@ -127,7 +141,8 @@ internal class PortalOcrModelStore private constructor(context: Context) {
             val deleted = files.write { runCatching {
                 val removedLanguages = !installedModels.exists() || installedModels.deleteRecursively()
                 val removedArchive = !model.exists() || model.delete()
-                removedLanguages && removedArchive
+                val removedRuntime = OptionalRuntime.ocr.remove(directory)
+                removedLanguages && removedArchive && removedRuntime
             }.getOrDefault(false) }
             mutableState.value = PortalModelState(if (deleted) PortalModelPhase.MISSING else PortalModelPhase.READY, deleteFailed = !deleted)
             // A failed delete leaves the READY state; the UI lets the user retry.
@@ -135,7 +150,7 @@ internal class PortalOcrModelStore private constructor(context: Context) {
     }
 
     fun <T> withModel(action: (File) -> T): T? = files.read {
-        if (!runCatching { validPortalOcrModel(model) && validPortalOcrLanguages(installedModels) }.getOrDefault(false)) return@read null
+        if (!runCatching { validPortalOcrModel(model) && validPortalOcrLanguages(installedModels) && OptionalRuntime.ocr.ready(directory) }.getOrDefault(false)) return@read null
         action(installedModels)
     }
 

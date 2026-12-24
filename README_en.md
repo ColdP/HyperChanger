@@ -38,7 +38,7 @@ HyperChanger is a modern Xposed module for Xiaomi HyperOS 4. Its companion app c
 
 The source version is defined by `versionName` in [app/build.gradle.kts](app/build.gradle.kts); the README does not duplicate the version string. See [Releases](https://github.com/ColdP/HyperChanger/releases) for downloads and release notes.
 
-See the release notes for [1.2.3](RELEASE_NOTES_1.2.3.md) and [1.2.2](RELEASE_NOTES_1.2.2.md) in Simplified Chinese.
+This update focuses on interactive and dynamic wallpapers, launcher dynamic and shortcut icons, status-bar clock layouts, gesture-handle blur, soft glass for swipe-up unlock, and Leica Essential camera parameters. See the complete [1.2.4 release notes](RELEASE_NOTES_1.2.4.md). Earlier notes are available for [1.2.3](RELEASE_NOTES_1.2.3.md) and [1.2.2](RELEASE_NOTES_1.2.2.md) in Simplified Chinese.
 
 The project is still in testing and primarily targets **HyperOS 4 (Android 17)**. Device, region, system build, and app version differences can affect features. Meeting the minimum installation version does not imply full feature support.
 
@@ -46,6 +46,7 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 
 ### Notifications, Control Center, and volume panel
 
+- Tune motion, wallpaper dimming and the lock-screen capsule in the immersive notification center, or switch to low-power mode. Per-app volume controls are available on compatible HyperOS 4 builds.
 - Configure notification-shade and Control Center backgrounds independently, plus materials, blur, opacity, and corners for regular, media, and focus notifications.
 - Clear Frost material parameter tuning: in Classic Clear Frost mode, configure built-in light/dark blend presets or custom 3-layer blends, separate notification and Control Center presets, Control Center light/dark mode, element blend opacity, highlight strokes (multiple sizes, 45° diagonal light, wide light field, and custom parameters), Control Center surface shadows, and backdrop blur/scale/opacity/custom tint without affecting Soft Glass mode.
 - **Classic Control Center optimization:** an independent feature for the legacy pull-down panel, off by default. Supports Soft Glass and Clear Frost (following global parameters or tuned independently), plus customizable tile grids, card styles, brightness and media volume sliders, and top-bar shortcut buttons. To switch back to the classic style in System Settings, enable “Unlock legacy Control Center style” and select both the System UI and Settings scopes.
@@ -62,15 +63,19 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 
 ### Super Island, status bar, and gesture handle
 
+- Preview custom clock formats, size each line independently and adjust spacing and alignment. The second line can show estimated battery power in watts, with a plus sign for net charging.
 - Adjust Super Island width, spacing between large and small islands, collapsed contour smoothing, and background materials.
 - Tune expanded-island soft-glass parameters independently or follow the global soft-glass settings.
 - Remove selected focus-notification and Super Island whitelist restrictions, customize notification backgrounds and media cards, integrate Quick Share with Xiaomi Super Island, and simulate regular, focus, and media notifications.
+- Choose the system or module layout for stacked dual-SIM signals. Hide Super Island during screen recording.
 - Customize status-bar seconds, stacked mobile signal indicators, network-type labels, icon visibility, scale, position, and spacing.
 - Right-of-clock status-bar icon layout: move selected icons (such as DND, alarm, network speed, and Bluetooth) to the right of the status-bar clock, with adjustable distance from the clock, icon spacing, scale, and vertical offset. Focus Mode can also replace the status-bar DND icon with the active mode's icon.
 - Adjust the global gesture handle's style and dimensions.
+- Add a blur effect to the system gesture handle.
 
 ### Lock screen, music, and wallpapers
 
+- The lock-screen editor supports Glass and Gradient Glass clocks, plus an adjustable swipe-up unlock transition with resistance, velocity, spring return, blur, and reveal timing.
 - Customize the lock-screen clock appearance, horizontal position, and depth effects. “Clock Avoidance” adaptively stretches large clock digits around the wallpaper subject's contour and resolves depth conflicts.
 - **Custom lock-screen clock fonts.** Import and preview local TTF or OTF fonts in the clock font library, or convert imported fonts to digits-only fonts. Select them from the font list in the always-on display and lock-screen editors.
 - Customize charging text, custom bottom text, bottom shortcuts, bottom gesture line (with material, width/height scaling, vertical offset, and unlock hint animation), fingerprint icon, and PIN entry appearance.
@@ -78,6 +83,7 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 - Lock-screen widgets: arrange up to 2 rows and 8 slots (wide and tall variants span multiple slots), combining world clock, countdown, notes, activity rings, flashlight, weather, battery, sunrise/sunset, steps, alarms, schedules, and signature images. Reorder widgets, follow the clock bottom, adjust scale and vertical position, tune colors and materials, and tap to toggle the flashlight or ringer mode. Widgets automatically hide when entering the music-cover or lyrics lock screen and restore upon exit.
 - Use music covers, a mini player, and full or compact lyrics on the lock screen. The vinyl cover supports record rotation, a tonearm, custom colors, and keeping the wallpaper with blur. Compact lyrics work with any cover style. Manage local lyrics in the lyrics library.
 - Configure raster-effect live wallpapers and export the current home and lock-screen wallpapers.
+- Import MP4, MOV, MKV or ZIP wallpapers, sync by group, set covers, export ZIP files and batch-download cloud wallpapers. Preview sleep, lock and home states offline and select color variants for imported `.tendies` scenes. HEIC, HEIF and AVIF layers require a 5.3 MB decoder download on first conversion.
 - Import, manage, preview, and activate HyperChanger depth-wallpaper packs.
 - Preserve soft-glass effects after applying global themes and remove OTA conversion restrictions on glass and overlay AOD clock materials.
 
@@ -86,15 +92,19 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 - Add a Dock to compatible HyperOS 4 Rust launchers, with solid-color, advanced-material, or soft-glass backgrounds and an entrance animation.
 - Adjust Dock height, horizontal and bottom margins, corners, colors, opacity, and blur.
 - Adjust glass blur and optical parameters independently for the launcher and Dock, or use global parameters; Dock also offers system defaults. Folders and recents have their own material settings. Customize folder columns, icon row spacing, and Dock icon vertical offset.
-- Launcher versions `8.01.02.9239` and `8.01.03.338` support adjustable full-screen folder blur and a gradual blur and fade at the top and bottom of scrollable folders.
+- Launcher versions `8.01.02.9239` and `8.01.03.1383` support adjustable full-screen folder blur and a gradual blur and fade at the top and bottom of scrollable folders. The module also adapts to Rust launcher `8.01.03.1383` and can solidify launcher features and current settings into the system launcher APK. Solidification requires CorePatch.
+- Scan the installed ARM64 launcher for Dock, folder and widget compatibility. Assign separate icons to different launcher entries for the same app. Rust Launcher `8.01.03.1383` is supported. Embedding settings into the launcher APK requires CorePatch.
 - Customize launcher icons with icon packs, per-app replacements, and imported images. Adjust the crop shape, corner radius, background color, and outline. Applying the icons requires Root access.
 - Customize launcher app opening and closing animations. Preview, save, and share spring curve presets and adjust damping, response time, transition tilt, and corner compensation.
+- Use independent maskless icons for pinned launcher shortcuts and translate compatible third-party dynamic icon packs into HyperOS MAML icons.
+- Browse and search SVG, vector, MIUIX, and Material icons in the icon catalog.
 - Remove HyperOS widget whitelist restrictions, allow Android widgets in widget stacks, and unlock soft-glass backgrounds for Android widgets.
 - Hide the recent-apps clear button while either retaining or disabling its action.
 - The Dock requires both System Framework and launcher scopes, plus a manual device restart on first use.
 
 ### Settings and rear screen
 
+- Use lock-screen lyric sources on the rear display, with bilingual lyrics, online translation fallback, romanization and text scaling.
 - Customize Settings home and My Device pages with backgrounds, device cards (including ColorOS style, Style 4, separated device details, and Monet storage progress bars), logos, device images, and displayed specifications; add a module shortcut.
 - Enable dual-pane mode on the Settings home page (with adjustable split ratio, landscape-only dual pane, and forced landscape unlock), gradient title-bar blur, and an advanced-material floating search bar (with customizable dimensions, icon/text scaling, and material parameters).
 - Browse local and cloud device-profile presets to preview, download, or apply device specifications.
@@ -108,18 +118,21 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 
 ### Camera, Gallery, Super XiaoAi, and input method
 
+- Customize the Gallery header and bottom toolbar. Choose whether photo cards show EXIF data, location, quality badges, cloud sync status and file paths.
 - Configure Leica LCC UI, Xiaomi 18-series camera feature unlocks, model-restriction removal, instant modes, and native focal lengths (via auto detection, preset catalog, or custom values) in compatible Camera versions (including 6.8).
+- Adjust Leica Essential capture settings for M3, M9 and M10-R. Gallery Editor offers local Legendary processing with additional tuning for M9 and M10-R.
 - Customize camera watermark brand/model and special suffixes, photo/video watermark libraries (ZIP import/export, unlock all watermarks, and remove front-camera limits), and custom shutter sounds (local audio import and online preset preview/download).
 - Unlock selected Gallery editing watermarks and Xiaomi 18-series editing features, subject to Gallery and media-editor version compatibility.
 - Add soft glass to the Super XiaoAi floating input box and adjust its material parameters independently.
 - Remove selected blacklist, clipboard, AI, and voice safety restrictions in Super XiaoAi input method.
+- Customize the Xiaomi edition of Sogou IME, including its appearance, settings header, promotions and telemetry.
 - Adjust keyboard glass appearance, colors, corners, opacity, and blur.
 
 ### Dialer, content extension, and environment detection
 
 - Customize dialpad background blur, opacity, border width and opacity, and corner offset; requires the Dialer and calls scope.
 - Adjust the content extension (Portal) background material, corners, expanded height, floating panel size, and icon size. Remove its full-screen scrim or keep developer mode enabled. Soft glass can use independent or global parameters.
-- Enhance Chinese, Japanese, and English text recognition in Portal, with in-app download, management, and deletion of local OCR models. Download the models before using enhanced recognition.
+- Download or delete the Chinese, Japanese and English OCR models and runtime in Portal settings. The first download is about 8.38 MB, or 3.16 MB if the models are already installed. System recognition remains available without them.
 - Other → Environment detection provides an experimental master switch and related detection adjustments for Xiaomi Trust Service and Security. The master switch defaults to off and reveals the individual options when enabled; confirm the on-screen notices before first enabling it. Select the required scopes. These options do not guarantee changes to every app's environment checks.
 - Experimental preinstalled privacy blocking targets System Helper and system security components, with separate controls for report endpoints, app inventory and usage statistics, device and SIM identifiers, and screen and audio capture. It is off by default and requires confirming the on-screen notices before first use.
 
@@ -134,6 +147,7 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 
 ### App bottom navigation
 
+- Custom bottom navigation is off by default. WeChat also offers glass effects for the chat header, avatar and input bar.
 - Supports QQ, Apple Music, Weibo, Xiaohongshu, Xiaomi Store, Mi Wallet, Mi Fitness, Luckin Coffee, Tencent Meeting, DouShengSheng, Meituan, Meituan Waimai, China Merchants Bank, WeChat, Pinduoduo, JD.com, Alipay, Instagram, Pinterest, Reddit, X, and GitHub. Choose styles, labels, and colors per app; unread indicators and other options depend on each adaptation.
 - Choose Liquid Glass, HyperOS bottom navigation (powered by MIUIX `GlassNavigationBar` floating glass capsule and trailing button), floating HyperOS, or floating HarmonyOS navigation.
 - For the three floating styles, adjust width and height independently per app (-100.00% to 100.00%, in 0.01% steps), vertical offset, and corners (-96 to 0; 0 retains the default capsule, -96 gives square corners). Backgrounds and existing selection capsules share the corner adjustment.
@@ -151,12 +165,15 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 - Add quick and anywhere-screenshot options. Automatically hide the status bar, with an option to hide Super Island as well, when taking a screenshot.
 - Customize transit and access card artwork in Xiaomi Smart Card. Import images or ZIP archives, preview and export designs, adjust corners and colors, and apply the artwork to card lists and related Mi Wallet entries.
 - Configure System Framework options for multiple or forced freeform windows, remembered window state and position, background activity for edge-docked windows, immediate volume adjustment, removal of high-volume warnings, forced dark mode, the native installer, and disabling the mandatory PIN entry every 72 hours.
+- Add function sliders beside the stock power-menu slider for Recovery, Fastboot, Fastbootd, and EDL. Use these boot-mode actions only if you understand their effects.
 - Disable system updates, remove selected OTA restrictions, and customize displayed system and SOTA versions.
 - Choose a ColorOS, iOS, or One UI style for System Updater. Customize the background, logo, version information, release notes card, buttons, and download progress bar. Title-bar gradient blur can be enabled separately.
 
 ### Module app, languages, and updates
 
+- Preview Liquid Glass 26 and 27 for the module and navigation bars. Adjust blur, background opacity and selected pill opacity.
 - A MIUIX-based settings interface (with COUI components) supporting Hyper, Harmony, and ColorOS interface styles, Glass / HyperOS Glass material switching, light/dark/system themes, multiple bottom navigation styles, global seamless 3D tilt shared transitions, and predictive back animations. Choose Hyper or Color icons for the home page and enable Monet colors. Use system colors, one of 10 built-in themes, or a custom color.
+- Preview common dialogs, text fields, buttons, preferences, sliders, and navigation components in the interface-elements page.
 - Open floating glass search to find specific settings by name, description, keyword, or app package ID (displayed with category icons) and jump directly to their pages. Choose whether results include the module's own settings.
 - Built-in Simplified Chinese, English, and Japanese, with language-pack import, export, and editing.
 - Import and export module settings as JSON or ZIP with supported resources, preview settings and assets before import, and manage scoped app restarts from the app.
@@ -228,6 +245,7 @@ Enable the module in Vector / LSPosed and select the scopes required by your fea
 | Meituan | `com.sankuai.meituan` |
 | Meituan Waimai | `com.sankuai.meituan.takeoutnew` |
 | China Merchants Bank | `cmb.pb` |
+| Sogou IME (Xiaomi Edition) | `com.sohu.inputmethod.sogou.xiaomi` |
 | WeChat | `com.tencent.mm` |
 | QQ | `com.tencent.mobileqq` |
 | Pinduoduo | `com.xunmeng.pinduoduo` |

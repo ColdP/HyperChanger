@@ -2,8 +2,6 @@
 package btm.m.os4.systemuihook
 
 import android.graphics.*
-import com.radzivon.bartoshyk.avif.coder.HeifCoder
-import com.radzivon.bartoshyk.avif.coder.PreferredColorConfig
 import kotlin.math.*
 
 private val numberPattern = Regex("""[-+]?(?:\d*\.)?\d+(?:[Ee][-+]?\d+)?""")
@@ -12,10 +10,17 @@ private fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
 
 /** State indices follow Sleep → Lock → Home. Core Animation's default coordinate space is y-up. */
 internal class TendiesScene(
+    context: android.content.Context,
     private val archive: TendiesArchive,
     private val variant: TendiesArchive.Variant,
     dark: Boolean,
 ) : java.io.Closeable {
+    private val heifDecoder by lazy {
+        val runtime = OptionalRuntime.heif
+        val root = java.io.File(context.noBackupFilesDir, "wallpaper-codecs")
+        runtime.install(root)
+        runtime.bridge(context, root) as HeifDecoder
+    }
     private val cache = mutableMapOf<String, Bitmap>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val docs = variant.documents.map { Document(it, archive.parse(it), dark) }
@@ -35,9 +40,9 @@ internal class TendiesScene(
     private fun image(path: String): Bitmap = cache.getOrPut(path) {
         val bytes = archive.bytes(path)
         val heif = path.substringAfterLast('.').lowercase() in setOf("heic", "heif", "avif")
-        val decoder = if (heif) HeifCoder() else null
+        val decoder = if (heif) heifDecoder else null
         val (w, h) = if (decoder != null) {
-            val size = requireNotNull(decoder.getSize(bytes))
+            val size = decoder.size(bytes)
             size.width to size.height
         } else {
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -47,7 +52,7 @@ internal class TendiesScene(
         require(w in 1..10000 && h in 1..10000 && w.toLong() * h <= 32000000)
         decodedPixels += w.toLong() * h
         require(decodedPixels <= 54000000)
-        decoder?.decode(bytes, PreferredColorConfig.RGBA_8888) ?: requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+        decoder?.decode(bytes) ?: requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
     }
 
     fun render(canvas: Canvas, state: Float, seconds: Float, foregroundOnly: Boolean = false) {

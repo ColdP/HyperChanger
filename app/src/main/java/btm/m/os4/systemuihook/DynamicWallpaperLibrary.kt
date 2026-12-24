@@ -691,7 +691,7 @@ internal class DynamicWallpaperLibrary(
                     val stem = "scene_$index"
                     val video = File(output, "$stem.mp4")
                     val cover = File(output, "$stem.jpg")
-                    val id = TendiesConverter.convert(archive, variant, dark, work, video, cover) { current, total ->
+                    val id = TendiesConverter.convert(context, archive, variant, dark, work, video, cover) { current, total ->
                         progress(index+1, variants.size, current * 100 / total)
                     }
                     val color = variant.name.removePrefix(sharedName).trim().ifBlank { (index+1).toString() }

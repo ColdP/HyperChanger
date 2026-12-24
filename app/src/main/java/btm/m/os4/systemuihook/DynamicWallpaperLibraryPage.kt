@@ -221,7 +221,7 @@ internal fun DynamicWallpaperLibraryPage(
                             conversion = tr("dyn_wp_tendies_progress", "正在转换交互壁纸 %1\$d/%2\$d · %3\$d%%").format(index, total, percent)
                         })
                     } catch (e: CancellationException) { throw e }
-                    catch (e: Throwable) { throw IllegalArgumentException(tr("dyn_wp_tendies_error", "无法转换此交互壁纸，请检查文件格式和剩余空间。"), e) }
+                    catch (e: Throwable) { throw IllegalArgumentException(tr("dyn_wp_tendies_error", "无法转换交互壁纸，请检查网络连接、文件格式和剩余空间。"), e) }
                     finally { conversion = null }
                 } else library.importPackZip(uri)
                 // Newly imported packs default to enabled and auto-sync to system sandbox immediately.
@@ -1260,7 +1260,7 @@ internal fun DynamicWallpaperLibraryPage(
             AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (pv == null) {
                     Text(
-                        conversion ?: tr("dyn_wp_tendies_info", "支持 MP4、MOV、MKV、ZIP 和 .tendies。交互壁纸会在本机转换，多个配色会合并显示。"),
+                        conversion ?: tr("dyn_wp_tendies_info", "支持 MP4、MOV、MKV、ZIP 和 .tendies。交互壁纸在本机转换，首次处理 HEIC、HEIF 或 AVIF 图层时需联网下载约 5.3 MB 解码库。"),
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
