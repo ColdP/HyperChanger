@@ -183,6 +183,7 @@ object ModulePresetCodec {
                 completeCameraFeaturePreset(values)
                 completeCameraWatermarkPreset(values)
                 completeCameraShutterPreset(values)
+                completeLegendaryImagePreset(values)
             }
             groups.put(groupName, values)
         }
@@ -335,6 +336,7 @@ object ModulePresetCodec {
                 completeCameraFeaturePreset(values)
                 completeCameraWatermarkPreset(values)
                 completeCameraShutterPreset(values)
+                completeLegendaryImagePreset(values)
             }
             PreviewGroup(
                 groupName,
@@ -492,6 +494,7 @@ object ModulePresetCodec {
                 completeCameraFeaturePreset(values)
                 completeCameraWatermarkPreset(values)
                 completeCameraShutterPreset(values)
+                completeLegendaryImagePreset(values)
             }
             val preserveMissingNavigation = groupName == REMOTE_PREFERENCE_GROUP
             if (groupName == REMOTE_PREFERENCE_GROUP) context.featureVersions.constrainPreset(values)

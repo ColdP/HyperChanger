@@ -3,6 +3,7 @@
 package btm.m.os4.systemuihook
 
 import android.graphics.Bitmap
+import btm.m.os4.systemuihook.LegendaryControl.*
 import android.graphics.ColorSpace
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -87,11 +88,20 @@ internal object MediaEditorLegendaryLocalRenderer {
     fun render(
         source: Bitmap,
         cameraMode: Int,
+        settings: LegendaryImageSettings,
         loader: ClassLoader,
         onProgress: (Int) -> Unit,
         log: (String) -> Unit,
     ): Bitmap? {
         if (source.isRecycled || source.width <= 0 || source.height <= 0) return null
+        // vv.a.n() uses editor IDs, distinct from the camera EXIF MomentSubMode.
+        val model = when (cameraMode) {
+            CAMERA_M9 -> LegendaryModel.M9
+            CAMERA_M10R -> LegendaryModel.M10R
+            else -> LegendaryModel.M3
+        }
+        val controls = settings.profile(model, local = true)
+        if (controls[STRENGTH] == 0f) return source.copy(Bitmap.Config.ARGB_8888, true)
         val startMs = System.currentTimeMillis()
         onProgress(12)
 
@@ -241,7 +251,8 @@ internal object MediaEditorLegendaryLocalRenderer {
         onProgress(52)
 
         // Check if Xiaomi's local OpenCL `liblegendrefine.so` is already downloaded so we avoid double grain.
-        val nativeRefineReady = isNativeRefineReady(loader)
+        // The optional native pass bakes in its own grain and cannot blend back to the original.
+        val nativeRefineReady = controls[GRAIN] == 1f && controls[STRENGTH] == 1f && isNativeRefineReady(loader)
         val grainStrength = when {
             nativeRefineReady && (cameraMode == CAMERA_M9 || cameraMode == CAMERA_M10R) -> 0f
             cameraMode == CAMERA_M3 -> 0.036f
@@ -286,7 +297,8 @@ internal object MediaEditorLegendaryLocalRenderer {
                             pyramid = pyramid,
                             metrics = metrics,
                             cameraMode = cameraMode,
-                            grainStrength = grainStrength,
+                            grainStrength = grainStrength * controls[GRAIN],
+                            controls = controls,
                         )
                     } finally {
                         latch.countDown()
@@ -427,6 +439,7 @@ internal object MediaEditorLegendaryLocalRenderer {
         metrics: SceneMetrics,
         cameraMode: Int,
         grainStrength: Float,
+        controls: LegendaryAdjustments,
     ) {
         val invW = 1f / w.toFloat()
         val invH = 1f / h.toFloat()
@@ -455,33 +468,40 @@ internal object MediaEditorLegendaryLocalRenderer {
             CAMERA_M9 -> 0.32f      // Bold Kodak CCD 3D subject pop
             CAMERA_M3 -> 0.36f      // Sculptural Monopan B&W micro-relief
             else -> 0.24f           // Velvety M10-R editorial relief
-        }
+        } * controls[CLARITY]
         val fineDetailGain = when (cameraMode) {
             CAMERA_M9 -> 0.14f
             CAMERA_M3 -> 0.22f
             else -> 0.25f           // 40MP Summicron-M crisp micro-texture
-        }
+        } * controls[DETAIL]
         val mtfAcutanceGain = when (cameraMode) {
             CAMERA_M9 -> 0.12f
             CAMERA_M3 -> 0.19f
             else -> 0.22f           // Directional MTF optical restoration
-        }
+        } * controls[SHARPNESS]
         val halTightGain = when (cameraMode) {
             CAMERA_M9 -> 0.075f
             CAMERA_M3 -> 0.055f
             else -> 0.036f
-        }
+        } * controls[HALATION]
         val halWideGain = when (cameraMode) {
             CAMERA_M9 -> 0.068f
             CAMERA_M3 -> 0.048f
             else -> 0.028f
-        }
+        } * controls[BLOOM]
         // Physical cos^4(theta) lens illumination falloff angle factor.
         val lensAngle = when (cameraMode) {
             CAMERA_M9 -> 0.44f      // Summilux-M 35/50 classic vignette
             CAMERA_M3 -> 0.48f      // Vintage M3 rangefinder optical falloff
             else -> 0.35f           // Modern Summicron-M APO gentle falloff
         }
+
+        val strength = controls[STRENGTH]
+        val skinProtection = controls[SKIN_PROTECTION]
+        val colorDensity = controls[COLOR_DENSITY]
+        val shadowLift = .28f * controls[SHADOW_LIFT]
+        val highlightCompression = metrics.highlightCompress * controls[HIGHLIGHT_COMPRESSION]
+        val vignette = controls[VIGNETTE]
 
         // Maintain a 5-row rolling buffer of original linear luma: [y-2, y-1, y, y+1, y+2]
         // so we can perform full 5x5 optical MTF acutance while writing output in-place.
@@ -578,7 +598,7 @@ internal object MediaEditorLegendaryLocalRenderer {
                 // Stage 3: Skin-tone & smooth-surface variance protection mask.
                 // Smooth low-variance surfaces (skin, clean sky) get damped micro-sharpening to avoid noise.
                 val structConf = (lVar / (lVar + 0.008f)).coerceIn(0f, 1f)
-                val skinMask = if (isM3) 0f else computeSkinMaskLinear(lr, lg, lb, linY)
+                val skinMask = if (isM3) 0f else computeSkinMaskLinear(lr, lg, lb, linY) * skinProtection
                 val texMask = ((0.18f + 0.82f * structConf) * (1f - 0.68f * skinMask)).coerceIn(0.12f, 1f)
 
                 // Anti-ringing 5x5 dual-ring optical MTF micro-acutance restoration.
@@ -604,24 +624,24 @@ internal object MediaEditorLegendaryLocalRenderer {
                     CAMERA_M9 -> {
                         // Deep Authentic black anchor + luminous mid-high presence + smooth highlight knee.
                         val toeAnchor = -0.10f * shadowRegion * (1f - 0.55f * metrics.lowKeyBoost)
-                        val hiKnee = -0.075f * highRegion * metrics.highlightCompress
+                        val hiKnee = -0.075f * highRegion * highlightCompression
                         toeAnchor + hiKnee
                     }
                     CAMERA_M3 -> {
                         // Ansel Adams Zone-System compression: deep obsidian Zone II, rich Zone V-VII.
                         val toeAnchor = -0.14f * shadowRegion * (1f - 0.45f * metrics.lowKeyBoost)
-                        val hiSilver = -0.06f * highRegion * metrics.highlightCompress
+                        val hiSilver = -0.06f * highRegion * highlightCompression
                         toeAnchor + hiSilver
                     }
                     else -> {
                         // M10-R 40MP high-DR local tone mapping: clean shadow detail recovery + velvety shoulder.
                         val shadowRec = 0.095f * shadowRegion * (1f - shadowRegion * 0.45f) * metrics.shadowLiftScale
-                        val hiShoulder = -0.070f * highRegion * metrics.highlightCompress
+                        val hiShoulder = -0.070f * highRegion * highlightCompression
                         shadowRec + hiShoulder
                     }
                 }
 
-                val targetLogY = baseCoarse + baseLogShift +
+                val targetLogY = baseCoarse + baseLogShift + shadowLift * shadowRegion +
                     midRelief * (1f + reliefGain * (0.45f + 0.55f * midWeight) * (1f - 0.35f * skinMask)) +
                     fineTex * (1f + fineDetailGain * texMask) +
                     softEdge * mtfAcutanceGain * texMask
@@ -663,7 +683,7 @@ internal object MediaEditorLegendaryLocalRenderer {
 
                     // Deepen CCD dye density on pure reds and cobalt blues; keep skin natural.
                     val density = 1f - (0.085f * bluePure + 0.055f * redPure * (1f - 0.7f * skinMask))
-                    val chroma = (1.06f + 0.08f * redPure * (1f - 0.75f * skinMask) + 0.06f * bluePure - 0.06f * greenPure)
+                    val chroma = (1.06f + 0.08f * redPure * (1f - 0.75f * skinMask) + 0.06f * bluePure - 0.06f * greenPure) * colorDensity
                     lr = max(0f, (curY + (lr - curY) * chroma) * density)
                     lg = max(0f, (curY + (lg - curY) * (chroma * 0.97f)) * density)
                     lb = max(0f, (curY + (lb - curY) * (chroma * 1.02f)) * density)
@@ -690,7 +710,7 @@ internal object MediaEditorLegendaryLocalRenderer {
                     val greenPure = ((lg - max(lr, lb)) / (curY + 0.06f)).coerceIn(0f, 1f)
                     val bluePure = ((lb - max(lr, lg)) / (curY + 0.06f)).coerceIn(0f, 1f)
 
-                    val chroma = (1.035f + 0.045f * redPure * (1f - 0.7f * skinMask) + 0.035f * bluePure - 0.05f * greenPure)
+                    val chroma = (1.035f + 0.045f * redPure * (1f - 0.7f * skinMask) + 0.035f * bluePure - 0.05f * greenPure) * colorDensity
                     lr = max(0f, curY + (lr - curY) * chroma)
                     lg = max(0f, curY + (lg - curY) * (chroma * 0.985f))
                     lb = max(0f, curY + (lb - curY) * chroma)
@@ -737,7 +757,8 @@ internal object MediaEditorLegendaryLocalRenderer {
                     val theta = sqrt(rad2) * lensAngle
                     val cTheta = cos(theta.toDouble()).toFloat()
                     val c2 = cTheta * cTheta
-                    val vig = (c2 * c2).coerceIn(0.62f, 1f)
+                    val falloff = (c2 * c2).coerceIn(0.62f, 1f)
+                    val vig = if (vignette == 1f) falloff else 1f - (1f - falloff) * vignette
                     lr *= vig
                     lg *= vig
                     lb *= vig
@@ -786,6 +807,12 @@ internal object MediaEditorLegendaryLocalRenderer {
                     }
                 }
 
+                if (strength < 1f) {
+                    val original = (1f - strength) / 255f
+                    sr = ((c ushr 16) and 255) * original + strength * sr.coerceIn(0f, 1f)
+                    sg = ((c ushr 8) and 255) * original + strength * sg.coerceIn(0f, 1f)
+                    sb = (c and 255) * original + strength * sb.coerceIn(0f, 1f)
+                }
                 val ri = (sr.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
                 val gi = (sg.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
                 val bi = (sb.coerceIn(0f, 1f) * 255f + 0.5f).toInt()

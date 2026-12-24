@@ -3,9 +3,6 @@
 package btm.m.os4.systemuihook
 
 import android.content.SharedPreferences
-import android.view.View
-import android.view.ViewGroup
-import android.widget.Button
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import java.lang.reflect.Array as ReflectArray
 import java.lang.reflect.Method
@@ -13,13 +10,9 @@ import java.lang.reflect.Modifier
 
 internal const val CLOCK_GLASS_LIMIT_KEY = "remove_clock_material_limit"
 internal const val CLOCK_EFFECT_GLASS = 5
-internal const val CLOCK_EFFECT_GRADIENT_GLASS = 6
-internal fun isClockGlass(effect: Any?) = effect == CLOCK_EFFECT_GLASS || effect == CLOCK_EFFECT_GRADIENT_GLASS
+internal fun isClockGlass(effect: Any?) = effect == CLOCK_EFFECT_GLASS
 
 private const val EDITOR = "com.miui.keyguard.editor"
-// The adapter requires a valid resource before binding. Only its own new item gets relabeled.
-private const val GRADIENT_TITLE = android.R.string.untitled
-
 internal class LockscreenClockGlassHooks(private val module: HyperSystemUiModule) {
     private val installed = mutableSetOf<Method>()
 
@@ -49,26 +42,6 @@ internal class LockscreenClockGlassHooks(private val module: HyperSystemUiModule
         part("clock effect picker") {
             val picker = loader.loadClass("$EDITOR.view.FontFilterView")
             val filters = ClockFilterRows(loader)
-            val adapter = loader.loadClass("$EDITOR.homepage.view.adapter.FontFilterTitleAdapter")
-            val holder = loader.loadClass("$EDITOR.homepage.view.adapter.FilterTitleViewHolder")
-            val titles = adapter.declaredFields.single { it.type == List::class.java }.apply { isAccessible = true }
-            val item = holder.getField("itemView")
-            val onBind = adapter.declaredMethods.single {
-                it.parameterTypes.contentEquals(arrayOf(holder, Integer.TYPE)) && it.returnType == Void.TYPE
-            }
-            bind(onBind) { chain ->
-                val result = chain.proceed()
-                runCatching {
-                    val list = titles.get(chain.thisObject) as List<*>
-                    if (list.getOrNull(chain.getArg(1) as Int) == GRADIENT_TITLE) {
-                        val button = findButton(item.get(chain.getArg(0)) as View) ?: return@runCatching
-                        button.text = UnlockIslandRuntime.tr(button.context, "clock_gradient_glass", "渐变玻璃")
-                        button.maxLines = 1
-                        button.setAutoSizeTextTypeUniformWithConfiguration(9, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-                    }
-                }
-                result
-            }
             picker.declaredMethods.filter {
                 (it.name == "setFontFilterData" && it.parameterCount == 8 ||
                     it.name == "resetFontFilterData" && it.parameterCount == 2) &&
@@ -124,14 +97,6 @@ internal class LockscreenClockGlassHooks(private val module: HyperSystemUiModule
         }
     }
 
-    private fun findButton(view: View): Button? {
-        if (view is Button) return view
-        if (view is ViewGroup) for (index in 0 until view.childCount) {
-            findButton(view.getChildAt(index))?.let { return it }
-        }
-        return null
-    }
-
     private fun part(name: String, action: () -> Unit) {
         runCatching(action).onFailure {
             HookModuleLogger.log(module, ModuleLog.WARN, "ClockGlass", "Cannot install $name", it)
@@ -170,13 +135,13 @@ private class ClockFilterRows(loader: ClassLoader) {
     private val defaultFilter = loader.loadClass("$EDITOR.data.preset.FontFilterKt")
         .getMethod(if (theme) "n5r1" else "getALL_IN_ONE_FONT_FILTER")
 
-    private fun newEffect(base: Any, effect: Int, title: Int): Any {
+    private fun newGlassGroup(base: Any): Any {
         val palette = colors.invoke(base) as Array<*>
         val copy = ReflectArray.newInstance(color, palette.size)
         for ((index, entry) in palette.withIndex()) {
             ReflectArray.set(copy, index, copyColor.invoke(null, entry, 0, 0, 0, 0, 0, false, false, 127, null))
         }
-        return newGroup.newInstance(effect, title, copy, true, true)
+        return newGroup.newInstance(CLOCK_EFFECT_GLASS, glassTitle, copy, true, true)
     }
 
     fun expand(input: Any): Any? {
@@ -186,16 +151,11 @@ private class ClockFilterRows(loader: ClassLoader) {
         val byId = data.map { row -> (row as Array<*>).filterNotNull().associateBy { id.invoke(it) as Int } }
         val order = byId.first().filterValues { supported.invoke(it) == true }.keys.toMutableList()
         if (CLOCK_EFFECT_GLASS !in order) order.add(CLOCK_EFFECT_GLASS)
-        if (CLOCK_EFFECT_GRADIENT_GLASS !in order) order.add(order.indexOf(CLOCK_EFFECT_GLASS) + 1, CLOCK_EFFECT_GRADIENT_GLASS)
         val result = ReflectArray.newInstance(group, data.size, order.size)
         for ((index, row) in byId.withIndex()) {
             val base = row[CLOCK_EFFECT_GLASS] ?: row[1] ?: row[0] ?: return null
             for ((column, effect) in order.withIndex()) {
-                val entry = row[effect] ?: when (effect) {
-                    CLOCK_EFFECT_GLASS -> newEffect(base, effect, glassTitle)
-                    CLOCK_EFFECT_GRADIENT_GLASS -> newEffect(base, effect, GRADIENT_TITLE)
-                    else -> return null
-                }
+                val entry = row[effect] ?: if (effect == CLOCK_EFFECT_GLASS) newGlassGroup(base) else return null
                 ReflectArray.set(ReflectArray.get(result, index), column, entry)
             }
         }

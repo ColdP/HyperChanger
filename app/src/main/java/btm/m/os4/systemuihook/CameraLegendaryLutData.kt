@@ -4,10 +4,14 @@ package btm.m.os4.systemuihook
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Base64
 import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.Inflater
+import kotlin.math.pow
+import btm.m.os4.systemuihook.LegendaryControl.*
 
 /**
  * Calibrated Leica M9 / M3 Monopan / M10-R 3D LUT payloads extracted from
@@ -21,7 +25,7 @@ import java.util.zip.Inflater
  * under <filesDir>/filter_resource/filter_table/<slot>.
  */
 internal object CameraLegendaryLutData {
-    const val VERSION = 2
+    const val VERSION = 3
     const val MODE_LEGENDARY = 256
 
     // Category 1 (0x10000) keeps EffectController.n() active across all CV modes while
@@ -91,41 +95,75 @@ internal object CameraLegendaryLutData {
 
     fun isSyntheticFilterId(filterId: Int): Boolean = filterId in byFilterId
 
-    /**
-     * Ensures the three 512x512 RGB8 LUT PNGs exist under
-     * `<filesDir>/filter_resource/filter_table/{3841,3842,3843}`.
-     */
-    fun materializeIfNeeded(filesDir: File): Boolean {
+    private var lastMaterialized: Pair<File, LegendaryImageSettings>? = null
+
+    fun materializeIfNeeded(filesDir: File, settings: LegendaryImageSettings): Boolean = synchronized(materializeLock) {
         val dir = File(filesDir, "filter_resource/filter_table")
-        val stamp = File(dir, ".hc_legendary_v$VERSION")
-        if (stamp.isFile && PROFILES.all { File(dir, it.slot.toString()).let { f -> f.isFile && f.length() > 1024 } }) {
+        if (!dir.isDirectory && !dir.mkdirs()) return false
+        if (lastMaterialized == (dir to settings) && PROFILES.all { File(dir, it.slot.toString()).length() > 1024 }) {
             return true
         }
-        synchronized(materializeLock) {
-            if (stamp.isFile && PROFILES.all { File(dir, it.slot.toString()).let { f -> f.isFile && f.length() > 1024 } }) {
-                return true
+        lastMaterialized = null
+        for (profile in PROFILES) {
+            val controls = settings.profile(LegendaryModel.valueOf(profile.key), local = false)
+            val target = File(dir, profile.slot.toString())
+            val stamp = File(dir, ".hc_legendary_${profile.slot}")
+            val revision = "$VERSION:${controls.stamp()}"
+            if (target.length() > 1024 && stamp.isFile && stamp.readText() == revision) continue
+            val stage = File.createTempFile(".${profile.slot}.", ".hc-tmp", dir)
+            try {
+                val lut = enhanceLeicaOpticalLut17(profile.filterId, decodeLut17(profile.payloadBase64))
+                adjustLut(lut, controls)
+                stage.writeBytes(encodeHald64Png(lut))
+                // Invalidate before replacement so an interrupted write cannot validate stale pixels.
+                if (stamp.exists() && !stamp.delete()) return false
+                Files.move(stage.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                stamp.writeText(revision)
+            } finally {
+                stage.delete()
             }
-            if (!dir.isDirectory && !dir.mkdirs()) return false
-            for (profile in PROFILES) {
-                val target = File(dir, profile.slot.toString())
-                val stage = File(dir, ".${profile.slot}.hc-tmp")
-                try {
-                    val lut17 = decodeLut17(profile.payloadBase64)
-                    val enhanced17 = enhanceLeicaOpticalLut17(profile.filterId, lut17)
-                    val png = encodeHald64Png(enhanced17)
-                    stage.writeBytes(png)
-                    if (target.exists()) target.delete()
-                    if (!stage.renameTo(target)) {
-                        target.writeBytes(png)
-                        stage.delete()
-                    }
-                } catch (t: Throwable) {
-                    stage.delete()
-                    throw t
-                }
+        }
+        lastMaterialized = dir to settings
+        true
+    }
+
+    private fun adjustLut(lut: ByteArray, controls: LegendaryAdjustments) {
+        if (controls.isDefault) return
+        val exposure = 2.0.pow(controls[EXPOSURE] / 2.2)
+        val contrast = controls[CONTRAST]
+        for (i in lut.indices step 3) {
+            val r = (lut[i].toInt() and 255) / 255.0
+            val g = (lut[i + 1].toInt() and 255) / 255.0
+            val b = (lut[i + 2].toInt() and 255) / 255.0
+            val y = .299 * r + .587 * g + .114 * b
+            val dark = (1 - y) * (1 - y)
+            val bright = y * y
+            val mid = 4 * y * (1 - y)
+            val tone = .18 * mid * (controls[SHADOWS] * dark * 2 + controls[MIDTONES] * mid +
+                controls[HIGHLIGHTS] * bright * 2) + .12 * (controls[BLACKS] * dark * dark +
+                controls[WHITES] * bright * bright)
+
+            // M3 channel sensitivity uses the original cube coordinates, before monochrome conversion.
+            val index = i / 3
+            val red = (index % 17) / 16.0
+            val green = (index / 17 % 17) / 16.0
+            val blue = (index / 289) / 16.0
+            val mean = (red + green + blue) / 3
+            val mix = .3 * ((red - mean) * controls[RED] + (green - mean) * controls[GREEN] +
+                (blue - mean) * controls[BLUE])
+            val chroma = maxOf(r, g, b) - minOf(r, g, b)
+            val saturation = controls[SATURATION] * (1 + .8 * controls[VIBRANCE] * (1 - chroma))
+            val warmth = .10 * mid * (controls[WARMTH] + controls[SHADOW_WARMTH] * dark * 2 +
+                controls[HIGHLIGHT_WARMTH] * bright * 2)
+            val tint = .07 * mid * controls[TINT]
+            fun channel(value: Double, offset: Double): Byte {
+                val adjusted = ((y + (value - y) * saturation + mix) * exposure - .5) * contrast +
+                    .5 + tone + offset
+                return (adjusted.coerceIn(0.0, 1.0) * 255 + .5).toInt().toByte()
             }
-            stamp.writeText("v=$VERSION\n")
-            return true
+            lut[i] = channel(r, warmth + tint)
+            lut[i + 1] = channel(g, -tint)
+            lut[i + 2] = channel(b, -warmth + tint)
         }
     }
 

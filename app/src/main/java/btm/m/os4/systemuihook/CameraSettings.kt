@@ -35,6 +35,7 @@ data class CameraSettings(
     val customWatermarkModel: String = "",
     val watermark: CameraWatermarkSettings = CameraWatermarkSettings(),
     val shutter: CameraShutterSettings = CameraShutterSettings(),
+    val legendary: LegendaryImageSettings = LegendaryImageSettings(),
     val customFocalLengths: String = "",
     val focalLengthSource: Int = 0,
     val focalLengthPreset: String = "auto",
@@ -95,6 +96,7 @@ private fun SharedPreferences.toCameraSettings() = CameraSettings(
     customWatermarkModel = getString(CAMERA_CUSTOM_WATERMARK_MODEL, "")?.trim()?.take(64) ?: "",
     watermark = readCameraWatermarkSettings(),
     shutter = readCameraShutterSettings(),
+    legendary = readLegendaryImageSettings(),
     customFocalLengths = getString(CAMERA_CUSTOM_FOCAL_LENGTHS, "")?.trim()?.take(160) ?: "",
     focalLengthSource = getInt(CAMERA_FOCAL_LENGTH_SOURCE, 0).coerceIn(0, 2),
     focalLengthPreset = getString(CAMERA_FOCAL_LENGTH_PRESET, "auto")?.trim()?.take(32) ?: "auto",
@@ -126,6 +128,7 @@ private fun SharedPreferences.writeCameraSettings(value: CameraSettings) {
         .putString(CAMERA_CUSTOM_WATERMARK_MODEL, value.customWatermarkModel.trim().take(64))
         .writeCameraWatermarkSettings(value.watermark)
         .writeCameraShutterSettings(value.shutter)
+        .writeLegendaryImageSettings(value.legendary)
         .putString(CAMERA_CUSTOM_FOCAL_LENGTHS, value.customFocalLengths.trim().take(160))
         .putInt(CAMERA_FOCAL_LENGTH_SOURCE, value.focalLengthSource.coerceIn(0, 2))
         .putString(CAMERA_FOCAL_LENGTH_PRESET, value.focalLengthPreset.trim().take(32))

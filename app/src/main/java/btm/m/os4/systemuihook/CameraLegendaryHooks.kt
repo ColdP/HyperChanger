@@ -35,8 +35,11 @@ internal class CameraLegendaryHooks(
     private val module: XposedModule,
     private val enabled: () -> Boolean,
     private val leicaUi: () -> Boolean,
+    readSettings: () -> LegendaryImageSettings,
     private val log: (String) -> Unit,
 ) {
+    // MIVI caches LUT names until process exit. Keep preview and capture on the same revision.
+    private val settings by lazy(readSettings)
     private val installed = mutableSetOf<Method>()
     private val nativeSupportCache = WeakHashMap<Any, Boolean>()
     private val attachedPreviewModules = WeakHashMap<Any, Boolean>()
@@ -210,7 +213,7 @@ internal class CameraLegendaryHooks(
 
         fun ensureLutsMaterialized(): Boolean {
             val filesDir = currentApplication()?.filesDir ?: return false
-            return runCatching { CameraLegendaryLutData.materializeIfNeeded(filesDir) }
+            return runCatching { CameraLegendaryLutData.materializeIfNeeded(filesDir, settings) }
                 .onFailure { log("Legendary LUT materialization failed: $it") }
                 .getOrDefault(false)
         }

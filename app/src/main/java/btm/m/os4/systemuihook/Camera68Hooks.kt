@@ -305,6 +305,7 @@ internal class Camera68Hooks(
         module,
         ::featuresEnabled,
         { pref(CameraModuleConfig.KEY_LEICA_UI, true) },
+        { preferences.get()?.readLegendaryImageSettings() ?: LegendaryImageSettings() },
         ::log,
     )
     private val rearScreenLccHooks = CameraRearScreenLccHooks(

@@ -365,6 +365,7 @@ private enum class PageId {
     CAMERA_GALLERY_EDITOR,
     CAMERA_WATERMARKS,
     CAMERA_SHUTTER_SOUNDS,
+    CAMERA_LEGENDARY_IMAGE,
     IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_TILE_GROUP, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CONTROL_CENTER_FOCUS_MODE_EDITOR, CLASSIC_CONTROL_CENTER, CLASSIC_CONTROL_CENTER_PRESETS,
     GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_FOLDER, DESKTOP_DOCK, DESKTOP_ICONS_AND_MATERIAL, DESKTOP_LAUNCH_ANIMATION, DESKTOP_RECENTS, DESKTOP_SHORTCUT_MENU, DESKTOP_COMPATIBILITY, DESKTOP_MATERIAL, DESKTOP_CUSTOM_ICONS, DESKTOP_CUSTOM_ICON_PACKS,
     ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, ISLAND_NOTIFICATION, ISLAND_SIMULATION, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD,
@@ -505,6 +506,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.CAMERA_GALLERY_EDITOR,
     PageId.CAMERA_WATERMARKS,
     PageId.CAMERA_SHUTTER_SOUNDS,
+    PageId.CAMERA_LEGENDARY_IMAGE,
     PageId.CAMERA_PALETTE -> R.drawable.hc_home_camera
     PageId.SYSTEM_UPDATE,
     PageId.SYSTEM_UPDATE_APPEARANCE,
@@ -559,7 +561,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     else -> null
 }
 
-private fun categorySearchItems(): List<CategorySearchItem> = listOf(
+private fun categorySearchItems(leicaUi: Boolean): List<CategorySearchItem> = listOf(
     CategorySearchItem(
         tr("系统界面与材质调整", "系统界面与材质调整"),
         tr("category_search_system_ui_description", "调整通知、控制中心、状态栏和手势提示线。"),
@@ -775,6 +777,13 @@ private fun categorySearchItems(): List<CategorySearchItem> = listOf(
         tr("category_search_rear_center_description", "查看和管理已导入的自定义背屏应用。"),
         setOf(ScopeApplication.SUBSCREEN_CENTER),
         PageId.REAR_CUSTOM_CENTER,
+    ),
+    CategorySearchItem(
+        legendaryImageTitle(leicaUi),
+        tr("legend_search", "调整 M3、M9、M10-R 拍摄效果及 M9、M10-R 本地二次处理。"),
+        setOf(ScopeApplication.CAMERA, ScopeApplication.GALLERY, ScopeApplication.MEDIA_EDITOR),
+        PageId.CAMERA_LEGENDARY_IMAGE,
+        keywords = "M3 M9 M10R M10-R Leica Legendary 传奇一瞬 徕卡一瞬",
     ),
     CategorySearchItem(
         tr("相机调色板", "相机调色板"),
@@ -2370,6 +2379,7 @@ private fun Shell(
                 Box(Modifier.fillMaxSize().blur((tabBlurRadius + if (currentTab == Tab.SETTINGS) moduleSearchReveal.value else 0f).dp)) {
                     when (currentTab) {
                         Tab.CATEGORY -> CategoryHome(
+                            leicaUi = cameras.leicaUi,
                             connected = service != null,
                             homeIconStyle = homeIconStyle,
                             open = openRootPage,
@@ -2751,6 +2761,7 @@ private fun BottomBar(
 
 @Composable
 private fun CategoryHome(
+    leicaUi: Boolean,
     connected: Boolean,
     homeIconStyle: ModuleHomeIconStyle,
     open: (PageId) -> Unit,
@@ -2771,8 +2782,8 @@ private fun CategoryHome(
     var query by rememberSaveable { mutableStateOf("") }
     val includeModuleSettings = rememberSearchIncludesModuleSettings()
     val catalog = rememberSettingsSearchCatalog(activeLanguageStrings)
-    val searchItems = remember(activeLanguageStrings, includeModuleSettings) {
-        categorySearchItems() + categoryDeepSearchItems() +
+    val searchItems = remember(activeLanguageStrings, includeModuleSettings, leicaUi) {
+        categorySearchItems(leicaUi) + categoryDeepSearchItems() +
             if (includeModuleSettings) moduleSettingsSearchItems() else emptyList()
     }
     val documents = remember(searchItems, catalog, activeLanguageStrings) {
@@ -7193,6 +7204,7 @@ private fun Detail(
         PageId.CAMERA_GALLERY_EDITOR -> CameraSectionPage(page, cameras, updateCamera, openPage, back)
         PageId.CAMERA_WATERMARKS -> CameraWatermarkPage(cameras.watermark, cameras.customWatermarkModel, { transform -> updateCamera { it.copy(watermark = transform(it.watermark)) } }, back)
         PageId.CAMERA_SHUTTER_SOUNDS -> CameraShutterPage(cameras.shutter, { transform -> updateCamera { it.copy(shutter = transform(it.shutter)) } }, back)
+        PageId.CAMERA_LEGENDARY_IMAGE -> LegendaryImagePage(cameras, updateCamera, back)
         PageId.CAMERA_PALETTE -> CameraPalette(cameras, updateCamera, back)
         PageId.SYSTEM_UPDATE -> SystemUpdate(openPage, back)
         PageId.SYSTEM_UPDATE_APPEARANCE,
@@ -8725,7 +8737,7 @@ private fun ShadeSectionPage(
                 )
                 SwitchPreference(
                     title = tr("\u53bb\u9664\u65f6\u949f\u6750\u8d28\u5bf9\u52a8\u6001\u58c1\u7eb8\u548c\u8d85\u7ea7\u58c1\u7eb8\u7684\u9650\u5236", "\u53bb\u9664\u65f6\u949f\u6750\u8d28\u5bf9\u52a8\u6001\u58c1\u7eb8\u548c\u8d85\u7ea7\u58c1\u7eb8\u7684\u9650\u5236"),
-                    summary = tr("clock_glass_summary", "为各类锁屏时钟添加玻璃和渐变玻璃。渐变玻璃会在玻璃材质上叠加渐变模糊。"),
+                    summary = tr("clock_glass_summary", "为各类锁屏时钟添加玻璃材质。"),
                     checked = s.removeClockMaterialLimit,
                     onCheckedChange = { enabled ->
                         update { it.copy(removeClockMaterialLimit = enabled) }
@@ -15450,6 +15462,10 @@ private fun CameraSectionPage(section: PageId, c: CameraSettings, update: ((Came
             checked = c.allXiaomi18Features,
             enabled = c.masterEnabled,
             onCheckedChange = { value -> update { it.copy(allXiaomi18Features = value) } },
+        )
+        SharedViewArrowPreference(
+            title = legendaryImageTitle(c.leicaUi),
+            onClick = { openPage(PageId.CAMERA_LEGENDARY_IMAGE) },
         )
         SharedViewArrowPreference(
             title = tr("camera_custom_watermark_model", "自定义相机水印机型"),

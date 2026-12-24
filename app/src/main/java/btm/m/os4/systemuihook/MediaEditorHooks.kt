@@ -1120,6 +1120,7 @@ internal class MediaEditorHooks(
                     val rendered = MediaEditorLegendaryLocalRenderer.render(
                         source = originBmp,
                         cameraMode = cameraMode,
+                        settings = preferences()?.readLegendaryImageSettings() ?: LegendaryImageSettings(),
                         loader = loader,
                         onProgress = { pct -> emitLoading(pct) },
                         log = { msg -> HookModuleLogger.log(module, ModuleLog.INFO, TAG, msg) },

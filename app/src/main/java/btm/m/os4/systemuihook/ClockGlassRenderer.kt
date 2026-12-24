@@ -65,17 +65,13 @@ internal class ClockGlassRenderer(loader: ClassLoader, private val report: (Thro
             else -> "supportBackgroundBlur"
         }, Context::class.java,
     )
-    private val gradient = style.getMethod(if (theme) "dd" else "getLockGradientParams")
-    private val scaledGradient = clock.getMethod("getGradientParams")
     private val glass = blur.getMethod(if (theme) "o1t" else "setGlassEffectMethod", View::class.java, FloatArray::class.java)
-    private val gradual = blur.getMethod(if (theme) "a9" else "setGradientBlurMethod", View::class.java, FloatArray::class.java)
     private val container = effects.declaredMethods.single {
         it.name == (if (theme) "zurt" else "setClockEffectsContainer") && it.parameterCount in 4..5
     }
     private fun clearMethod(name: String) = effects.getMethod(name, View::class.java, style, java.lang.Boolean.TYPE)
     private val clearGlass = clearMethod(if (theme) "n" else "clearClockEffectsView")
     private val clearContainer = clearMethod(if (theme) "zy" else "clearClockEffectsContainer")
-    private val clearGradient = clearMethod(if (theme) "f7l8" else "clearClockGradualEffect")
     private val paintGlass = runCatching {
         blur.getMethod(if (theme) "nn86" else "setPaintGlassEffect", Paint::class.java, java.lang.Boolean.TYPE)
     }.getOrNull()
@@ -96,11 +92,10 @@ internal class ClockGlassRenderer(loader: ClassLoader, private val report: (Thro
     private val transparency = style.methods.firstOrNull { it.name == (if (theme) "d3" else "getGlassTransparency") && it.parameterCount == 0 }
     private val transparencyField = if (transparency == null) style.getField("glassTransparency") else null
 
-    // ClockStyleInfo is created on either the inflation worker or the UI thread. Only the
-    // rendering copy sees native glass. ClockBean and ClockInfo retain the selected ID.
-    private val selections = Collections.synchronizedMap(WeakHashMap<Any, Int>())
+    // ClockStyleInfo can be created on either the inflation worker or the UI thread.
+    private val selections = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
     private val applied = Collections.synchronizedMap(WeakHashMap<View, Layer>())
-    private class Layer(val info: Any, val gradient: Boolean, val ownContainer: Boolean) {
+    private class Layer(val info: Any) {
         val members = mutableListOf<WeakReference<View>>()
     }
 
@@ -119,7 +114,7 @@ internal class ClockGlassRenderer(loader: ClassLoader, private val report: (Thro
                 if (display and (1 or 32) == 0 && isClockGlass(effect)) {
                     if (setEffect != null) setEffect.invoke(info, CLOCK_EFFECT_GLASS)
                     else effectField!!.setInt(info, CLOCK_EFFECT_GLASS)
-                    selections[info] = effect
+                    selections.add(info)
                 }
             }.onFailure(report)
             info
@@ -145,8 +140,7 @@ internal class ClockGlassRenderer(loader: ClassLoader, private val report: (Thro
                 if (!clear && enabled()) runCatching {
                     val root = rootField.get(owner) as? View ?: return@runCatching
                     val info = getStyle.invoke(root) ?: return@runCatching
-                    val id = selections[info] ?: return@runCatching
-                    if (!applied.containsKey(root)) apply(root, info, id)
+                    if (info in selections && !applied.containsKey(root)) apply(root, info)
                 }.onFailure(report)
                 result
             }
@@ -157,44 +151,28 @@ internal class ClockGlassRenderer(loader: ClassLoader, private val report: (Thro
         val layer = applied.remove(root) ?: return
         for (ref in layer.members) {
             val view = ref.get() ?: continue
-            if (layer.gradient) runCatching { clearGradient.invoke(null, view, layer.info, true) }
-            if (layer.ownContainer) {
-                if (view is TextView) runCatching { setPaintGlass(view, false) }
-                runCatching { clearGlass.invoke(null, view, layer.info, true) }
-            }
+            if (view is TextView) runCatching { setPaintGlass(view, false) }
+            runCatching { clearGlass.invoke(null, view, layer.info, true) }
             view.invalidate()
         }
-        if (layer.ownContainer) clearContainer.invoke(null, root, layer.info, true)
+        clearContainer.invoke(null, root, layer.info, true)
     }
 
-    private fun apply(root: View, info: Any, id: Int) {
+    private fun apply(root: View, info: Any) {
         if ((saveMode?.invoke(info) ?: saveField?.getBoolean(info)) == true ||
             contrast.invoke(null, root.context) == true || supportsBlur.invoke(null, root.context) != true
         ) return
         val targets = timeMembers(root)
-        if (targets.isEmpty()) return
-        val native = targets.keys.any { it.javaClass.name == NATIVE_TIME }
-        val hybrid = id == CLOCK_EFFECT_GRADIENT_GLASS
-        if (native && !hybrid) return
-        val params = if (hybrid) {
-            val scaled = runCatching { scaledGradient.invoke(root) as? FloatArray }.getOrNull()
-            scaled?.takeIf { it.size == 15 && it.any { n -> n != 0f } } ?: gradient.invoke(info) as FloatArray
-        } else null
-        val layer = Layer(info, hybrid, !native)
+        if (targets.isEmpty() || targets.keys.any { it.javaClass.name == NATIVE_TIME }) return
+        val layer = Layer(info)
         applied[root] = layer
-        if (!native) {
-            val radius = (30f * root.resources.displayMetrics.density).toInt()
-            if (container.parameterCount == 4) container.invoke(null, root, radius, info, false)
-            else container.invoke(null, root, radius, info, false, false)
-        }
+        val radius = (30f * root.resources.displayMetrics.density).toInt()
+        if (container.parameterCount == 4) container.invoke(null, root, radius, info, false)
+        else container.invoke(null, root, radius, info, false, false)
         for ((view, minute) in targets) {
-            if (native && view.javaClass.name != NATIVE_TIME) continue
             layer.members.add(WeakReference(view))
-            if (!native) {
-                glass.invoke(null, view, glassParams(info, minute))
-                if (view is TextView) runCatching { setPaintGlass(view, true) }
-            }
-            if (params != null) gradual.invoke(null, view, params)
+            glass.invoke(null, view, glassParams(info, minute))
+            if (view is TextView) runCatching { setPaintGlass(view, true) }
             view.invalidate()
         }
     }
