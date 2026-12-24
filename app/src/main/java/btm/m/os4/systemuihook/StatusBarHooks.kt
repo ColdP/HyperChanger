@@ -214,7 +214,7 @@ internal class StatusBarHooks(
     private val logTag: String,
     private val applicationContext: () -> Context?,
 ) {
-    private val secondsHook = StatusBarSecondsHook(module, hookDeoptimized)
+    private val secondsHook = StatusBarSecondsHook(module, hookDeoptimized, readInheritedField, systemUiPackageName)
 
     fun installAdjustmentHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.STATUS_BAR)) return

@@ -1747,6 +1747,56 @@
       false
     ],
     [
+      "statusBarClockCustom",
+      "自定义状态栏时钟",
+      true
+    ],
+    [
+      "statusBarClockCustomHint",
+      "开启后由时钟格式控制显秒，关闭后恢复原有显秒设置。",
+      false
+    ],
+    [
+      "statusBarClockTwoLines",
+      "双排时钟",
+      true
+    ],
+    [
+      "statusBarClockFormat",
+      "状态栏时钟格式",
+      true
+    ],
+    [
+      "statusBarClockLayout",
+      "双排时钟调整",
+      true
+    ],
+    [
+      "statusBarClockFirstSize",
+      "第一行大小",
+      true
+    ],
+    [
+      "statusBarClockSecondSize",
+      "第二行大小",
+      true
+    ],
+    [
+      "statusBarClockLineGap",
+      "行间距",
+      true
+    ],
+    [
+      "statusBarClockAlignment",
+      "对齐方式",
+      true
+    ],
+    [
+      "statusBarClockPower",
+      "第二行显示功耗",
+      true
+    ],
+    [
       "statusBarSeconds",
       "状态栏显秒",
       true

@@ -1566,6 +1566,8 @@ private fun Root(
                     IslandWidthSettingsStore(context).syncRemote(it)
                     StatusBarAdjustmentSettingsStore(context).syncRemote(it)
                     StatusBarSecondsSettingsStore(context).syncRemote(it)
+                    StatusBarClockSettings.syncRemote(context, it)
+                    StatusBarClockLayoutSettings.syncRemote(context, it)
                     StatusBarIconSpacingSettingsStore(context).syncRemote(it)
                     StackedMobileCornerSettingsStore(context).syncRemote(it)
                     Os4100PortSettingsStore(context).syncRemote(it)
@@ -10796,6 +10798,93 @@ private fun Status(
 }
 
 @Composable
+private fun StatusBarClockLayoutSheet(
+    clock: StatusBarClockSettings.Options,
+    initial: StatusBarClockLayoutSettings.Options,
+    onDismiss: () -> Unit,
+    onSave: (StatusBarClockLayoutSettings.Options) -> Unit,
+) {
+    var draft by remember(initial) { mutableStateOf(initial) }
+    AppMochiSheet(show = true, onDismissRequest = onDismiss, initiallyExpanded = true) {
+        AppMochiSheetHeader(
+            title = tr("statusBarClockLayout", "双排时钟调整"),
+            onClose = onDismiss,
+            onConfirm = { onSave(draft) },
+            confirmLabel = tr("保存", "保存"),
+        )
+        AppMochiSheetContent {
+            val context = LocalContext.current
+            val preview by produceState("", clock, draft.power) {
+                while (true) {
+                    val first = StatusBarClockSettings.preview(clock.first).orEmpty()
+                    val second = if (draft.power) {
+                        val watts = withContext(Dispatchers.IO) { StatusBarClockPower.read(context) }
+                        StatusBarClockPower.display(watts, ::tr)
+                    } else StatusBarClockSettings.preview(clock.second).orEmpty()
+                    value = "$first\n$second"
+                    delay(1000L)
+                }
+            }
+            val color = MiuixTheme.colorScheme.onSurface.toArgb()
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                AndroidView(
+                    modifier = Modifier.height(56.dp),
+                    factory = { android.widget.TextView(it).apply {
+                        textSize = 26f
+                        includeFontPadding = false
+                        maxLines = 2
+                    } },
+                    update = { view ->
+                        view.setTextColor(color)
+                        renderStatusClockRows(view, preview, draft)
+                    },
+                )
+            }
+            AppSheetListCard {
+                ClockLayoutSlider(tr("statusBarClockFirstSize", "第一行大小"), draft.firstSize) {
+                    draft = draft.copy(firstSize = it)
+                }
+                ClockLayoutSlider(tr("statusBarClockSecondSize", "第二行大小"), draft.secondSize) {
+                    draft = draft.copy(secondSize = it)
+                }
+                ClockLayoutSlider(tr("statusBarClockLineGap", "行间距"), draft.lineGap) {
+                    draft = draft.copy(lineGap = it)
+                }
+            }
+            AppSheetListCard {
+                MochiSheetChoice(
+                    title = tr("statusBarClockAlignment", "对齐方式"),
+                    items = listOf(tr("居中对齐", "居中对齐"), tr("左对齐", "左对齐"), tr("右对齐", "右对齐")),
+                    selectedIndex = draft.alignment,
+                    onSelect = { draft = draft.copy(alignment = it) },
+                )
+                SwitchPreference(
+                    title = tr("statusBarClockPower", "第二行显示功耗"),
+                    summary = tr("statusBarClockPowerHint", "根据电池电流和电压估算，+ 表示电池净充电功率。"),
+                    checked = draft.power,
+                    onCheckedChange = { draft = draft.copy(power = it) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClockLayoutSlider(title: String, percent: Int, change: (Int) -> Unit) {
+    EditableSliderPreference(
+        title = title,
+        value = percent.toFloat(),
+        valueText = tr("navMaterialPercent", "%d%%").format(percent),
+        valueRange = -100f..100f,
+        steps = 199,
+        defaultValue = 0f,
+        centerValue = 0f,
+        onValueChange = { change(it.roundToInt()) },
+        onValueChangeFinished = {},
+    )
+}
+
+@Composable
 private fun StatusSectionPage(
     section: PageId,
     s: HookSettings,
@@ -10825,6 +10914,13 @@ private fun StatusSectionPage(
     var adjustmentSettings by remember { mutableStateOf(adjustmentStore.settings) }
     val secondsStore = remember(context) { StatusBarSecondsSettingsStore(context) }
     var secondsSettings by remember { mutableStateOf(secondsStore.settings) }
+    var clockOptions by remember(context) { mutableStateOf(StatusBarClockSettings.read(context)) }
+    var showStatusClockDialog by remember { mutableStateOf(false) }
+    var clockLayout by remember(context) { mutableStateOf(StatusBarClockLayoutSettings.read(context)) }
+    var showClockLayout by remember { mutableStateOf(false) }
+    fun updateClock(transform: (StatusBarClockSettings.Options) -> StatusBarClockSettings.Options) {
+        clockOptions = StatusBarClockSettings.update(context, service, transform)
+    }
     var showControlCenterClockFormatDialog by remember { mutableStateOf(false) }
     var showDualSimLabelDialog by remember { mutableStateOf(false) }
     fun updateControlCenterClock(transform: (ControlCenterClockSettings) -> ControlCenterClockSettings) {
@@ -10866,6 +10962,10 @@ private fun StatusSectionPage(
         adjustmentSettings = adjustmentStore.settings
         service?.let(secondsStore::syncRemote)
         secondsSettings = secondsStore.settings
+        service?.let { StatusBarClockSettings.syncRemote(context, it) }
+        clockOptions = StatusBarClockSettings.read(context)
+        service?.let { StatusBarClockLayoutSettings.syncRemote(context, it) }
+        clockLayout = StatusBarClockLayoutSettings.read(context)
     }
     AppList(p, scroll, 28) {
         if (section == PageId.STATUS_BAR_SECTION) item { Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
@@ -10873,6 +10973,32 @@ private fun StatusSectionPage(
         } }
         if (section == PageId.STATUS_BAR_SECTION) item {
             Group(tr("\u72b6\u6001\u680f\u663e\u793a", "\u72b6\u6001\u680f\u663e\u793a")) {
+                SwitchPreference(
+                    title = tr("statusBarClockCustom", "自定义状态栏时钟"),
+                    summary = tr("statusBarClockCustomHint", "开启后由时钟格式控制显秒，关闭后恢复原有显秒设置。"),
+                    checked = clockOptions.enabled,
+                    onCheckedChange = { enabled -> updateClock { it.copy(enabled = enabled) } },
+                )
+                AnimatedVisibility(visible = clockOptions.enabled) {
+                    Column {
+                        SwitchPreference(
+                            title = tr("statusBarClockTwoLines", "双排时钟"),
+                            checked = clockOptions.twoLines,
+                            onCheckedChange = { enabled -> updateClock { it.copy(twoLines = enabled) } },
+                        )
+                        SharedViewArrowPreference(
+                            title = tr("statusBarClockFormat", "状态栏时钟格式"),
+                            summary = if (clockOptions.twoLines && clockLayout.power) clockOptions.first else clockOptions.pattern,
+                            onClick = { showStatusClockDialog = true },
+                        )
+                        AnimatedVisibility(visible = clockOptions.twoLines) {
+                            SharedViewArrowPreference(
+                                title = tr("statusBarClockLayout", "双排时钟调整"),
+                                onClick = { showClockLayout = true },
+                            )
+                        }
+                    }
+                }
                 // UI order differs from the persisted mode values; keep existing presets compatible.
                 val secondsModes = listOf(STATUS_BAR_SECONDS_MODE_HIDDEN, STATUS_BAR_SECONDS_MODE_LONG_PRESS, STATUS_BAR_SECONDS_MODE_ALWAYS)
                 OverlayDropdownPreference(
@@ -10883,10 +11009,11 @@ private fun StatusSectionPage(
                         tr("statusBarSecondsAlways", "始终显示"),
                     ),
                     selectedIndex = secondsModes.indexOf(secondsSettings.mode).coerceAtLeast(0),
+                    enabled = !clockOptions.enabled,
                     onSelectedIndexChange = { index -> updateSeconds { it.copy(mode = secondsModes[index]) } },
                 )
                 AnimatedVisibility(
-                    visible = secondsSettings.mode == STATUS_BAR_SECONDS_MODE_LONG_PRESS,
+                    visible = !clockOptions.enabled && secondsSettings.mode == STATUS_BAR_SECONDS_MODE_LONG_PRESS,
                     enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
                     exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
                 ) {
@@ -11176,6 +11303,66 @@ private fun StatusSectionPage(
                 SharedViewArrowPreference(
                     title = tr("控制中心顶部按钮", "控制中心顶部按钮"),
                     onClick = { open(PageId.CONTROL_CENTER_TOP_BUTTONS) },
+                )
+            }
+        }
+    }
+    if (showClockLayout && clockOptions.enabled && clockOptions.twoLines) {
+        StatusBarClockLayoutSheet(
+            clock = clockOptions,
+            initial = clockLayout,
+            onDismiss = { showClockLayout = false },
+            onSave = { draft ->
+                clockLayout = StatusBarClockLayoutSettings.save(context, service, draft)
+                showClockLayout = false
+            },
+        )
+    }
+    if (showStatusClockDialog && clockOptions.enabled) {
+        var first by remember(clockOptions.first) { mutableStateOf(clockOptions.first) }
+        var second by remember(clockOptions.second) { mutableStateOf(clockOptions.second) }
+        val firstPreview = StatusBarClockSettings.preview(first.trim())
+        val editSecond = clockOptions.twoLines && !clockLayout.power
+        val secondPreview = if (editSecond) StatusBarClockSettings.preview(second.trim()) else null
+        val valid = firstPreview != null && (!editSecond || secondPreview != null)
+        AppInputSheet(
+            show = true,
+            title = tr("statusBarClockFormat", "状态栏时钟格式"),
+            summary = tr("statusBarClockFormatHint", "时间示例 HH:mm、HHmmss，日期示例 MM-dd、M月d日 E。用单引号包住英文字母原文。"),
+            onDismissRequest = { showStatusClockDialog = false },
+            onConfirm = {
+                updateClock { it.copy(first = first.trim(), second = if (editSecond) second.trim() else it.second) }
+                showStatusClockDialog = false
+            },
+            confirmEnabled = valid,
+            confirmLabel = tr("保存", "保存"),
+        ) {
+            MochiFormField(
+                value = first,
+                onValueChange = { first = it },
+                label = tr("statusBarClockFirst", "第一行格式"),
+                singleLine = true,
+            )
+            if (editSecond) {
+                MochiFormField(
+                    value = second,
+                    onValueChange = { second = it },
+                    label = tr("statusBarClockSecond", "第二行格式"),
+                    singleLine = true,
+                )
+            }
+            if (valid) {
+                Text(
+                    listOfNotNull(firstPreview, secondPreview).joinToString("\n"),
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                    style = MiuixTheme.textStyles.title3,
+                )
+            } else {
+                Text(
+                    tr("statusBarClockInvalid", "每行请输入有效的日期或时间格式，最多 128 个字符。"),
+                    color = ComposeColor(0xFFE05353),
+                    style = MiuixTheme.textStyles.body2,
                 )
             }
         }
