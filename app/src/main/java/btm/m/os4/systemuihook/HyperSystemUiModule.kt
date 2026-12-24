@@ -33,6 +33,7 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.BitmapDrawable
@@ -68,6 +69,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.graphics.PathParser
+import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
@@ -10498,37 +10500,59 @@ class HyperSystemUiModule : XposedModule() {
     ): Boolean = if (!ModuleSafetyRuntime.allows(SafetySection.GESTURE_HANDLE)) false else runCatching {
         val handleClass = classLoader.loadClass("com.android.systemui.navigationbar.gestural.NavigationHandle")
         val onDraw = handleClass.getDeclaredMethod("onDraw", Canvas::class.java)
+        val material = GestureHandleBlurMaterial(preferences)
+        fun draw(chain: Chain, rotated: Boolean): Any? {
+            val handle = chain.thisObject as View
+            gestureMaterialOverlays.remove(handle)?.let { (it.parent as? ViewGroup)?.removeView(it) }
+            if (preferences.getBoolean(KEY_HIDE_GLOBAL_GESTURE_HANDLE, false)) {
+                material.clear(handle)
+                return null
+            }
+            val blur = GestureHandleBlurSettings.forDraw(preferences)
+            if (!blur.enabled) material.clear(handle)
+            if (preferences.getBoolean(KEY_GESTURE_HANDLE_CUSTOM_ENABLED, false)) {
+                drawCustomGestureHandle(
+                    handle, chain.getArg(0) as Canvas, GESTURE_HANDLE_STYLE_DEFAULT,
+                    preferences, material, blur, rotated,
+                )
+                return null
+            }
+            if (!blur.enabled) return chain.proceed()
+
+            // SystemUI computes both press animation and rotation during onDraw. It updates
+            // the same RectF in place. Draw the backdrop before the tint: the platform blur
+            // drawable clears the window pixels inside the pill with PorterDuff.SRC.
+            val paint = readInheritedField(handle, "mPaint") as? Paint
+            val bounds = readInheritedField(handle, if (rotated) "mTmpBoundsRectF" else "mLastPillRect") as? RectF
+            if (paint == null || bounds == null) {
+                material.clear(handle)
+                return chain.proceed()
+            }
+            val canvas = chain.getArg(0) as Canvas
+            val savedAlpha = paint.alpha
+            try {
+                paint.alpha = 0
+                val result = chain.proceed()
+                val corner = (readInheritedField(handle, if (rotated) "mRadius" else "mLastPillRadius") as? Number)
+                    ?.toFloat() ?: minOf(bounds.width(), bounds.height()) / 2f
+                material.draw(handle, canvas, bounds, corner, blur.blur)
+                paint.alpha = blur.opacity * 255 / 100
+                canvas.drawRoundRect(bounds, corner, corner, paint)
+                return result
+            } finally {
+                paint.alpha = savedAlpha
+            }
+        }
         hook(onDraw)
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .setId("global-gesture-handle:hidden")
-            .intercept { chain ->
-                val handle = chain.thisObject as View
-                if (preferences.getBoolean(KEY_HIDE_GLOBAL_GESTURE_HANDLE, false)) {
-                    gestureMaterialOverlays.remove(handle)?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                    null
-                } else {
-                    val customEnabled = preferences.getBoolean(KEY_GESTURE_HANDLE_CUSTOM_ENABLED, false)
-                    if (!customEnabled) {
-                        gestureMaterialOverlays.remove(handle)?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                        chain.proceed()
-                    } else {
-                        drawCustomGestureHandle(
-                            handle,
-                            chain.getArg(0) as Canvas,
-                            GESTURE_HANDLE_STYLE_DEFAULT,
-                            classLoader,
-                            preferences,
-                        )
-                        null
-                    }
-                }
-            }
+            .intercept { chain -> draw(chain, rotated = false) }
         runCatching {
             hook(handleClass.getDeclaredMethod("onAttachedToWindow"))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("global-gesture-handle:material")
                 .intercept { chain ->
-                    chain.proceed()
+                    chain.proceed().also { material.attach(chain.thisObject as View) }
                 }
         }
         runCatching {
@@ -10537,6 +10561,7 @@ class HyperSystemUiModule : XposedModule() {
                 .setId("global-gesture-handle:material-detach")
                 .intercept { chain ->
                     val handle = chain.thisObject as View
+                    material.detach(handle)
                     gestureMaterialOverlays.remove(handle)?.let { overlay ->
                         (overlay.parent as? ViewGroup)?.removeView(overlay)
                     }
@@ -10553,28 +10578,7 @@ class HyperSystemUiModule : XposedModule() {
             hook(rotatedClass.getDeclaredMethod("onDraw", Canvas::class.java))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("global-gesture-handle:rotated-hidden")
-                .intercept { chain ->
-                    val handle = chain.thisObject as View
-                    if (preferences.getBoolean(KEY_HIDE_GLOBAL_GESTURE_HANDLE, false)) {
-                        gestureMaterialOverlays.remove(handle)?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                        null
-                    } else {
-                        val customEnabled = preferences.getBoolean(KEY_GESTURE_HANDLE_CUSTOM_ENABLED, false)
-                        if (!customEnabled) {
-                            gestureMaterialOverlays.remove(handle)?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                            chain.proceed()
-                        } else {
-                            drawCustomGestureHandle(
-                                handle,
-                                chain.getArg(0) as Canvas,
-                                GESTURE_HANDLE_STYLE_DEFAULT,
-                                classLoader,
-                                preferences,
-                            )
-                            null
-                        }
-                    }
-                }
+                .intercept { chain -> draw(chain, rotated = true) }
         }
         true
     }.onFailure { error ->
@@ -10637,45 +10641,67 @@ class HyperSystemUiModule : XposedModule() {
         handle: View,
         canvas: Canvas,
         style: Int,
-        classLoader: ClassLoader,
         preferences: SharedPreferences,
+        material: GestureHandleBlurMaterial,
+        blur: GestureHandleBlurSettings,
+        rotated: Boolean,
     ) {
-        // Reapply material parameters while drawing so slider changes take effect on
-        // the existing SystemUI view without waiting for a new attachment.
-        // The current customization page controls geometry and opacity only. Remove
-        // any legacy material layer left by older preference versions.
-        gestureMaterialOverlays.remove(handle)?.let { (it.parent as? ViewGroup)?.removeView(it) }
         val density = handle.resources.displayMetrics.density
         val hookMask = preferences.getInt(KEY_GESTURE_HANDLE_HOOK_MASK, GESTURE_HANDLE_HOOK_LENGTH or GESTURE_HANDLE_HOOK_HEIGHT or GESTURE_HANDLE_HOOK_BOTTOM or GESTURE_HANDLE_HOOK_OPACITY)
-        val stockWidth = runCatching { handle.javaClass.getMethod("getHandleDrawWidth").invoke(handle) as Number }.getOrNull()?.toFloat()
-            ?: 120f * density
-        val stockHeight = runCatching { handle.javaClass.getMethod("getPillRadius").invoke(handle) as Number }.getOrNull()?.toFloat()?.times(2f)
-            ?: 5f * density
-        val width = if (hookMask and GESTURE_HANDLE_HOOK_LENGTH != 0) {
+        val oriented = blur.enabled && rotated
+        val rotation = if (oriented) readField(handle, "mDeltaRotation") as? Int else null
+        val length = if (hookMask and GESTURE_HANDLE_HOOK_LENGTH != 0) {
             preferences.getFloat(KEY_GESTURE_HANDLE_LENGTH, 120f).coerceIn(40f, 240f) * density
-        } else stockWidth
-        val height = if (hookMask and GESTURE_HANDLE_HOOK_HEIGHT != 0) {
+        } else if (oriented) {
+            (readField(handle, "mWidth") as? Number)?.toFloat() ?: 120f * density
+        } else {
+            runCatching { handle.javaClass.getMethod("getHandleDrawWidth").invoke(handle) as Number }
+                .getOrNull()?.toFloat() ?: 120f * density
+        }
+        val thickness = if (hookMask and GESTURE_HANDLE_HOOK_HEIGHT != 0) {
             preferences.getFloat(KEY_GESTURE_HANDLE_HEIGHT, 5f).coerceIn(1f, 24f) * density
-        } else stockHeight
-        val left = (handle.width - width) / 2f
+        } else if (blur.enabled) {
+            // getPillRadius() is still zero when the stock onDraw has never run.
+            (readInheritedField(handle, "mRadius") as? Number)?.toFloat()?.times(2f) ?: 5f * density
+        } else {
+            runCatching { handle.javaClass.getMethod("getPillRadius").invoke(handle) as Number }
+                .getOrNull()?.toFloat()?.times(2f) ?: 5f * density
+        }
         val bottom = if (hookMask and GESTURE_HANDLE_HOOK_BOTTOM != 0) {
             preferences.getFloat(KEY_GESTURE_HANDLE_BOTTOM, 6f).coerceIn(0f, 48f) * density
+        } else if (oriented) {
+            (readInheritedField(handle, "mBottom") as? Number)?.toFloat() ?: 0f
         } else gestureHandleBottom(handle)
-        val top = handle.height - bottom - height
-        val radius = height / 2f
+        val press = if (blur.enabled && !rotated) readField(handle, "mPressAnimator") else null
+        val vertical = rotation == 1 || rotation == 3
+        val width = if (vertical) thickness else length * (readField(press, "mWidthScale") as? Float ?: 1f)
+        val height = if (vertical) length else thickness * (readField(press, "mHeightScale") as? Float ?: 1f)
+        val left = when (rotation) {
+            1 -> bottom
+            3 -> handle.width - bottom - width
+            else -> (handle.width - width) / 2f
+        }
+        val top = if (vertical) {
+            val location = IntArray(2)
+            handle.getLocationOnScreen(location)
+            (handle.height - height - location[1]) / 2f
+        } else handle.height - bottom - (thickness + height) / 2f
+        val radius = if (vertical) width / 2f else height / 2f
+        if (blur.enabled) {
+            material.draw(handle, canvas, RectF(left, top, left + width, top + height), radius, blur.blur)
+        }
         val color = if (style == GESTURE_HANDLE_STYLE_PURE) {
             preferences.getInt(KEY_GESTURE_HANDLE_COLOR, Color.WHITE)
         } else {
             currentGestureHandleColor(handle)
         }
-        // Keep a translucent adaptive-color fallback visible when a vendor build does
-        // not render the backdrop source layer. The independent material overlay still
-        // supplies blur/glass effects on builds that support those APIs.
-        val opacity = if (style == GESTURE_HANDLE_STYLE_PURE) 255 else if (
-            hookMask and GESTURE_HANDLE_HOOK_OPACITY != 0
-        ) {
-            preferences.getInt(KEY_GESTURE_HANDLE_OPACITY, 100).coerceIn(0, 100) * 255 / 100
-        } else 255
+        val opacity = when {
+            blur.enabled -> blur.opacity * 255 / 100
+            style == GESTURE_HANDLE_STYLE_PURE -> 255
+            hookMask and GESTURE_HANDLE_HOOK_OPACITY != 0 ->
+                preferences.getInt(KEY_GESTURE_HANDLE_OPACITY, 100).coerceIn(0, 100) * 255 / 100
+            else -> 255
+        }
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.color = Color.argb(opacity, Color.red(color), Color.green(color), Color.blue(color))
             this.style = Paint.Style.FILL

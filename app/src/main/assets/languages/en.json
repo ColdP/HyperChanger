@@ -1431,6 +1431,8 @@
     "手势提示线长度": "Gesture hint line length",
     "手势提示线高度": "Gesture hint line height",
     "手势提示线底边距": "Gesture hint line bottom margin",
+    "手势提示线模糊材质": "Gesture hint line blur material",
+    "gestureHandleMaterialBlur": "Blur amount",
     "手势提示线不透明度": "Gesture hint line opacity",
     "玻璃折射度": "Glass refraction",
     "显示高光": "Show Highlights",

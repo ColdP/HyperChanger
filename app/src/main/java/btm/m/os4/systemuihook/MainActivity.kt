@@ -1556,6 +1556,7 @@ private fun Root(
                     globalClearFrostStore.syncRemote(it)
                     VolumePanelGlassSettingsStore(context).syncRemote(it)
                     VolumePanelLayoutSettingsStore(context).syncRemote(it)
+                    GestureHandleBlurSettingsStore(context).syncRemote(it)
                     NotificationTextColorSettingsStore(context).syncRemote(it)
                     ControlCenterRadiusSettingsStore(context).syncRemote(it)
                     ControlCenterTileSmoothingStore(context).syncRemote(it)
@@ -9358,6 +9359,12 @@ private fun GestureHandleStylePage(back: () -> Unit) {
     }
     var hideGlobal by remember { mutableStateOf(localPrefs.getBoolean(KEY_HIDE_GLOBAL_GESTURE_HANDLE, false)) }
     var customEnabled by remember { mutableStateOf(localPrefs.getBoolean(KEY_GESTURE_HANDLE_CUSTOM_ENABLED, false)) }
+    val materialStore = remember(context) { GestureHandleBlurSettingsStore(context) }
+    var material by remember { mutableStateOf(materialStore.settings) }
+    fun saveMaterial(value: GestureHandleBlurSettings) {
+        materialStore.update(service, value)
+        material = materialStore.settings
+    }
     var length by remember { mutableFloatStateOf(localPrefs.getFloat(KEY_GESTURE_HANDLE_LENGTH, 120f)) }
     var height by remember { mutableFloatStateOf(localPrefs.getFloat(KEY_GESTURE_HANDLE_HEIGHT, 5f)) }
     var bottom by remember { mutableFloatStateOf(localPrefs.getFloat(KEY_GESTURE_HANDLE_BOTTOM, 6f)) }
@@ -9412,8 +9419,34 @@ private fun GestureHandleStylePage(back: () -> Unit) {
                         }
                     }
                     if (hookMask and GESTURE_HANDLE_HOOK_OPACITY != 0) {
-                        ParameterIntSlide(tr("手势提示线不透明度", "手势提示线不透明度"), opacity, 0..100, "%", 100, enabled = enabled && customEnabled) {
+                        ParameterIntSlide(tr("手势提示线不透明度", "手势提示线不透明度"), opacity, 0..100, "%", 100, enabled = enabled && customEnabled && !material.enabled) {
                             opacity = it; edit { putInt(KEY_GESTURE_HANDLE_OPACITY, it) }
+                        }
+                    }
+                }
+            }
+            item {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
+                    SwitchPreference(
+                        title = tr("手势提示线模糊材质", "手势提示线模糊材质"),
+                        checked = material.enabled,
+                        enabled = enabled,
+                        onCheckedChange = { saveMaterial(material.copy(enabled = it)) },
+                    )
+                    AnimatedVisibility(
+                        visible = material.enabled,
+                        enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
+                        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
+                    ) {
+                        Column {
+                            ParameterIntSlide(
+                                tr("不透明度", "不透明度"), material.opacity, 0..100, "%",
+                                GESTURE_MATERIAL_OPACITY_DEFAULT, enabled = enabled,
+                            ) { saveMaterial(material.copy(opacity = it)) }
+                            ParameterIntSlide(
+                                tr("gestureHandleMaterialBlur", "模糊度"), material.blur, 0..100, "%",
+                                GESTURE_MATERIAL_BLUR_DEFAULT, enabled = enabled,
+                            ) { saveMaterial(material.copy(blur = it)) }
                         }
                     }
                 }
