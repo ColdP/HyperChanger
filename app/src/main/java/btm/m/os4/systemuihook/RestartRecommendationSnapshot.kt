@@ -32,6 +32,7 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     readControlCenterMediaBigCoverSettings(p)
     readControlCenterFocusModeSettings(p)
     readLockscreenBottomSettings(p)
+    readLockscreenCurtainUnlockSettings(p)
     readLockscreenWidgetExtendedSettings(p)
     readLockscreenWidgetBackgroundShape(p)
     readControlCenterTopButtonsPlacement(p)

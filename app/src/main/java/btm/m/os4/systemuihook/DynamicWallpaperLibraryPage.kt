@@ -2,6 +2,7 @@
 // Copyright 2026 btm_m
 package btm.m.os4.systemuihook
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
@@ -208,11 +209,21 @@ internal fun DynamicWallpaperLibraryPage(
         if (uri != null) importCoverUri = uri
     }
 
-    val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    var conversion by remember { mutableStateOf<String?>(null) }
+    fun importArchive(uri: Uri, tendies: Boolean) {
         runTask(tr("dyn_wp_zip_import_failed", "壁纸包导入失败")) {
             val (imported, stage) = withContext(Dispatchers.IO) {
-                val res = library.importPackZip(uri)
+                val res = if (tendies || appearanceAssetDisplayName(context, uri).endsWith(".tendies", true)) {
+                    val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                    try {
+                        listOf(library.importTendies(uri) { index, total, percent ->
+                            if (job?.isActive == false) throw CancellationException()
+                            conversion = tr("dyn_wp_tendies_progress", "正在转换交互壁纸 %1\$d/%2\$d · %3\$d%%").format(index, total, percent)
+                        })
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Throwable) { throw IllegalArgumentException(tr("dyn_wp_tendies_error", "无法转换此交互壁纸，请检查文件格式和剩余空间。"), e) }
+                    finally { conversion = null }
+                } else library.importPackZip(uri)
                 // Newly imported packs default to enabled and auto-sync to system sandbox immediately.
                 val s = if (store.settings.enabled) {
                     library.syncToSandbox(store, service, force = false)
@@ -234,6 +245,13 @@ internal fun DynamicWallpaperLibraryPage(
         }
     }
 
+    val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importArchive(uri, false)
+    }
+    val tendiesPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importArchive(uri, true)
+    }
+
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip"),
     ) { uri ->
@@ -248,7 +266,14 @@ internal fun DynamicWallpaperLibraryPage(
 
     val builtInPacks = remember(packs) { packs.filter { it.isBuiltIn } }
     val customGroups = remember(packs) { packs.filterNot { it.isBuiltIn } }
-    val allEntries = remember(packs) { packs.flatMap { it.entries } }
+    val cards = remember(packs, settings.disabledEntryIds) {
+        packs.associate { pack ->
+            pack.id to pack.entries.groupBy { if (it.isInteractive) it.colorFamily ?: it.id else it.id }.values.map { colors ->
+                colors.firstOrNull { it.id !in settings.disabledEntryIds } ?: colors.first()
+            }
+        }
+    }
+    val allEntries = remember(cards) { cards.values.flatten() }
     val packById = remember(packs) { packs.associateBy { it.id } }
 
     val effectiveFilter = remember(packs, selectedFilter) {
@@ -257,10 +282,10 @@ internal fun DynamicWallpaperLibraryPage(
     val selectedPack = remember(packs, effectiveFilter) {
         if (effectiveFilter == FILTER_ALL) null else packById[effectiveFilter]
     }
-    val filteredEntries = remember(packs, effectiveFilter) {
+    val filteredEntries = remember(cards, effectiveFilter) {
         when (effectiveFilter) {
-            FILTER_ALL -> packs.flatMap { it.entries }
-            else -> packById[effectiveFilter]?.entries.orEmpty()
+            FILTER_ALL -> allEntries
+            else -> cards[effectiveFilter].orEmpty()
         }
     }
 
@@ -332,10 +357,20 @@ internal fun DynamicWallpaperLibraryPage(
                             title = tr("dyn_wp_cloud_title", "云端壁纸"),
                             summary = tr(
                                 "dyn_wp_cloud_entry_summary",
-                                "在线浏览与下载 Xiaomi 18 Pro Max 等动态壁纸，支持换源",
+                                "在线浏览和下载动态壁纸与交互壁纸，支持换源",
                             ),
                             enabled = !busy,
                             onClick = onOpenCloud,
+                        )
+                        InterfaceArrowPreference(
+                            title = tr("dyn_wp_tendies_site", "下载交互壁纸"),
+                            summary = tr("dyn_wp_tendies_site_info", "在 Cowabunga 下载 .tendies 文件，再点「+」导入"),
+                            enabled = !busy,
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://cowabun.ga/wallpapers")))
+                                }.onFailure { Toast.makeText(context, tr("dyn_wp_tendies_browser", "无法打开下载页面"), Toast.LENGTH_SHORT).show() }
+                            },
                         )
                     }
                 }
@@ -376,7 +411,7 @@ internal fun DynamicWallpaperLibraryPage(
                             customGroups.forEach { group ->
                                 key(group.id) {
                                     CustomGroupChip(
-                                        label = "${group.displayTitle()} (${group.entries.size})",
+                                        label = "${group.displayTitle()} (${cards[group.id].orEmpty().size})",
                                         selected = effectiveFilter == group.id,
                                         onClick = { selectedFilter = group.id },
                                         onManage = {
@@ -650,6 +685,10 @@ internal fun DynamicWallpaperLibraryPage(
     // Wallpaper Detail Sheet (Import Toggle + Custom Group Assignment for imported items — NO Apply button)
     inspectedEntry?.let { entry ->
         val pack = packById[entry.packId]
+        val colors = if (entry.isInteractive && entry.colorFamily != null) pack?.entries.orEmpty().filter {
+            it.isInteractive && it.colorFamily == entry.colorFamily
+        } else emptyList()
+        val hasColors = colors.size > 1
         val thumb by produceState<Bitmap?>(null, entry.id) {
             value = withContext(Dispatchers.IO) { library.decodeThumbnail(entry, maxSide = 720) }
         }
@@ -660,6 +699,7 @@ internal fun DynamicWallpaperLibraryPage(
         AppActionSheet(
             show = deletingEntry == null && renamingEntry == null,
             title = fullTitle,
+            enableDropdownNavigation = hasColors,
             summary = formatWallpaperSpecs(entry),
             onDismissRequest = { if (!busy) inspectedEntry = null },
             dismissEnabled = !busy,
@@ -700,7 +740,13 @@ internal fun DynamicWallpaperLibraryPage(
                             color = MiuixTheme.colorScheme.primary,
                         )
                         Text(
-                            text = if (entryImportOn) {
+                            text = if (entry.isInteractive && service == null) {
+                                tr("dyn_wp_interactive_offline", "尚未连接 LSPosed，当前仅可预览。")
+                            } else if (entry.isInteractive && entryImportOn && settings.enabled) {
+                                tr("dyn_wp_interactive_guide", "在 LSPosed 勾选「息屏与锁屏」「主题壁纸」「壁纸」和「系统界面」。进入「锁屏搭配 → 交互壁纸」，编辑后点「应用」。全屏息屏请选择「和锁屏一致」。")
+                            } else if (entry.isInteractive) {
+                                tr("dyn_wp_interactive_paused", "请开启动态壁纸导入，并启用该分组和壁纸。")
+                            } else if (entryImportOn && settings.enabled) {
                                 tr("dyn_wp_detail_synced_tip", "已纳入系统主题壁纸同步列表，请直接在系统主题壁纸或锁屏编辑中应用。")
                             } else {
                                 tr("dyn_wp_detail_paused_tip", "已暂停同步到系统主题壁纸，开启下方开关后将自动下发。")
@@ -709,6 +755,7 @@ internal fun DynamicWallpaperLibraryPage(
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (entry.isInteractive) SmallMetaBadge(tr("dyn_wp_badge_interactive", "交互"))
                             if (entry.allKeyFrame) SmallMetaBadge(tr("dyn_wp_badge_all_kf", "全关键帧"))
                             if (entry.supportFullScreenAod) SmallMetaBadge(tr("dyn_wp_badge_aod", "全屏 AOD"))
                             if (entry.cmfCode.isNotBlank()) SmallMetaBadge("CMF ${entry.cmfCode}")
@@ -716,8 +763,56 @@ internal fun DynamicWallpaperLibraryPage(
                     }
                 }
 
+                if (hasColors) AppSheetListCard {
+                    OverlayDropdownPreference(
+                        title = tr("dyn_wp_tendies_preview", "预览颜色"),
+                        items = colors.map { it.displayTitle() },
+                        selectedIndex = colors.indexOfFirst { it.id == entry.id },
+                        showValueOnEnd = true,
+                        enabled = !busy,
+                        onSelectedIndexChange = { inspectedEntry = colors[it] },
+                    )
+                    val title = tr("dyn_wp_tendies_colors", "锁屏搭配中的颜色")
+                    MochiSheetPageLink(title, !busy, anchor = { open, enabled ->
+                        InterfaceArrowPreference(
+                            title = title,
+                            summary = tr("dyn_wp_tendies_count", "已选 %1\$d / %2\$d 种颜色")
+                                .format(colors.count { it.id !in settings.disabledEntryIds }, colors.size),
+                            enabled = enabled, onClick = open,
+                        )
+                    }) {
+                        Text(tr("dyn_wp_tendies_hint", "可多选。取消勾选只会隐藏对应的锁屏搭配，不会删除壁纸或更改当前锁屏。"),
+                            style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        AppSheetListCard {
+                            colors.forEach { color ->
+                                val checked = color.id !in settings.disabledEntryIds
+                                val cover by produceState<Bitmap?>(null, color.id) {
+                                    value = withContext(Dispatchers.IO) { library.decodeThumbnail(color, 160) }
+                                }
+                                MochiSheetListRow(
+                                    title = color.displayTitle(), checked = checked,
+                                    leading = {
+                                        cover?.let { Image(it.asImageBitmap(), null,
+                                            Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop) }
+                                    },
+                                    onClick = {
+                                        store.update(service) { s ->
+                                            if (checked) s.copy(disabledEntryIds = s.disabledEntryIds + color.id)
+                                            else s.copy(disabledEntryIds = s.disabledEntryIds - color.id,
+                                                disabledPackIds = s.disabledPackIds - color.packId)
+                                        }
+                                        settings = store.settings
+                                        changed()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                if (entry.isInteractive) key(entry.id) { InteractiveWallpaperPreview(entry) }
+
                 // Custom group switcher ONLY for user-imported wallpapers (built-in 18PM excluded)
-                if (!entry.isBuiltIn && customGroups.size > 1) {
+                if (!hasColors && !entry.isBuiltIn && customGroups.size > 1) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             tr("dyn_wp_move_group_label", "所属自定义分组（点击切换）"),
@@ -771,8 +866,11 @@ internal fun DynamicWallpaperLibraryPage(
                 }
 
                 AppSheetListCard {
-                    MochiSheetListRow(
-                        title = if (entryImportOn) {
+                    if (!hasColors) MochiSheetListRow(
+                        title = if (entry.isInteractive) {
+                            if (entryImportOn) tr("dyn_wp_interactive_enabled", "在锁屏搭配中显示（已开启）")
+                            else tr("dyn_wp_interactive_disabled", "在锁屏搭配中显示（已关闭）")
+                        } else if (entryImportOn) {
                             tr("dyn_wp_item_import_on", "导入到系统主题壁纸：已开启")
                         } else {
                             tr("dyn_wp_item_import_off", "导入到系统主题壁纸：已关闭")
@@ -806,7 +904,7 @@ internal fun DynamicWallpaperLibraryPage(
                             },
                         )
                     }
-                    if (!entry.isBuiltIn) {
+                    if (!entry.isBuiltIn && !entry.isInteractive) {
                         MochiSheetListRow(
                             title = if (entry.allKeyFrame) {
                                 tr("dyn_wp_unmark_all_kf", "取消全关键帧标记")
@@ -827,6 +925,8 @@ internal fun DynamicWallpaperLibraryPage(
                                 }
                             },
                         )
+                    }
+                    if (!entry.isBuiltIn) {
                         MochiSheetListRow(
                             title = tr("lockscreen_clock_font_rename", "重命名"),
                             chevron = true,
@@ -1083,6 +1183,7 @@ internal fun DynamicWallpaperLibraryPage(
                                     )
                                 }
                                 if (store.settings.enabled) library.syncToSandbox(store, service, force = false)
+                                else service?.let { InteractiveWallpaperRemote.publish(context, it) }
                             }
                             settings = store.settings
                             packs = withContext(Dispatchers.IO) { library.listPacks() }
@@ -1159,10 +1260,7 @@ internal fun DynamicWallpaperLibraryPage(
             AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (pv == null) {
                     Text(
-                        tr(
-                            "dyn_wp_import_guide",
-                            "支持导入任意 MP4 / MOV / MKV 动态视频，或标准 HyperOS / HyperChanger 动态壁纸包 (.zip)，导入后会自动下发到系统沙盒。",
-                        ),
+                        conversion ?: tr("dyn_wp_tendies_info", "支持 MP4、MOV、MKV、ZIP 和 .tendies。交互壁纸会在本机转换，多个配色会合并显示。"),
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
@@ -1296,6 +1394,12 @@ internal fun DynamicWallpaperLibraryPage(
                         onClick = { videoPicker.launch(arrayOf("video/mp4", "video/*", "*/*")) },
                     )
                     MochiSheetListRow(
+                        title = tr("dyn_wp_tendies_pick", "导入交互壁纸 (.tendies)"),
+                        chevron = true,
+                        enabled = !busy,
+                        onClick = { tendiesPicker.launch(arrayOf("*/*")) },
+                    )
+                    MochiSheetListRow(
                         title = tr("dyn_wp_pick_zip", "导入壁纸包压缩档 (.zip)"),
                         chevron = true,
                         enabled = !busy,
@@ -1352,6 +1456,7 @@ internal fun DynamicWallpaperLibraryPage(
                                 library.deleteEntry(entry)
                                 store.update(service) { s -> s.copy(disabledEntryIds = s.disabledEntryIds - entry.id) }
                                 if (store.settings.enabled) library.syncToSandbox(store, service, force = false)
+                                else service?.let { InteractiveWallpaperRemote.publish(context, it) }
                             }
                             settings = store.settings
                             packs = withContext(Dispatchers.IO) { library.listPacks() }
@@ -1515,6 +1620,7 @@ private fun DynamicWallpaperGridTile(
         ) {
             Text(
                 text = when {
+                    entry.isInteractive -> tr("dyn_wp_badge_interactive", "交互")
                     entry.isBuiltIn || sourceDevice.contains("18 Pro Max", ignoreCase = true) -> "18PM"
                     entry.packId.startsWith("cloud_") -> tr("dyn_wp_tag_cloud", "云端")
                     else -> tr("dyn_wp_tag_custom", "导入")
@@ -1560,7 +1666,7 @@ private fun DynamicWallpaperGridTile(
                         .background(accent),
                 )
                 Text(
-                    text = entry.displayTitle(),
+                    text = if (entry.colorFamily != null) packTitle else entry.displayTitle(),
                     style = MiuixTheme.textStyles.body2,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,
@@ -1570,7 +1676,8 @@ private fun DynamicWallpaperGridTile(
             }
             Text(
                 text = buildString {
-                    if (packTitle.isNotBlank()) append(packTitle).append(" · ")
+                    if (entry.colorFamily != null) append(entry.displayTitle()).append(" · ")
+                    else if (packTitle.isNotBlank()) append(packTitle).append(" · ")
                     if (entry.fps > 0) append("${entry.fps}fps")
                     if (entry.allKeyFrame) append(" · ").append(tr("dyn_wp_badge_all_kf", "全关键帧"))
                 },

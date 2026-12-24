@@ -18,9 +18,26 @@ internal class LockscreenHooks(
     private val logTag: String,
 ) {
     private val shortcutGestures = LockscreenShortcutGestureHooks(module, logTag)
+    private val curtainUnlock = LockscreenCurtainUnlockHooks(module, logTag)
     private val bottomGestureLine = LockscreenBottomGestureLineHook(module, logTag)
     private val clockCustom = LockscreenClockCustomHooks(module, logTag)
     private val videoDepth = VideoDepthHooks(module)
+    private val clockGlass = LockscreenClockGlassHooks(module)
+    private val interactiveWallpaper = InteractiveWallpaperHooks(module)
+
+    private val interactiveEditor = InteractiveWallpaperEditorHooks(module)
+
+    fun installInteractiveEditor(classLoader: ClassLoader, preferences: SharedPreferences) {
+        interactiveEditor.install(classLoader, preferences)
+    }
+
+    fun installInteractiveWallpaper(classLoader: ClassLoader) {
+        interactiveWallpaper.install(classLoader)
+    }
+
+    fun installClockGlassHooks(classLoader: ClassLoader, preferences: SharedPreferences, editor: Boolean) {
+        clockGlass.install(classLoader, preferences, editor)
+    }
 
     fun installVideoDepthHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
         videoDepth.install(classLoader, preferences)
@@ -41,6 +58,11 @@ internal class LockscreenHooks(
     fun installShortcutGestureHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
         shortcutGestures.install(classLoader, preferences)
+    }
+
+    fun installCurtainUnlockHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
+        if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
+        curtainUnlock.install(classLoader, preferences)
     }
 
     fun installBottomGestureLineHooks(classLoader: ClassLoader, preferences: SharedPreferences) {

@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 btm_m
+package btm.m.os4.systemuihook
+
+import android.app.BroadcastOptions
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.service.wallpaper.WallpaperService
+import android.view.SurfaceHolder
+import io.github.libxposed.api.XposedInterface.ExceptionMode
+import java.lang.ref.WeakReference
+import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.util.WeakHashMap
+
+/** Extend Xiaomi's own linkage player. No extra surface or wallpaper service. */
+internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUiModule) {
+    private val root = "com.miui.miwallpaper."
+    private val main = Handler(Looper.getMainLooper())
+    private val players = WeakHashMap<Any, Player>()
+    private lateinit var animator: Field
+    private lateinit var current: Field
+    private lateinit var seek: Method
+    private lateinit var cancel: Method
+    private var installed = false
+    @Volatile private var report: Runnable? = null
+
+    fun install(loader: ClassLoader) {
+        if (installed || !ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
+        installed = true
+        val engine = loader.loadClass(root + "wallpaperservice.impl.LinkageVideoEngine")
+        val player = loader.loadClass(root + "animation.LinkageVideoAnimator")
+        animator = engine.declaredFields.single { it.type == player }.apply { isAccessible = true }
+        fun frameField(name: String, alias: String) = player.declaredFields.single {
+            (it.name == name || it.name == alias) && it.type == Int::class.javaPrimitiveType
+        }.apply { isAccessible = true }
+        current = frameField("g", "f1865g")
+        val total = frameField("h", "f1866h")
+        seek = player.getDeclaredMethod("e", Int::class.javaPrimitiveType)
+        cancel = player.getDeclaredMethod("a")
+        val outer = engine.declaredFields.single { WallpaperService.Engine::class.java.isAssignableFrom(it.type) }
+            .apply { isAccessible = true }
+
+        after(player.getDeclaredMethod("d", Uri::class.java, SurfaceHolder::class.java)) { owner, path, _ ->
+            remove(owner)
+            val id = PersonaTrack.identity((path as? Uri)?.path, "linkage") ?: return@after
+            // Keep the idle samples after Home outside the range driven by Folme.
+            total.setInt(owner, PersonaTrack.home(id))
+            synchronized(players) { players[owner] = Player(owner, id) }
+            scheduleReport()
+        }
+        after(engine.getDeclaredMethod("S", SurfaceHolder::class.java)) { owner, _, _ ->
+            val track = find(animator.get(owner)) ?: return@after
+            track.engine = WeakReference(owner)
+            val host = outer.get(owner) as? WallpaperService.Engine
+            track.visible(host?.isVisible == true)
+        }
+        after(engine.getDeclaredMethod("h", Boolean::class.javaPrimitiveType)) { owner, shown, _ ->
+            find(animator.get(owner))?.visible(shown == true)
+        }
+        after(player.getDeclaredMethod("b")) { owner, _, _ -> remove(owner) }
+        val transition = engine.declaredMethods.single { it.name == "N" && it.parameterCount == 2 &&
+            it.parameterTypes[1] == Boolean::class.javaPrimitiveType }
+        module.hookDeoptimized(transition).setExceptionMode(ExceptionMode.PROTECTIVE)
+            .setId("hc-persona-transition").intercept { chain ->
+                protect("transition") {
+                    val state = chain.getArg(0) as? Enum<*>
+                    find(animator.get(chain.thisObject))?.transition(state?.ordinal == 0)
+                }
+                chain.proceed()
+            }
+        after(seek) { owner, value, _ ->
+            val frame = value as Int
+            find(owner)?.position(frame)
+        }
+        protect("fullscreen AOD") {
+            val fullscreen = loader.loadClass(root + "utils.FullscreenAodUtil")
+            val enabled = fullscreen.getDeclaredMethod("b")
+            val state = transition.parameterTypes[0].enumConstants!!.first()
+            val service = engine.declaredFields.single { it.type == WallpaperService::class.java }
+                .apply { isAccessible = true }
+            // Device status 2 is reported on DOZE / DOZE_SUSPEND. Allow the host's native
+            // spring to finish first. Recover only if the player missed the sleep command.
+            after(fullscreen.getDeclaredMethod("d", Int::class.javaPrimitiveType)) { _, status, _ ->
+                if (status != 2 || enabled.invoke(null) != true) return@after
+                val active = synchronized(players) { players.values.toList() }
+                active.forEach { track ->
+                    val owner = track.engine?.get() ?: return@forEach
+                    val power = (service.get(owner) as Context).getSystemService(PowerManager::class.java)
+                    if (power?.isInteractive != false) return@forEach
+                    track.transition(true)
+                    main.postDelayed({
+                        protect("AOD settle") {
+                            if (track.needsAodFrame() && !power.isInteractive &&
+                                enabled.invoke(null) == true && find(animator.get(owner)) === track) {
+                                transition.invoke(owner, state, false)
+                            }
+                        }
+                    }, 850L)
+                }
+            }
+        }
+        protect("gesture") {
+            val keyguard = loader.loadClass(root + "wallpaperservice.impl.keyguard.KeyguardLinkageVideoEngine")
+            after(keyguard.getDeclaredMethod("updateKeyguardWallpaperRatio", Float::class.javaPrimitiveType,
+                Long::class.javaPrimitiveType)) { owner, ratio, duration ->
+                val track = find(animator.get(owner)) ?: return@after
+                track.drag(ratio as Float, duration as Long)
+            }
+        }
+        protect("identity") { installIdentity(loader) }
+    }
+
+    private fun find(owner: Any?): Player? = synchronized(players) { players[owner] }
+
+    private fun remove(owner: Any) {
+        val removed = synchronized(players) { players.remove(owner) } ?: return
+        removed.close()
+        scheduleReport()
+    }
+
+    private fun scheduleReport() {
+        report?.let { main.removeCallbacks(it); main.postDelayed(it, 120L) }
+    }
+
+    private fun installIdentity(loader: ClassLoader) {
+        val app = loader.loadClass(root + "MiWallpaperApplication")
+        val manager = loader.loadClass(root + "server.MiuiWallpaperManagerService")
+        val singleton = manager.getDeclaredMethod("p")
+        val type = manager.getDeclaredMethod("w", Int::class.javaPrimitiveType)
+        val path = loader.loadClass(root + "utils.MiuiWallpaperPathUtils")
+            .getDeclaredMethod("e", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+        after(app.getDeclaredMethod("onCreate")) { instance, _, _ ->
+            val context = instance as Context
+            report = Runnable {
+                protect("lock identity") {
+                    val service = singleton.invoke(null) ?: return@protect
+                    val scene = if (type.invoke(service, 2) == "linkage_video")
+                        PersonaTrack.selection(path.invoke(null, 2, false) as? String, "linkage") else null
+                    val status = Intent(POSTER_STATUS).setPackage("com.android.systemui")
+                        .putExtra("ready", scene != null).putExtra("sceneId", scene?.id)
+                        .putExtra("clockDepth", scene?.depth == true)
+                    context.sendBroadcast(status, null, BroadcastOptions.makeBasic()
+                        .setShareIdentityEnabled(true).toBundle())
+                }
+            }
+            context.registerReceiver(object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (sentFromPackage == "com.android.systemui") scheduleReport()
+                }
+            }, IntentFilter(POSTER_QUERY), Context.RECEIVER_EXPORTED)
+            scheduleReport()
+        }
+    }
+
+    private inner class Player(owner: Any, private val id: String) : Runnable {
+        private val lockFrame = PersonaTrack.lock(id)
+        private val homeFrame = PersonaTrack.home(id)
+        private val loop = id.startsWith("b")
+        private val hasIdle = loop || PersonaTrack.isPersona(id)
+        private val ref = WeakReference(owner)
+        @Volatile var engine: WeakReference<Any>? = null
+        @Volatile private var dozing = false
+        @Volatile private var shown = false
+        @Volatile private var frame = -1
+        private var sample = -1
+        @Volatile private var swiping = false
+        @Volatile private var closed = false
+        @Volatile private var gesture = 0
+        private var settle: android.animation.ValueAnimator? = null
+
+        @Synchronized fun visible(value: Boolean) {
+            shown = value
+            if (!value) endDrag()
+            schedule()
+        }
+
+        @Synchronized fun transition(aod: Boolean) {
+            dozing = aod
+            endDrag()
+            main.removeCallbacks(this)
+        }
+
+        fun needsAodFrame() = dozing && !closed && shown && frame != 0
+
+        private fun endDrag() {
+            gesture++
+            swiping = false
+            if (Looper.myLooper() == main.looper) settle?.cancel() else main.post { settle?.cancel() }
+        }
+
+        @Synchronized fun close() {
+            closed = true
+            visible(false)
+            main.removeCallbacks(this)
+        }
+
+        @Synchronized fun position(value: Int) {
+            if (value !in 0..homeFrame) return
+            frame = value
+            sample = -1
+            schedule()
+        }
+
+        private fun schedule() {
+            main.removeCallbacks(this)
+            if (hasIdle && shown && !closed && !dozing && !swiping && (frame == lockFrame || frame == homeFrame))
+                main.postDelayed(this, 80L)
+        }
+
+        fun drag(ratio: Float, duration: Long) {
+            if (!ratio.isFinite()) return
+            val generation = gesture
+            main.post {
+                protect("swipe") {
+                    val target = ref.get() ?: return@protect
+                    if (closed || !shown || dozing || generation != gesture ||
+                        (!swiping && (frame !in lockFrame until homeFrame || ratio <= 0f)))
+                        return@protect
+                    settle?.cancel()
+                    if (!swiping) cancel.invoke(target)
+                    swiping = ratio > 0f
+                    val to = PersonaTrack.seek(id, ratio)
+                    if (duration <= 0L) {
+                        seek.invoke(target, to)
+                    } else {
+                        settle = android.animation.ValueAnimator.ofInt(frame, to).also { animation ->
+                            animation.duration = duration
+                            animation.addUpdateListener {
+                                if (closed || !shown || generation != gesture) it.cancel()
+                                else runCatching { seek.invoke(target, it.animatedValue) }.onFailure { _ -> it.cancel() }
+                            }
+                            animation.start()
+                        }
+                    }
+                }
+            }
+        }
+
+        @Synchronized override fun run() {
+            val target = ref.get() ?: return
+            if (!shown || closed || dozing || swiping) return
+            val now = SystemClock.uptimeMillis()
+            if (frame != lockFrame && frame != homeFrame) return
+            val next = PersonaTrack.idle(id, frame, now)
+            protect("idle frame") {
+                if (sample != next) {
+                    // Keep the host's currentFrame at the logical anchor between decoder requests.
+                    if (next == frame) current.setInt(target, -1)
+                    try {
+                        seek.invoke(target, next)
+                    } finally {
+                        current.setInt(target, frame)
+                    }
+                    sample = next
+                }
+                main.removeCallbacks(this)
+                val delay = if (loop) 63L else if (frame == homeFrame) 67L else if (now % 500 >= 250) 500 - now % 500 else 25L
+                main.postDelayed(this, delay)
+            }
+        }
+    }
+
+    private fun after(method: Method, action: (Any, Any?, Any?) -> Unit) {
+        module.hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+            .setId("hc-persona-player-" + method.name).intercept { chain ->
+                val result = chain.proceed()
+                protect(method.name) {
+                    chain.thisObject?.let { action(it, chain.args.getOrNull(0), chain.args.getOrNull(1)) }
+                }
+                result
+            }
+    }
+
+    private inline fun protect(step: String, block: () -> Unit) {
+        runCatching(block).onFailure {
+            HookModuleLogger.log(module, ModuleLog.WARN, "HyperSystemUiHook", "P3R player $step", it)
+        }
+    }
+}

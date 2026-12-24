@@ -122,26 +122,25 @@ object ShadeHooks {
             Xp.log("[ImmersiveShade] native clear action capture unavailable: $error")
         }
 
+        // Return the shared stack before native Keyguard listeners start writing its
+        // visibility and alpha. On unlock, keep ignoring expansion until they finish.
+        val keyguardChanged = XposedInterface.Hooker { chain ->
+            val showing = chain.args.firstOrNull() as? Boolean
+            if (showing == true) dispatchKeyguardState(true)
+            val result = chain.proceed()
+            if (showing == false) dispatchKeyguardState(false)
+            result
+        }
         try {
             val keyguardController = Xp.findClass("com.android.systemui.statusbar.policy.KeyguardStateControllerImpl", loader)
-            Xp.hookAll(keyguardController, "notifyKeyguardState") { chain ->
-                val result = chain.proceed()
-                val locked = chain.args.firstOrNull() as? Boolean
-                if (locked != null) ShadePresentation.onKeyguardStateChanged(locked)
-                result
-            }
+            Xp.hookAll(keyguardController, "notifyKeyguardState", keyguardChanged)
         } catch (error: Throwable) {
             Xp.log("[ImmersiveShade] keyguard state callback unavailable: $error")
         }
 
         try {
             val keyguardMonitor = Xp.findClass("com.android.keyguard.KeyguardUpdateMonitor", loader)
-            Xp.hookAll(keyguardMonitor, "setKeyguardShowing") { chain ->
-                val result = chain.proceed()
-                val showing = chain.args.firstOrNull() as? Boolean
-                if (showing != null) ShadePresentation.onKeyguardStateChanged(showing)
-                result
-            }
+            Xp.hookAll(keyguardMonitor, "setKeyguardShowing", keyguardChanged)
         } catch (error: Throwable) {
             Xp.log("[ImmersiveShade] keyguard monitor callback unavailable: $error")
         }
@@ -300,6 +299,14 @@ object ShadeHooks {
             Xp.log("[ImmersiveShade] notification/control-centre ownership hooked")
         } catch (error: Throwable) {
             Xp.log("[ImmersiveShade] panel ownership hooks unavailable: $error")
+        }
+    }
+
+    private fun dispatchKeyguardState(showing: Boolean) {
+        try {
+            ImmersiveShadeController.onKeyguardStateChanged(showing)
+        } catch (error: Throwable) {
+            Xp.log("[ImmersiveShade] keyguard handoff failed: $error")
         }
     }
 

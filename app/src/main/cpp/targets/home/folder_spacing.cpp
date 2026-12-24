@@ -15,6 +15,8 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -25,6 +27,7 @@
 #include <string>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 void ensure_companion_libs_initialized();
@@ -125,7 +128,14 @@ bool appearance_active() {
         || home_radius_value.load(std::memory_order_relaxed)
         || home_recents_value.load(std::memory_order_relaxed);
 }
-std::mutex observer_mutex;
+// The observer owns the mappings and patch state. Never hold this mutex
+// across scans, widget backend calls or writes to the launcher.
+std::mutex wake_mutex;
+std::condition_variable wake_observer;
+bool load_pending = false;
+std::condition_variable first_pass;
+bool first_load_seen = false;
+bool first_pass_done = false;
 std::map<std::string, std::optional<std::pair<uint64_t, uint64_t>>> zip_cache;
 
 std::optional<std::span<const std::byte>> read_blob(std::array<std::byte, 768> &buffer, std::streamsize &size) {
@@ -166,6 +176,24 @@ ConfigSnapshot read_config() {
         tail.folder_fullscreen_blur, tail.folder_viewport, tail.appearance, tail.menu};
 }
 
+// Restoring RX after a write can leave a page split out of its old range.
+// Keep the same snapshot only for contiguous bytes of the same file and bias.
+std::vector<nhk::ExecutableMapping> coalesce_pages(std::vector<nhk::ExecutableMapping> mappings) {
+    size_t count = 0;
+    for (const auto &mapping : mappings) {
+        if (count && mappings[count - 1].end == mapping.begin) {
+            const auto key = nhk::generation_key(mapping);
+            if (key && key == nhk::generation_key(mappings[count - 1])) {
+                mappings[count - 1].end = mapping.end;
+                continue;
+            }
+        }
+        mappings[count++] = mapping;
+    }
+    mappings.resize(count);
+    return mappings;
+}
+
 std::vector<nhk::ExecutableMapping> inventory() {
     std::ifstream maps("/proc/self/maps");
     const auto entries = nhk::parse_file_mappings(maps);
@@ -190,7 +218,7 @@ std::vector<nhk::ExecutableMapping> inventory() {
     containers.erase(std::unique(containers.begin(), containers.end(), [](const auto &a, const auto &b) {
         return a.path == b.path && a.view_begin == b.view_begin && a.view_end == b.view_end;
     }), containers.end());
-    return nhk::owned_image_mappings(entries, containers);
+    return coalesce_pages(nhk::owned_image_mappings(entries, containers));
 }
 
 std::optional<nhk::CodeSource> source_at(const std::vector<nhk::ExecutableMapping> &maps,
@@ -200,41 +228,59 @@ std::optional<nhk::CodeSource> source_at(const std::vector<nhk::ExecutableMappin
     return {};
 }
 
+// Megabyte-spaced hints miss even multi-page holes between AOT mappings.
+// Include anonymous ranges and let the kernel reject races with other allocators.
+std::vector<uintptr_t> nearby_pages(uintptr_t target, size_t page_size, size_t bytes) {
+    std::ifstream maps("/proc/self/maps");
+    std::vector<home_effects::AddressRange> ranges;
+    std::string line;
+    while (std::getline(maps, line)) {
+        unsigned long long begin = 0, end = 0;
+        if (std::sscanf(line.c_str(), "%llx-%llx", &begin, &end) == 2 && end > begin)
+            ranges.push_back({static_cast<uintptr_t>(begin), static_cast<uintptr_t>(end)});
+    }
+    return home_effects::island_candidates(std::move(ranges), target, page_size, bytes);
+}
+
+void *map_island(uintptr_t hint, size_t bytes) {
+    // MAP_FIXED_NOREPLACE. Older kernels may ignore the flag and move the map.
+    void *page = mmap(reinterpret_cast<void *>(hint), bytes, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | 0x100000, -1, 0);
+    if (page == MAP_FAILED || reinterpret_cast<uintptr_t>(page) == hint) return page;
+    munmap(page, bytes);
+    return MAP_FAILED;
+}
+
 // One atomic B instruction replaces MOV X0,X22. A permanent, nearby island uses
 // an absolute jump to our complete epilogue. No four-word torn patch, relocated
 // Dart instructions, saved original trampoline, or retained heap pointers.
 std::optional<uint32_t> allocate_branch(uintptr_t target, uintptr_t destination, uintptr_t continuation = 0) {
     const size_t page_size = nhk::host_page_size();
     constexpr intptr_t kReach = 128 * 1024 * 1024;
-    for (intptr_t distance = 1024 * 1024; distance < kReach; distance += 1024 * 1024) {
-        for (const intptr_t direction : {-1, 1}) {
-            const intptr_t hint = static_cast<intptr_t>(nhk::page_down(target)) + direction * distance;
-            if (hint <= 0) continue;
-            void *page = mmap(reinterpret_cast<void *>(hint), page_size,
-                              PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-            if (page == MAP_FAILED) continue;
-            const uintptr_t address = reinterpret_cast<uintptr_t>(page);
-            const intptr_t relative = static_cast<intptr_t>(address) - static_cast<intptr_t>(target);
-            if (relative < -kReach || relative >= kReach || relative % 4 != 0) {
-                munmap(page, page_size);
-                continue;
-            }
-            const std::array<uint32_t, 8> island{
-                continuation ? 0x58000091U : 0x58000090U, // ldr x17 or x16, [pc,#16]
-                continuation ? 0x580000b0U : 0xd61f0200U,
-                0xd61f0200, 0xd503201f, // br x16; nop
-                static_cast<uint32_t>(continuation ? continuation : destination),
-                static_cast<uint32_t>((continuation ? continuation : destination) >> 32),
-                static_cast<uint32_t>(destination), static_cast<uint32_t>(destination >> 32)};
-            std::memcpy(page, island.data(), sizeof(island));
-            __builtin___clear_cache(static_cast<char *>(page), static_cast<char *>(page) + sizeof(island));
-            if (mprotect(page, page_size, PROT_READ | PROT_EXEC) != 0) {
-                munmap(page, page_size);
-                continue;
-            }
-            // The page remains mapped for process life, including stale image aliases.
-            return 0x14000000 | (static_cast<uint32_t>(relative / 4) & 0x03ffffff);
+    for (uintptr_t hint : nearby_pages(target, page_size, page_size)) {
+        void *page = map_island(hint, page_size);
+        if (page == MAP_FAILED) continue;
+        const uintptr_t address = reinterpret_cast<uintptr_t>(page);
+        const intptr_t relative = static_cast<intptr_t>(address) - static_cast<intptr_t>(target);
+        if (relative < -kReach || relative >= kReach || relative % 4 != 0) {
+            munmap(page, page_size);
+            continue;
         }
+        const std::array<uint32_t, 8> island{
+            continuation ? 0x58000091U : 0x58000090U, // ldr x17 or x16, [pc,#16]
+            continuation ? 0x580000b0U : 0xd61f0200U,
+            0xd61f0200, 0xd503201f, // br x16; nop
+            static_cast<uint32_t>(continuation ? continuation : destination),
+            static_cast<uint32_t>((continuation ? continuation : destination) >> 32),
+            static_cast<uint32_t>(destination), static_cast<uint32_t>(destination >> 32)};
+        std::memcpy(page, island.data(), sizeof(island));
+        __builtin___clear_cache(static_cast<char *>(page), static_cast<char *>(page) + sizeof(island));
+        if (mprotect(page, page_size, PROT_READ | PROT_EXEC) != 0) {
+            munmap(page, page_size);
+            continue;
+        }
+        // The page remains mapped for process life, including stale image aliases.
+        return 0x14000000 | (static_cast<uint32_t>(relative / 4) & 0x03ffffff);
     }
     return {};
 }
@@ -340,45 +386,33 @@ std::optional<EffectSlot> make_effect(uintptr_t target, const nhk::CodeSource &s
         uint32_t original, size_t parameter, uint32_t reg, bool ior, bool dock, unsigned native = 0) {
     const size_t page_size = nhk::host_page_size();
     constexpr intptr_t kReach = 128 * 1024 * 1024;
-    std::ifstream maps("/proc/self/maps");
-    std::vector<home_effects::AddressRange> ranges;
-    std::string line;
-    while (std::getline(maps, line)) {
-        unsigned long long begin = 0, end = 0;
-        if (std::sscanf(line.c_str(), "%llx-%llx", &begin, &end) == 2 && end > begin)
-            ranges.push_back({static_cast<uintptr_t>(begin), static_cast<uintptr_t>(end)});
+    for (uintptr_t hint : nearby_pages(target, page_size, page_size * 2)) {
+        void *page = map_island(hint, page_size * 2);
+        if (page == MAP_FAILED) continue;
+        const uintptr_t address = reinterpret_cast<uintptr_t>(page);
+        const intptr_t relative = static_cast<intptr_t>(address) - static_cast<intptr_t>(target);
+        if (relative <= -kReach + 128 || relative >= kReach - 128 || relative % 4 != 0) {
+            munmap(page, page_size * 2);
+            continue;
+        }
+        const auto code = native == 5 ? home_full_glass::island_program(address, address + page_size, original, reg, target + 4)
+            : native == 1 ? home_native_dock::class_program(address, address + page_size, original, target)
+            : home_effects::island_program(address, address + page_size,
+                original, reg, ior, dock, target + 4, native != 0 || (!dock && parameter == 5));
+        std::memcpy(page, code.data(), code.size() * 4);
+        __builtin___clear_cache(static_cast<char *>(page), static_cast<char *>(page) + code.size() * 4);
+        if (mprotect(page, page_size, PROT_READ | PROT_EXEC) != 0) {
+            munmap(page, page_size * 2);
+            continue;
+        }
+        // Never free an installed island: another Dart thread may still be
+        // executing a pre-disable branch. Its data and continuation survive.
+        return EffectSlot{target, source, original,
+            0x14000000 | (static_cast<uint32_t>(relative / 4) & 0x03ffffff),
+            reinterpret_cast<uint64_t *>(address + page_size), parameter, dock, native, {}};
     }
-    for (uintptr_t hint : home_effects::island_candidates(ranges, target, page_size, page_size * 2)) {
-            // MAP_FIXED_NOREPLACE never overwrites a concurrently allocated map.
-            // Older kernels may ignore the flag; verify the actual return address.
-            void *page = mmap(reinterpret_cast<void *>(hint), page_size * 2,
-                PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | 0x100000, -1, 0);
-            if (page == MAP_FAILED) continue;
-            const uintptr_t address = reinterpret_cast<uintptr_t>(page);
-            if (address != hint) { munmap(page, page_size * 2); continue; }
-            const intptr_t relative = static_cast<intptr_t>(address) - static_cast<intptr_t>(target);
-            if (relative <= -kReach + 128 || relative >= kReach - 128 || relative % 4 != 0) {
-                munmap(page, page_size * 2);
-                continue;
-            }
-            const auto code = native == 5 ? home_full_glass::island_program(address, address + page_size, original, reg, target + 4)
-                : native == 1 ? home_native_dock::class_program(address, address + page_size, original, target)
-                : home_effects::island_program(address, address + page_size,
-                    original, reg, ior, dock, target + 4, native != 0 || (!dock && parameter == 5));
-            std::memcpy(page, code.data(), code.size() * 4);
-            __builtin___clear_cache(static_cast<char *>(page), static_cast<char *>(page) + code.size() * 4);
-            if (mprotect(page, page_size, PROT_READ | PROT_EXEC) != 0) {
-                munmap(page, page_size * 2);
-                continue;
-            }
-            // Never free an installed island: another Dart thread may still be
-            // executing a pre-disable branch. Its data and continuation survive.
-            return EffectSlot{target, source, original,
-                0x14000000 | (static_cast<uint32_t>(relative / 4) & 0x03ffffff),
-                reinterpret_cast<uint64_t *>(address + page_size), parameter, dock, native, {}};
-    }
-    __android_log_print(ANDROID_LOG_WARN, kTag, "No effect island: target=%p gaps=%zu errno=%d",
-        reinterpret_cast<void *>(target), ranges.size(), errno);
+    __android_log_print(ANDROID_LOG_WARN, kTag, "No effect island: target=%p errno=%d",
+        reinterpret_cast<void *>(target), errno);
     return {};
 }
 
@@ -426,8 +460,8 @@ bool write_native_gate(NativeGate &gate, bool enabled) {
     return true;
 }
 
-// One snapshot for all scene and appearance targets. This is called under
-// observer_mutex. Never publish callers from separate generations together.
+// One observer-owned snapshot for all scene and appearance targets.
+// Never publish callers from separate generations together.
 struct AppearanceMap {
     home_compatibility::Sites sites;
     home_compatibility::LauncherExtras extras;
@@ -618,6 +652,9 @@ void update_widgets(const std::vector<nhk::ExecutableMapping> &mappings, uint32_
             if (!source || source_at(inventory(), address) != source
                 || std::ranges::any_of(widget_gates, [&](const NativeGate &g) { return g.address == address && g.source == *source; })) return;
             widget_gates.push_back({address, *source, original, replacement, 0, "Widgets", false, mask});
+            const bool requested = (flags & mask) && (mask == 1 || bridge_ready);
+            if (requested && write_native_gate(widget_gates.back(), true) && mask == 6)
+                update_widget_capabilities(flags, true);
         };
         for (const auto address : std::span(extras.returns).first(extras.return_count)) {
             if (std::ranges::any_of(widget_gates, [&](const NativeGate &g) { return g.address == address && source_at(generation,address) == g.source; })) continue;
@@ -902,6 +939,7 @@ void update_effects(const std::vector<nhk::ExecutableMapping> &mappings,
                 }
             }
             native_gates.push_back({address, *source, original, replacement});
+            write_native_gate(native_gates.back(), true);
             __android_log_print(ANDROID_LOG_INFO, kTag,
                 "Native Dock %s validated at %p live=%08x replacement=%08x",
                 label, reinterpret_cast<void *>(address), live, replacement);
@@ -1038,6 +1076,7 @@ void *worker(void *) {
             previous = value;
             tick = 0;
         }
+        bool pass_ready = false;
         if (settings.enabled || !slots.empty() || material.enabled || material.dock_enabled
             || material.native_dock_enabled || snapshot.multi_split.enabled
             || snapshot.widgets || !widget_gates.empty()
@@ -1045,8 +1084,8 @@ void *worker(void *) {
             || snapshot.folder_fullscreen_blur != 0 || folder_fullscreen_blur.load(std::memory_order_relaxed) != 0
             || snapshot.folder_viewport != 0 || folder_viewport_flags.load(std::memory_order_relaxed) != 0
             || !effect_slots.empty() || !native_gates.empty()) {
-            const std::lock_guard lock(observer_mutex);
             const auto mappings = inventory();
+            pass_ready = !mappings.empty();
             for (const auto &slot : slots) {
                 // Restore discarded COW code only when the original instruction and
                 // backing file identity still match. Unknown code is never overwritten.
@@ -1061,6 +1100,11 @@ void *worker(void *) {
             update_widgets(mappings, snapshot.widgets, tick);
             update_home_appearance(mappings, snapshot.folder_fullscreen_blur, snapshot.folder_viewport, snapshot.appearance, snapshot.menu);
             update_effects(mappings, material, snapshot.multi_split, tick);
+        } else {
+            // An idle pass before libapp was loaded says nothing about the
+            // configuration that will be present at load time.
+            const std::lock_guard lock(wake_mutex);
+            pass_ready = first_load_seen && !load_pending;
         }
         const auto requested = snapshot.menu.color_mode;
         const auto applied = shortcut_color_mode.load(std::memory_order_acquire);
@@ -1082,23 +1126,32 @@ void *worker(void *) {
         const useconds_t delay = (waiting_for_app && tick < 200) ? 2000
             : ((settings.enabled && slots.empty()) || (snapshot.multi_split.enabled && native_gates.empty())
                 || tick < 40 ? 50000 : 500000);
-        usleep(delay);
+        // A load during a scan must also trigger an immediate, unthrottled
+        // pass. Multiple notifications before that pass need only one scan.
+        std::unique_lock lock(wake_mutex);
+        if (pass_ready && !first_pass_done) {
+            first_pass_done = true;
+            first_pass.notify_all();
+        }
+        if (wake_observer.wait_for(lock, std::chrono::microseconds(delay), [] { return load_pending; })) {
+            load_pending = false;
+            tick = 0;
+        }
     }
     return nullptr;
 }
 } // namespace
 
 void refresh_home_effects_on_load() {
-    const std::lock_guard lock(observer_mutex);
-    const auto snapshot = read_config();
-    if (snapshot.material.enabled || snapshot.material.dock_enabled || snapshot.material.native_dock_enabled
-        || snapshot.multi_split.enabled || snapshot.widgets
-        || snapshot.appearance.enabled() || snapshot.menu.enabled() || appearance_active()
-            || snapshot.folder_fullscreen_blur != 0 || snapshot.folder_viewport != 0) {
-        const auto mappings = inventory();
-        update_widgets(mappings, snapshot.widgets, 0);
-        update_home_appearance(mappings, snapshot.folder_fullscreen_blur, snapshot.folder_viewport, snapshot.appearance, snapshot.menu);
-        update_effects(mappings, snapshot.material, snapshot.multi_split, 0);
+    std::unique_lock lock(wake_mutex);
+    load_pending = true;
+    wake_observer.notify_one();
+    // Some layout values are read only during Flutter initialization. Give
+    // the observer one bounded opportunity before the first frame. Repeated
+    // loader callbacks never wait, even if the worker needs the loader lock.
+    if (gettid() == getpid() && !first_load_seen) {
+        first_load_seen = true;
+        first_pass.wait_for(lock, std::chrono::milliseconds(450), [] { return first_pass_done; });
     }
 }
 

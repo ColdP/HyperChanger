@@ -92,6 +92,7 @@ internal data class CloudDynamicWallpaperItem(
     val fps: Int,
     val durationMs: Long,
     val sizeBytes: Long,
+    val isInteractive: Boolean,
 ) {
     val uniqueId: String get() = "$categoryId:$key"
 
@@ -156,6 +157,7 @@ internal object DynamicWallpaperCloudClient {
                         add(
                             CloudDynamicWallpaperItem(
                                 categoryId = id,
+                                isInteractive = io.optString("interactiveType") == PersonaBundle.TYPE,
                                 key = key,
                                 title = io.optString("title", key),
                                 titleEn = io.optString("titleEn", ""),

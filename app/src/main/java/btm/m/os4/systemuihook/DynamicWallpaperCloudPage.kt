@@ -140,7 +140,9 @@ internal fun DynamicWallpaperCloudPage(back: () -> Unit) {
                             )
                         },
                     )
-                    if (store.settings.enabled) {
+                    if (item.isInteractive) {
+                        service?.let { InteractiveWallpaperRemote.publish(context, it) }
+                    } else if (store.settings.enabled) {
                         library.syncToSandbox(store, service, force = false)
                     }
                 }
@@ -148,7 +150,8 @@ internal fun DynamicWallpaperCloudPage(back: () -> Unit) {
                 changed()
                 Toast.makeText(
                     context,
-                    tr("dyn_wp_cloud_download_ok", "已下载「%s」并自动同步到系统主题壁纸")
+                    if (item.isInteractive) tr("dyn_wp_interactive_download", "已下载「%s」，请在动态壁纸库中查看").format(item.localizedTitle(langTag))
+                    else tr("dyn_wp_cloud_download_ok", "已下载「%s」并自动同步到系统主题壁纸")
                         .format(item.localizedTitle(langTag)),
                     Toast.LENGTH_SHORT,
                 ).show()
@@ -201,7 +204,9 @@ internal fun DynamicWallpaperCloudPage(back: () -> Unit) {
                         )
                         okCount++
                     }
-                    if (store.settings.enabled && okCount > 0) {
+                    if (pending.all { it.isInteractive }) {
+                        service?.let { InteractiveWallpaperRemote.publish(context, it) }
+                    } else if (store.settings.enabled && okCount > 0) {
                         library.syncToSandbox(store, service, force = false)
                     }
                 }
@@ -209,7 +214,9 @@ internal fun DynamicWallpaperCloudPage(back: () -> Unit) {
                 changed()
                 Toast.makeText(
                     context,
-                    tr("dyn_wp_cloud_batch_ok", "已下载「%s」共 %d 款壁纸并自动同步")
+                    if (pending.all { it.isInteractive }) tr("dyn_wp_interactive_download", "已下载「%s」，请在动态壁纸库中查看")
+                        .format(category.localizedTitle(langTag))
+                    else tr("dyn_wp_cloud_batch_ok", "已下载「%s」共 %d 款壁纸并自动同步")
                         .format(category.localizedTitle(langTag), okCount),
                     Toast.LENGTH_SHORT,
                 ).show()
@@ -591,7 +598,9 @@ internal fun DynamicWallpaperCloudPage(back: () -> Unit) {
                             color = MiuixTheme.colorScheme.primary,
                         )
                         Text(
-                            text = if (isInstalled) {
+                            text = if (item.isInteractive) {
+                                tr("dyn_wp_interactive_cloud", "下载并启用后，在系统「锁屏搭配 → 交互壁纸」中编辑和应用。")
+                            } else if (isInstalled) {
                                 tr("dyn_wp_cloud_detail_installed", "已下载到本地壁纸库，可在系统主题壁纸或锁屏编辑中选用。")
                             } else {
                                 tr("dyn_wp_cloud_detail_ready", "下载后将自动归入「%s」分组并同步到系统主题壁纸。")
@@ -601,6 +610,7 @@ internal fun DynamicWallpaperCloudPage(back: () -> Unit) {
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (item.isInteractive) CloudSmallBadge(tr("dyn_wp_badge_interactive", "交互"))
                             if (item.allKeyFrame) CloudSmallBadge(tr("dyn_wp_badge_all_kf", "全关键帧"))
                             if (item.supportFullScreenAod) CloudSmallBadge(tr("dyn_wp_badge_aod", "全屏 AOD"))
                             if (item.cmf.isNotBlank()) CloudSmallBadge("CMF ${item.cmf}")
@@ -764,6 +774,7 @@ private fun CloudWallpaperHorizontalTile(
         )
         // Top-left technical tag
         val leftTag = when {
+            item.isInteractive -> tr("dyn_wp_badge_interactive", "交互")
             item.cmf.isNotBlank() -> item.cmf
             item.allKeyFrame -> "All-I"
             else -> ""

@@ -17,58 +17,72 @@ import btm.m.os4.systemuihook.hypermusiccover.Xp;
 
 /** Distance-field liquid optics, over refreshed hardware frames in screen coordinates. */
 final class IosShadeLiquidLens {
-    /**
-     * Half-resolution capture and optics pass: 4x fewer SurfaceFlinger capture pixels, 4x smaller
-     * Vulkan blur/shader render targets, and 0.5x blur sigma. The outer rounded corner clip and
-     * 1dp glass border remain at native display resolution in IosShadeGlassView.
-     */
-    private static final float CAPTURE_SCALE = 0.5f;
+    // Keep the optical silhouette at display resolution even when the scene is heavily blurred.
+    private static final int HALF_SCALE_BLUR_PX = 12;
     private static final long REFRESH_INTERVAL_MS = 100L;
     private static final int STRIP_HEIGHT_BUCKET = 256;
 
-    private static final String OPTICS =
-            "uniform shader content;\n"
-            + "uniform float2 size; uniform float2 sceneSize;\n"
-            + "uniform float2 contentScale; uniform float2 invContentScale;\n"
-            + "uniform float offsetY; uniform float sourceTop; uniform float radius; uniform float density;\n"
-            + "uniform float outputTop;\n"
-            + "float2 safeNormal(float2 v) { return v / max(length(v), 0.0001); }\n"
-            + "half4 sampleScene(float2 p) {\n"
-            + " return content.eval(clamp((p + float2(0.0, offsetY - sourceTop)) * contentScale, float2(0.5), sceneSize - 0.5)); }\n"
-            + "half4 main(float2 local) {\n"
-            + " float2 p = local * invContentScale + float2(0.0, outputTop);\n"
-            + " float2 hs = size * 0.5; float2 cc = p - hs;\n"
-            + " float2 q = abs(cc) - (hs - radius);\n"
-            + " float sd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;\n"
-            + " float band = max(20.0 * density, 1.0);\n"
-            + " float blend = max(20.0 * density, 1.0);\n"
-            + " float bottom = smoothstep(size.y - radius - band - blend, size.y - radius - band + 2.0 * density, p.y);\n"
-            + " float edge = max(0.35 * density, 0.5);\n"
-            + " if (sd > edge || -sd >= band || bottom <= 0.0) return half4(0.0);\n"
-            + " float t = clamp(-sd / band, 0.0, 1.0);\n"
-            + " float fade = 1.0 - t * t * (3.0 - 2.0 * t);\n"
-            + " float circle = 1.0 - sqrt(max(0.0, 1.0 - (1.0 - t) * (1.0 - t)));\n"
-            + " float2 s = mix(float2(-1.0), float2(1.0), step(float2(0.0), cc));\n"
-            + " float2 g = max(q, 0.0);\n"
-            + " if (length(g) > 0.0001) g = s * safeNormal(g);\n"
-            + " else g = s * (q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0));\n"
-            + " float2 n = safeNormal(g + fade * safeNormal(cc));\n"
-            + " float d = -60.0 * density * circle * fade;\n"
-            + " float2 uv = p + d * n;\n"
-            + " float position = abs(cc.x * cc.y) / max(hs.x * hs.y, 1.0);\n"
-            + " float2 split = d * n * (0.3 * (0.4 + 0.6 * position));\n"
-            + " half4 red = sampleScene(uv + split); half4 green = sampleScene(uv);\n"
-            + " half4 blue = sampleScene(uv - split);\n"
-            + " half a = min(red.a, min(green.a, blue.a));\n"
-            + " half3 rgb = half3(red.r / max(red.a, half(0.001)), green.g / max(green.a, half(0.001)), blue.b / max(blue.a, half(0.001)));\n"
-            + " half luma = dot(rgb, half3(0.2126, 0.7152, 0.0722));\n"
-            + " rgb = clamp(mix(half3(luma), rgb, half(1.3)), 0.0, 1.0);\n"
-            + " float light = dot(g, float2(0.70710678));\n"
-            + " float highlight = 0.56 * pow(max(light, 0.0), 0.65) + 0.1972 * pow(max(-light, 0.0), 1.1);\n"
-            + " rgb = mix(rgb, half3(1.0), half(highlight * fade * 0.25));\n"
-            + " float coverage = (1.0 - smoothstep(-edge, edge, sd)) * bottom;\n"
-            + " coverage *= 1.0 - smoothstep(0.15, 1.0, t);\n"
-            + " a *= half(coverage); return half4(rgb * a, a); }\n";
+    private static final String OPTICS = """
+            uniform shader content;
+            uniform float2 size, sceneSize, contentScale;
+            uniform float radius, density, outputTop, sampleOffsetY;
+
+            // Some RenderEffect inputs snap fractional coordinates even when the source
+            // BitmapShader is linear. Interpolate premultiplied samples at texel centers.
+            half4 sampleScene(float2 uv) {
+                float2 hi = sceneSize - 0.5;
+                float2 pos = clamp(uv * contentScale, float2(0.5), hi) - 0.5;
+                float2 a = floor(pos) + 0.5;
+                float2 b = min(a + 1.0, hi);
+                float2 f = fract(pos);
+                float4 upper = mix(float4(content.eval(a)), float4(content.eval(float2(b.x, a.y))), f.x);
+                float4 lower = mix(float4(content.eval(float2(a.x, b.y))), float4(content.eval(b)), f.x);
+                return half4(mix(upper, lower, f.y));
+            }
+
+            half4 main(float2 local) {
+                float2 p = local + float2(0.0, outputTop);
+                float2 hs = size * 0.5;
+                float band = min(20.0 * density, min(hs.x, hs.y) * 0.85);
+                float bottom = smoothstep(size.y - radius - 2.0 * band,
+                                          size.y - radius - band + 2.0 * density, p.y);
+                if (bottom <= 0.0) return half4(0.0);
+
+                float2 cc = p - hs;
+                float2 q = abs(cc) - hs + radius;
+                float2 arc = max(q, float2(0.0));
+                float len = length(arc);
+                float inside = radius - len - min(max(q.x, q.y), 0.0);
+                float edge = max(0.35 * density, 0.5);
+                if (inside < -edge || inside >= band) return half4(0.0);
+
+                // Use the actual outline normal. A center-directed component pulls straight
+                // edges sideways on wide displays. Limit the outer slope of the circular bend.
+                float2 side = q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0);
+                float2 n = sign(cc) * (len > 0.001 ? arc / max(len, 0.001) : side);
+                float t = clamp(1.0 - inside / band, 0.0, 1.0);
+                float bend = (1.0 - sqrt(1.0 - 0.96 * t * t)) * 1.25;
+                float2 shift = n * (3.0 * band * bend * smoothstep(0.0, 1.0, t));
+                float2 uv = local + float2(0.0, sampleOffsetY) - shift;
+                float position = abs(cc.x * cc.y) / max(hs.x * hs.y, 1.0);
+                float2 split = shift * (0.3 * (0.4 + 0.6 * position));
+                half4 red = sampleScene(uv - split);
+                half4 green = sampleScene(uv);
+                half4 blue = sampleScene(uv + split);
+                half a = min(red.a, min(green.a, blue.a));
+                half3 rgb = half3(red.r / max(red.a, half(0.001)), green.g / max(green.a, half(0.001)),
+                                  blue.b / max(blue.a, half(0.001)));
+                half luma = dot(rgb, half3(0.2126, 0.7152, 0.0722));
+                rgb = clamp(mix(half3(luma), rgb, half(1.3)), 0.0, 1.0);
+                float light = dot(n, float2(0.70710678));
+                float rim = 1.0 - smoothstep(0.0, min(band, 3.0 * density), inside);
+                float highlight = (0.08 + 0.13 * pow(abs(light), 4.0)) * rim;
+                rgb = mix(rgb, half3(1.0), half(highlight));
+                float coverage = smoothstep(-edge, edge, inside) * bottom * smoothstep(0.0, 0.85, t);
+                a *= half(coverage);
+                return half4(rgb * a, a);
+            }
+            """;
 
     private final View host;
     private final Runnable frameReady;
@@ -82,9 +96,9 @@ final class IosShadeLiquidLens {
     private RenderEffect sourceEffect, blurredSource;
     private int appliedBlur = -1, renderWidth, renderHeight;
     private float outputTop = Float.NaN, appliedDensity = Float.NaN;
-    private float appliedScaleX = Float.NaN, appliedScaleY = Float.NaN;
     private boolean effectDirty;
     private int sourceTop, sourceCropWidth, sourceCropHeight;
+    private float minSampleBottom, maxSampleBottom, appliedSampleBottom;
     private boolean running, pending, unavailable;
     private int generation, failures, width, height, sheetWidth, sheetHeight;
     private float offsetY, radius;
@@ -97,7 +111,7 @@ final class IosShadeLiquidLens {
     void update(ViewGroup window, float offset, float corner, boolean visible) {
         if (window != root) { reset(); root = window; }
         if (window == null) return;
-        if (offsetY != offset || radius != corner) effectDirty = true;
+        if (radius != corner) effectDirty = true;
         offsetY = offset;
         radius = corner;
         int w = window.getWidth(), h = window.getHeight();
@@ -142,27 +156,18 @@ final class IosShadeLiquidLens {
         float corner = Math.max(0f, Math.min(radius, Math.min(sheetWidth, sheetHeight) * .5f));
         float scaleX = (float) frame.getWidth() / Math.max(1, sourceCropWidth);
         float scaleY = (float) frame.getHeight() / Math.max(1, sourceCropHeight);
-        float invScaleX = 1f / Math.max(0.001f, scaleX);
-        float invScaleY = 1f / Math.max(0.001f, scaleY);
         int blur = IosShadeBlurEffects.quantize(IosShadeBackdropBlur.currentRadius(root) * scaleY);
-        // Keep all padded source pixels inside the effect input bounds. A tight
-        // output-band node clips displaced samples before the shader can read them.
-        float top = sourceTop - offsetY;
-        if (renderWidth != frame.getWidth() || renderHeight != frame.getHeight()) {
-            renderWidth = frame.getWidth(); renderHeight = frame.getHeight();
+        // The input must fit in the effect bounds, but its origin is independent of the
+        // output. Anchor the native-resolution strip to the sheet throughout a fast pull.
+        int nodeHeight = Math.max(frame.getHeight(), (int) Math.ceil(corner + 40f * density + 1f));
+        int nodeWidth = Math.max(frame.getWidth(), sheetWidth);
+        float top = sheetHeight - nodeHeight;
+        if (renderWidth != nodeWidth || renderHeight != nodeHeight) {
+            renderWidth = nodeWidth; renderHeight = nodeHeight;
             optics.setPosition(0, 0, renderWidth, renderHeight);
-            optics.setPivotX(0f);
-            optics.setPivotY(0f);
             RecordingCanvas recording = optics.beginRecording(renderWidth, renderHeight);
             recording.drawRect(0f, 0f, renderWidth, renderHeight, filtered);
             optics.endRecording();
-            effectDirty = true;
-        }
-        if (appliedScaleX != scaleX || appliedScaleY != scaleY) {
-            appliedScaleX = scaleX;
-            appliedScaleY = scaleY;
-            optics.setScaleX(invScaleX);
-            optics.setScaleY(invScaleY);
             effectDirty = true;
         }
         if (top != outputTop || appliedDensity != density) {
@@ -177,13 +182,15 @@ final class IosShadeLiquidLens {
             appliedBlur = blur;
             effectDirty = true;
         }
-        if (!effectDirty) return;
+        // If the gesture outruns the asynchronous crop, hold the nearest usable patch
+        // until the next frame arrives. Clamping each UV alone stretches a single row.
+        float sampleBottom = Math.max(minSampleBottom, Math.min(maxSampleBottom, offsetY + sheetHeight));
+        if (!effectDirty && sampleBottom == appliedSampleBottom) return;
+        appliedSampleBottom = sampleBottom;
         shader.setFloatUniform("size", (float) sheetWidth, (float) sheetHeight);
         shader.setFloatUniform("sceneSize", (float) frame.getWidth(), (float) frame.getHeight());
         shader.setFloatUniform("contentScale", scaleX, scaleY);
-        shader.setFloatUniform("invContentScale", invScaleX, invScaleY);
-        shader.setFloatUniform("offsetY", offsetY);
-        shader.setFloatUniform("sourceTop", (float) sourceTop);
+        shader.setFloatUniform("sampleOffsetY", sampleBottom - sourceTop - renderHeight);
         shader.setFloatUniform("radius", corner);
         shader.setFloatUniform("density", density);
         shader.setFloatUniform("outputTop", outputTop);
@@ -201,7 +208,11 @@ final class IosShadeLiquidLens {
         int request = generation;
         float density = host.getResources().getDisplayMetrics().density;
         float bottom = offsetY + sheetHeight;
-        float support = Math.min(180f * density, 2.5f * IosShadeBackdropBlur.currentRadius(root));
+        int blur = IosShadeBackdropBlur.currentRadius(root);
+        float captureScale = blur >= HALF_SCALE_BLUR_PX ? 0.5f : 1f;
+        float support = Math.min(180f * density, 2.5f * blur);
+        // Maximum inward displacement including dispersion is 60dp * 1.3.
+        float reach = radius + 80f * density;
         int neededTop = (int) Math.floor(bottom - radius - 96f * density - support);
         int neededEnd = (int) Math.ceil(bottom + 64f * density + support);
         // Quantize the strip height to fixed buckets so Skia Vulkan reuses scratch render targets
@@ -214,7 +225,7 @@ final class IosShadeLiquidLens {
         int end = Math.min(height, top + stripHeight);
         int cropWidth = width;
         int cropHeight = Math.max(1, end - top);
-        IosShadeBackdropCapture.request(root, top, end, CAPTURE_SCALE, bitmap -> {
+        IosShadeBackdropCapture.request(root, top, end, captureScale, bitmap -> {
             if (!running || request != generation) {
                 // Only unpublished frames are safe to recycle explicitly.
                 if (bitmap != null) bitmap.recycle();
@@ -228,6 +239,8 @@ final class IosShadeLiquidLens {
                 sourceTop = top;
                 sourceCropWidth = cropWidth;
                 sourceCropHeight = cropHeight;
+                minSampleBottom = top == 0 ? 0f : top + support + reach;
+                maxSampleBottom = end == height ? height : end - support;
                 try {
                     texture = new BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
                     texture.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
@@ -291,7 +304,7 @@ final class IosShadeLiquidLens {
         sourceEffect = blurredSource = null;
         appliedBlur = -1;
         renderWidth = renderHeight = 0;
-        outputTop = appliedDensity = appliedScaleX = appliedScaleY = Float.NaN;
+        outputTop = appliedDensity = Float.NaN;
         sourceCropWidth = sourceCropHeight = 0;
         effectDirty = true;
     }

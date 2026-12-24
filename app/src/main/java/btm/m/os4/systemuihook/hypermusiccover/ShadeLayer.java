@@ -1,5 +1,6 @@
 package btm.m.os4.systemuihook.hypermusiccover;
 
+import btm.m.os4.systemuihook.hypermusiccover.next.island.ShortcutDisc;
 import btm.m.os4.systemuihook.newnotificationcenter.ImmersiveShadeController;
 import btm.m.os4.systemuihook.newnotificationcenter.IosShadeGlassView;
 
@@ -268,13 +269,8 @@ public final class ShadeLayer {
         final Class<?> pc = panelClass(root);
         if (pc != null && frame.getParent() == root) {
             final int fi = root.indexOfChild(frame);
-            // The invariant is "the child immediately AFTER us is the panel", not "we are at
-            // the panel's index". We sit one slot before it, so comparing our own index with
-            // the panel's is off by one - and was, which re-placed the layer on every single
-            // pull-down: a remove, an add and a layout pass per activation, with a log line
-            // that made it look like first-time placement.
-            if (fi >= 0 && fi + 1 < root.getChildCount()
-                    && pc.isInstance(root.getChildAt(fi + 1))) {
+            // Detaching the frame resets IosShadeGlassView and cancels its pending capture.
+            if (fi >= 0 && fi + 1 == panelLayerStart(root, pc)) {
                 ensureBackdropPlacement(root, frame);
                 sPlacedAt = root.indexOfChild(frame);
                 return;
@@ -287,7 +283,7 @@ public final class ShadeLayer {
             }
             // Re-read AFTER the detach: while we are a child of the same parent the panel's
             // index is one higher than the slot we want.
-            final int idx = pc == null ? -1 : indexOf(root, pc);
+            final int idx = pc == null ? -1 : panelLayerStart(root, pc);
             if (idx < 0) {
                 if (!sWarnedPlacement) {
                     sWarnedPlacement = true;
@@ -334,10 +330,16 @@ public final class ShadeLayer {
         }
     }
 
-    /** The panel's slot. Matched by type, not by name - a subclass is still the anchor. */
-    private static int indexOf(ViewGroup root, Class<?> cls) {
+    // When the shade hosts the lockscreen buttons, MiniPlayerController places their
+    // discs immediately before the panel on pre-draw. Keep the sheet below that group
+    // on both insertion and subsequent drag frames, including while the discs are GONE.
+    private static int panelLayerStart(ViewGroup root, Class<?> cls) {
         for (int i = 0; i < root.getChildCount(); i++) {
-            if (cls.isInstance(root.getChildAt(i))) return i;
+            if (!cls.isInstance(root.getChildAt(i))) continue;
+            if (ImmersiveShadeController.isEnabled()) {
+                while (i > 0 && root.getChildAt(i - 1) instanceof ShortcutDisc) i--;
+            }
+            return i;
         }
         return -1;
     }

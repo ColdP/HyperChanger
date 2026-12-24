@@ -92,6 +92,7 @@ object ShadePresentation {
     private var stackBaseTranslationY = 0f
     private var stackBaseTranslationX = 0f
     private var stackBaseAlpha = 0f
+    private var writingStackAlpha = false
     private var stackOriginalLayoutParams: ViewGroup.LayoutParams? = null
     private var stackOriginalWidth = 0
     private var stackOriginalHeight = 0
@@ -148,7 +149,6 @@ object ShadePresentation {
     private var notificationShortcutsEnabled = false
     private var clearButton: View? = null
     private val clearButtonStates = WeakHashMap<View, IntArray>()
-    private var keyguardLockedOverride: Boolean? = null
 
     private var lastBlur = -1
     private var lastStatusBlur = -1
@@ -355,6 +355,22 @@ object ShadePresentation {
 
     @JvmStatic
     fun onFeatureDisabled() {
+        stopPresentationAnimations()
+        releasePresentation()
+    }
+
+    /** Screen-off / Keyguard has no final shade frame. A zero-progress gesture would
+     * leave the native stack transparent until the normal header exit completes. */
+    internal fun resetImmediately() {
+        val owned = transformedStack
+        stopPresentationAnimations()
+        if (!parked && (host != null || owned != null || notificationHeaderBar != null)) {
+            parkPresentation()
+        }
+        requestStackUpdate(owned)
+    }
+
+    private fun stopPresentationAnimations() {
         switching = false
         gestureActive = false
         progress = 0f
@@ -364,7 +380,6 @@ object ShadePresentation {
         }
         notificationHeaderVisibilityAnimator?.cancel()
         notificationHeaderVisibilityAnimator = null
-        releasePresentation()
     }
 
     @JvmStatic
@@ -441,6 +456,8 @@ object ShadePresentation {
 
     @JvmStatic
     fun isHostedClock(view: View?): Boolean = view != null && view === clock
+
+    fun hostedClockForWallpaper(): View? = clock?.takeIf { host != null && progress > 0f }
 
     @JvmStatic
     fun isDrivingHostedClock(): Boolean = drivingHostedClock.get() == true
@@ -572,8 +589,6 @@ object ShadePresentation {
     }
 
     fun onKeyguardStateChanged(locked: Boolean) {
-        if (keyguardLockedOverride == locked) return
-        keyguardLockedOverride = locked
         syncDirty = true
         if (locked) ShadeShortcutHost.restore()
         clearButtonScanNeeded = true
@@ -620,7 +635,7 @@ object ShadePresentation {
         if (notificationHeaderGapDp == bounded) return
         notificationHeaderGapDp = bounded
         syncDirty = true
-        if (notificationHeaderBar != null) syncNotificationHeader(Float.NaN)
+        if (notificationHeaderBar != null && isActive()) syncNotificationHeader(Float.NaN)
     }
 
     @JvmStatic
@@ -688,6 +703,9 @@ object ShadePresentation {
     fun panelStackAlpha(view: View, nativeAlpha: Float): Float {
         val h = host
         if (view !== transformedStack || h == null) return nativeAlpha
+        // SystemUI caches its last requested alpha and can skip the next identical write.
+        // Replay the native value at handoff, excluding our own per-frame sheet writes.
+        if (!writingStackAlpha) stackBaseAlpha = nativeAlpha
         return h.alpha
     }
 
@@ -1053,7 +1071,7 @@ object ShadePresentation {
 
     private fun syncDepth() {
         val d = depth ?: return
-        if (!wallpaperEnabled || isLandscapePanel()) {
+        if (!wallpaperEnabled || isLandscapePanel() || ImmersiveShadeController.usesPersonaLock()) {
             if (d.visibility != View.GONE) d.visibility = View.GONE
             lastDepthDrawable = null
             return
@@ -1197,7 +1215,7 @@ object ShadePresentation {
     }
 
     private fun isKeyguardLocked(): Boolean =
-        keyguardLockedOverride ?: ImmersiveShadeController.isKeyguardLocked()
+        ImmersiveShadeController.isKeyguardLocked()
 
     private fun findClearButton() {
         val w = window ?: return
@@ -1817,7 +1835,14 @@ object ShadePresentation {
         val y = stackBaseTranslationY + h.translationY
         if (s.translationY != y) s.translationY = y
         val a = h.alpha
-        if (s.alpha != a) s.alpha = a
+        if (s.alpha != a) {
+            writingStackAlpha = true
+            try {
+                s.alpha = a
+            } finally {
+                writingStackAlpha = false
+            }
+        }
     }
 
     private fun restoreStackTransform() {

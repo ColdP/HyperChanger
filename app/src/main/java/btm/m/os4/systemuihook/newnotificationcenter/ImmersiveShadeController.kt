@@ -14,6 +14,7 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
+import btm.m.os4.systemuihook.WallpaperClockDepth
 import btm.m.os4.systemuihook.hypermusiccover.Xp
 import kotlin.math.abs
 import kotlin.math.max
@@ -54,6 +55,8 @@ object ImmersiveShadeController {
     private var wallpaperDimPercent = 0
     private var lastAppliedDimPercent = -1
 
+    // Keyguard callbacks precede the host's cached KeyguardManager reading.
+    private var keyguardShowing: Boolean? = null
     private var rawDriver = false
     private var switchDriver = false
     private var settleAnimator: ValueAnimator? = null
@@ -142,6 +145,7 @@ object ImmersiveShadeController {
 
     @JvmStatic
     fun onHostViewsDestroyed() {
+        PersonaShadeWallpaper.pause()
         wallpaperReveal?.reset()
         wallpaperReveal = null
         lastWpBlur = -1
@@ -169,16 +173,50 @@ object ImmersiveShadeController {
     @JvmStatic
     fun isLockWallpaperSelected(): Boolean = enabled && wallpaperSource == 0
 
+    @Volatile private var personaLock: String? = null
+
+    internal fun setPersonaLock(id: String?, depth: WallpaperClockDepth?) {
+        PersonaShadeWallpaper.depth = depth
+        if (id == personaLock) {
+            if (usesPersonaLock() && state.progress > 0f) applyProgress()
+            return
+        }
+        PersonaShadeWallpaper.clear()
+        personaLock = id
+        if (!isLockWallpaperSelected()) return
+        val current = host ?: return
+        current.invalidateWallpaper()
+        current.requestWallpaper()
+        current.replayCurrentExpansion()
+    }
+
+    fun usesPersonaLock(): Boolean = personaLock != null && isLockWallpaperSelected()
+
     @JvmStatic
-    fun isKeyguardLocked(): Boolean = host?.keyguardLocked() == true
+    fun readPersonaLock(context: android.content.Context): android.graphics.Bitmap? =
+        if (!usesPersonaLock()) null else PersonaShadeWallpaper.load()
+
+    @JvmStatic
+    fun isKeyguardLocked(): Boolean = keyguardShowing ?: (host?.keyguardLocked() == true)
+
+    internal fun onKeyguardStateChanged(showing: Boolean) {
+        if (keyguardShowing == showing) return
+        keyguardShowing = showing
+        if (showing && enabled) {
+            // The native close/animation-end callback is optional when Keyguard takes over.
+            // Stop interception before restoring the shared notification stack.
+            host?.resetHostLayer() ?: resetAll()
+        }
+        ShadePresentation.onKeyguardStateChanged(showing)
+    }
 
     @JvmStatic
     fun isNotificationPanelEnabled(): Boolean =
-        enabled && !state.controlCenter && state.progress > 0f && host?.effectActive() == true
+        enabled && keyguardShowing != true && !state.controlCenter && state.progress > 0f && host?.effectActive() == true
 
     @JvmStatic
     fun isNotificationPanelIntercepting(): Boolean =
-        enabled && !state.controlCenter && !state.switching && host?.effectActive() == true
+        enabled && keyguardShowing != true && !state.controlCenter && !state.switching && host?.effectActive() == true
 
     @JvmStatic
     fun shouldDeferNotificationHide(): Boolean =
@@ -196,14 +234,14 @@ object ImmersiveShadeController {
 
     @JvmStatic
     fun onFallbackExpansion(fraction: Float) {
-        if (!enabled || rawDriver) return
+        if (!enabled || rawDriver || keyguardShowing == true) return
         state.move(fraction)
         applyProgress()
     }
 
     @JvmStatic
     fun onRawExpansion(height: Float, threshold: Float, tracking: Boolean, animate: Boolean) {
-        if (!enabled) return
+        if (!enabled || keyguardShowing == true) return
         val panelHeight = host?.root()?.height?.toFloat() ?: 0f
         if (state.controlCenter || state.switching) {
             state.gestureTarget(height, threshold, panelHeight, false)
@@ -241,7 +279,7 @@ object ImmersiveShadeController {
 
     @JvmStatic
     fun onControlCenterAppearance(visible: Boolean) {
-        if (switchDriver && visible) return
+        if (keyguardShowing == true || (switchDriver && visible)) return
         val wasControlCenter = state.controlCenter
         state.controlCenter(visible)
         if (visible) {
@@ -258,7 +296,7 @@ object ImmersiveShadeController {
 
     @JvmStatic
     fun onNotificationAppearance(visible: Boolean) {
-        if (switchDriver && visible) return
+        if (keyguardShowing == true || (switchDriver && visible)) return
         if (!visible) {
             if (state.switching) return
             cancelSettle()
@@ -278,7 +316,7 @@ object ImmersiveShadeController {
 
     @JvmStatic
     fun onNotificationHidden() {
-        if (state.switching) return
+        if (keyguardShowing == true || state.switching) return
         cancelSettle()
         state.gestureTarget(0f, 0f, 0f, false)
         state.move(0f)
@@ -288,7 +326,7 @@ object ImmersiveShadeController {
 
     @JvmStatic
     fun onSwitchProgress(progress: Float, switching: Boolean) {
-        if (!state.switchProgress(progress, switching)) return
+        if (keyguardShowing == true || !state.switchProgress(progress, switching)) return
         if (!enabled) return
         ShadePresentation.setSwitching(state.switching)
         cancelSettle()
@@ -297,11 +335,12 @@ object ImmersiveShadeController {
 
     @JvmStatic
     fun resetAll() {
+        PersonaShadeWallpaper.pause()
         IosShadeBackdropBlur.release()
         cancelSettle()
         wallpaperReveal?.reset()
         state.clear()
-        ShadePresentation.update(0f, 0f, false, null)
+        ShadePresentation.resetImmediately()
         ShadeHooks.finishDeferredHide()
         IosShadeMaterial.setActive(false, host?.root())
         lastWpBlur = -1
@@ -309,6 +348,7 @@ object ImmersiveShadeController {
 
     @JvmStatic
     fun applyProgress() {
+        if (keyguardShowing == true) return
         val h = host ?: return
         val frame = h.frame() ?: return
         if (state.controlCenter || state.progress <= 0f || state.switchFraction <= 0f || !h.effectActive()) {
@@ -341,6 +381,7 @@ object ImmersiveShadeController {
             applyWallpaperDim(wp)
         }
 
+        val interactive = wp != null && usesPersonaLock() && PersonaShadeWallpaper.matches(wp)
         h.applyCurtain(state.progress)
         IosShadeMaterial.setActive(showWallpaper || staged, root)
 
@@ -349,6 +390,7 @@ object ImmersiveShadeController {
             reveal.update(
                 staged,
                 showWallpaper,
+                interactive,
                 state.progress,
                 state.switching,
                 state.switchFraction,
@@ -378,6 +420,9 @@ object ImmersiveShadeController {
             lastWpBlur = -1
         }
         ShadePresentation.update(visual, state.progress, true, frame)
+        if (interactive) {
+            PersonaShadeWallpaper.bind(wp, state.progress, if (landscape) null else ShadePresentation.hostedClockForWallpaper())
+        } else PersonaShadeWallpaper.pause()
     }
 
     private fun applyWallpaperDim(wp: ImageView) {
@@ -393,6 +438,7 @@ object ImmersiveShadeController {
     }
 
     private fun hideLayer() {
+        PersonaShadeWallpaper.pause()
         val h = host
         IosShadeBackdropBlur.release()
         h?.setEffectOn(false)
@@ -490,6 +536,7 @@ object ImmersiveShadeController {
             return
         }
 
+        PersonaShadeWallpaper.clear()
         h?.resetHostLayer()
         enabled = nextEnabled
         if (!nextEnabled) ShadePresentation.onFeatureDisabled()

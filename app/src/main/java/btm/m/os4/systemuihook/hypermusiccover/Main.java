@@ -5654,7 +5654,8 @@ public class Main extends XposedModule {
                     String kind = wallpaperKind(ctx, lock ? "lock" : "home");
                     // The system preview also represents depth/video wallpapers. Reading it
                     // does not replace the wallpaper service or consume its foreground layer.
-                    if (lock) b = shadeLockPreview(ctx);
+                    if (lock) b = ImmersiveShadeController.readPersonaLock(ctx);
+                    if (lock && b == null) b = shadeLockPreview(ctx);
                     if (b == null && (kind == null || KIND_IMAGE.equals(kind))) {
                         android.app.WallpaperManager wm = (android.app.WallpaperManager)
                                 ctx.getSystemService(Context.WALLPAPER_SERVICE);

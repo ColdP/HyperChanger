@@ -2471,7 +2471,7 @@ internal class StatusBarHooks(
                 .setId("status-bar:stacked-mobile-icon-visible")
                 .intercept { chain ->
                     val view = chain.thisObject as? ViewGroup
-                    if (view != null && shouldSuppressStackedMobileIcon(view)) {
+                    if (view != null && isStackedSecondaryMobileRoot(view)) {
                         false
                     } else {
                         chain.proceed()
@@ -2907,7 +2907,7 @@ internal class StatusBarHooks(
 
     private fun applyIndependentMobileType(
         presentation: StackedMobilePresentation,
-        useStacked: Boolean,
+        showOnThisRoot: Boolean,
     ) {
         val textView = presentation.independentType ?: return
         val group = presentation.mobileGroup ?: return
@@ -2915,23 +2915,11 @@ internal class StatusBarHooks(
         val mode = stackedMobilePreferences?.getInt(mobileNetworkTypeModeKey, 0)
             ?.coerceIn(0, 2) ?: 0
         val position = stackedMobilePreferences?.getInt(KEY_MOBILE_NETWORK_TYPE_POSITION, 0)?.coerceIn(0, 1) ?: 0
-        val slotIndex = synchronized(stackedMobileSignalLock) {
-            stackedMobileSubscriptions[presentation.subscriptionId]?.slot
-        } ?: SubscriptionManager.getSlotIndex(presentation.subscriptionId)
-        // In normal mode preserve SystemUI's per-slot behavior.  Once the two roots are merged,
-        // only the retained slot-0 root may render the independent type.
         val displayLogic = stackedMobilePreferences
             ?.getInt(KEY_MOBILE_NETWORK_TYPE_DISPLAY_LOGIC, 0)
             ?.coerceIn(0, 1) ?: 0
-        // The retained slot-0 root is only a display host. When mobile data controls
-        // visibility, both the connection state and the label must belong to the data SIM.
-        val typeSubscriptionId = if (useStacked && displayLogic == 1) {
-            mobileDataSubscriptionId() ?: presentation.subscriptionId
-        } else {
-            presentation.subscriptionId
-        }
-        val shouldShow = mode == 1 &&
-            (!useStacked || slotIndex == 0) &&
+        val typeSubscriptionId = presentation.subscriptionId
+        val shouldShow = mode == 1 && showOnThisRoot &&
             (displayLogic == 0 || isUsingMobileData(presentation.root.context, typeSubscriptionId))
 
         if (mode == 1) {
@@ -3003,22 +2991,13 @@ internal class StatusBarHooks(
 
         when (mode) {
             1 -> {
-                val typePresentation = if (typeSubscriptionId == presentation.subscriptionId) {
-                    presentation
-                } else {
-                    synchronized(stackedMobileSignalLock) {
-                        stackedMobilePresentations.values.firstOrNull {
-                            it.subscriptionId == typeSubscriptionId && it.root.isAttachedToWindow
-                        }
-                    }
-                }
-                val sourceValue = readCurrentFlowValue(typePresentation?.networkTypeSource)
+                val sourceValue = readCurrentFlowValue(presentation.networkTypeSource)
                 val realType = sourceValue?.toString().orEmpty().ifBlank {
                     synchronized(stackedMobileSignalLock) {
                         stackedMobileNetworkTypes[typeSubscriptionId].orEmpty()
                     }
                 }.ifBlank {
-                    typePresentation?.networkTypeView?.text?.toString().orEmpty()
+                    presentation.networkTypeView?.text?.toString().orEmpty()
                 }
                 val customText = stackedMobilePreferences
                     ?.getString(KEY_MOBILE_NETWORK_TYPE_CUSTOM_TEXT, "")
@@ -3096,24 +3075,6 @@ internal class StatusBarHooks(
         val network = connectivity.activeNetwork ?: return false
         val capabilities = connectivity.getNetworkCapabilities(network) ?: return false
         return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-    }
-
-    private fun mobileDataSubscriptionId(): Int? {
-        val cachedId = synchronized(stackedMobileSignalLock) {
-            stackedMobileSubscriptions.entries
-                .firstOrNull { (_, subscription) ->
-                    subscription.dataSim == true &&
-                        (subscription.isDefault == true || subscription.dataConnected == true)
-                }
-                ?.key
-        }
-        if (cachedId != null) return cachedId
-        val activeId = runCatching { SubscriptionManager.getActiveDataSubscriptionId() }.getOrNull()
-        if (activeId != null && SubscriptionManager.isValidSubscriptionId(activeId)) {
-            return activeId
-        }
-        val defaultId = runCatching { SubscriptionManager.getDefaultDataSubscriptionId() }.getOrNull()
-        return defaultId?.takeIf { SubscriptionManager.isValidSubscriptionId(it) }
     }
 
     private fun anchorSystemMobileTypeToDualSignal(presentation: StackedMobilePresentation) {
@@ -3201,10 +3162,12 @@ internal class StatusBarHooks(
         if (!presentation.attachListenerInstalled) {
             root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(view: View) {
-                    scheduleStackedMobilePresentationRefresh(presentation, enabled)
+                    refreshStackedMobilePresentations(enabled)
                 }
 
-                override fun onViewDetachedFromWindow(view: View) = Unit
+                override fun onViewDetachedFromWindow(view: View) {
+                    refreshStackedMobilePresentations(enabled)
+                }
             })
             presentation.attachListenerInstalled = true
         }
@@ -3314,30 +3277,6 @@ internal class StatusBarHooks(
         }
     }
 
-    private fun shouldSuppressStackedMobileIcon(view: ViewGroup): Boolean {
-        if (stackedMobilePreferences?.getBoolean(KEY_STACKED_MOBILE_SIGNAL_ENABLED, false) != true) {
-            return false
-        }
-        if (stackedMobilePreferences?.let(::isSystemStackedSignalSelected) == true &&
-            !isSystemStackedStyleActive(view.context)
-        ) {
-            return false
-        }
-        val presentation = synchronized(stackedMobileSignalLock) {
-            stackedMobilePresentations[view]
-        } ?: return false
-        if (!isStackedMobileDualSim()) return false
-
-        // The merged glyph is mounted in the physical slot-0 view.  The order of the rows may
-        // put the data SIM first, but it must not decide which StatusIconContainer child remains
-        // measurable: on devices with the data SIM in slot 1 that hid slot 0 while the renderer
-        // simultaneously hid slot 1, leaving no mobile glyph at all.
-        val slotIndex = synchronized(stackedMobileSignalLock) {
-            stackedMobileSubscriptions[presentation.subscriptionId]?.slot
-        } ?: SubscriptionManager.getSlotIndex(presentation.subscriptionId)
-        return slotIndex > 0
-    }
-
     private fun refreshStackedMobilePresentations(enabled: () -> Boolean) {
         val presentations = synchronized(stackedMobileSignalLock) {
             stackedMobilePresentations.values.toList()
@@ -3392,43 +3331,34 @@ internal class StatusBarHooks(
         } else {
             true
         }
-        val useStacked = enabled && isStackedMobileDualSim() && systemStyleActive
+        // SystemUI binds the stock type drawable to its own subscription. Keep that
+        // entire root for the upper row so the binder also owns subsequent type changes.
+        val rows = if (enabled && systemStyleActive && isStackedMobileDualSim()) {
+            stackedMobileRenderOrder(presentation.root)
+        } else emptyList()
+        val useStacked = rows.size >= 2
+        val isHost = useStacked && rows.first().first == presentation.subscriptionId
         val mobileNetworkTypeMode = stackedMobilePreferences
             ?.getInt(mobileNetworkTypeModeKey, 0)
             ?.coerceIn(0, 2) ?: 0
         if (!useStacked || mobileNetworkTypeMode != 0) {
             restoreSystemMobileType(presentation)
         }
-        applyIndependentMobileType(presentation, useStacked)
+        applyIndependentMobileType(presentation, !useStacked || isHost)
         if (!useStacked) {
             restoreSecondaryMobileRoot(presentation)
             if (presentation.dualContainer != null) restoreDualMobileSignal(presentation)
             return
         }
 
-        val slotIndex = synchronized(stackedMobileSignalLock) {
-            stackedMobileSubscriptions[presentation.subscriptionId]?.slot
-        } ?: SubscriptionManager.getSlotIndex(presentation.subscriptionId)
-        if (slotIndex > 0) {
+        if (!isHost) {
+            if (presentation.dualContainer != null) restoreDualMobileSignal(presentation)
             hideSecondaryMobileRoot(presentation)
             return
         }
-        if (slotIndex < 0) {
-            restoreSecondaryMobileRoot(presentation)
-            restoreDualMobileSignal(presentation)
-            return
-        }
         restoreSecondaryMobileRoot(presentation)
-
-        val orderedSubscriptions = stackedMobileRenderOrder().mapNotNull { subscriptionId ->
-            synchronized(stackedMobileSignalLock) { stackedMobileSubscriptions[subscriptionId] }
-        }
-        val upperSubscription = orderedSubscriptions.getOrNull(0)
-        val lowerSubscription = orderedSubscriptions.getOrNull(1)
-        if (upperSubscription == null || lowerSubscription == null) {
-            restoreDualMobileSignal(presentation)
-            return
-        }
+        val upperSubscription = rows[0].second
+        val lowerSubscription = rows[1].second
         // Binder timing differs between HyperOS builds.  Re-check the hierarchy here because
         // this render can happen after a previously incomplete inflation pass.
         ensureDualMobileSignal(presentation)
@@ -3521,16 +3451,27 @@ internal class StatusBarHooks(
         stackedMobileActiveSubscriptionIds.size >= 2 || controllerCount >= 2
     }
 
-    private fun stackedMobileRenderOrder(): List<Int> = synchronized(stackedMobileSignalLock) {
-        val active = LinkedHashSet(stackedMobileActiveSubscriptionIds).apply {
+    private fun stackedMobileRenderOrder(root: ViewGroup): List<Pair<Int, StackedMobileSubscription>> {
+        // Only merge siblings. A lockscreen or another display's root cannot host this icon.
+        val rows = synchronized(stackedMobileSignalLock) {
             stackedMobilePresentations.values
-                .filter { it.root.isAttachedToWindow }
-                .forEach { add(it.subscriptionId) }
-        }.toList()
-        active.sortedWith(compareBy<Int>(
-            { if (stackedMobileSubscriptions[it]?.dataSim == true) 0 else 1 },
-            { stackedMobileSubscriptions[it]?.slot ?: SubscriptionManager.getSlotIndex(it) },
-            { it },
+                .filter { it.root.isAttachedToWindow && it.root.parent === root.parent }
+                .map { it.subscriptionId }
+                .distinct()
+                .mapNotNull { id -> stackedMobileSubscriptions[id]?.let { id to it } }
+        }
+        if (rows.size < 2) return emptyList()
+
+        // Controller callbacks for the two SIMs arrive separately. Prefer the live ID
+        // even on Wi-Fi, when neither cached state needs to be connected or default.
+        val active = runCatching { SubscriptionManager.getActiveDataSubscriptionId() }.getOrNull()
+        val dataId = active?.takeIf { id -> rows.any { it.first == id } }
+            ?: runCatching { SubscriptionManager.getDefaultDataSubscriptionId() }.getOrNull()
+        return rows.sortedWith(compareBy(
+            { it.first != dataId },
+            { it.second.dataSim != true },
+            { it.second.slot },
+            { it.first },
         ))
     }
 

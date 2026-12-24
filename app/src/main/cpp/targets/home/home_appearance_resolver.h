@@ -105,8 +105,11 @@ struct Sites {
                             0x8fe15a89b8535aeaULL /* 8.01.03.1383 */});
                         break;
                     case 0xb800b040:
-                        record(Divider, 20, 12, {0x5022ee0fef2f87fdULL, 0xd9b2279fd8cfb88eULL,
-                            0xbe2ca85ee0671cbbULL /* 8.01.03.1383 */});
+                        record(Divider, 20, 12, {0x5022ee0fef2f87fdULL, 0xd9b2279fd8cfb88eULL});
+                        // 8.01.03.1383: the store is only 0x44 bytes into its page.
+                        // Match from the page start through _buildGridEdge's RET
+                        // even when the observer sees this page as a separate mapping.
+                        record(Divider, 17, 13, {0x849f25c9a3a9f035ULL});
                         break;
                     case 0xb800b060:
                         record(Wrap, 20, 12, {0xb577417055c1f15ULL, 0x16215d3b85ff6024ULL,

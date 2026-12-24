@@ -40,6 +40,11 @@ Hook install_hook = nullptr;
 std::atomic_bool started{false}, ready{false}, enabled{false}, keyguard_locked{false};
 std::atomic<uint64_t> end_ns{0}, epoch{0}, paint_hits{0};
 std::atomic<uint64_t> begin_ns{0}, sample_floor{0}, restore_epoch{0};
+// 0 = locked & hidden, 1 = following live stock icon entry while keyguard_locked=1,
+// 2 = pre-unlock icon entry already settled to identity while keyguard_locked=1.
+std::atomic<uint32_t> pre_unlock_state{0};
+std::atomic<uint64_t> locked_sample_floor{0};
+std::atomic_bool pre_unlock_handoff{false};
 dock_reveal::FollowFrames submitted_frames;
 thread_local dock_reveal::FollowPose frame_pose;
 thread_local uint64_t frame_epoch = 0;
@@ -100,7 +105,9 @@ void paint(void *layer, void *context) {
     }
     // Also cover a keyguard transition arriving after Raster sampled its pose.
     // Only this glass layer is suppressed; the original icon state is untouched.
-    if (keyguard_locked.load(std::memory_order_acquire)
+    const bool locked_hidden = keyguard_locked.load(std::memory_order_acquire)
+        && pre_unlock_state.load(std::memory_order_acquire) == 0;
+    if (locked_hidden
         || (finishing(now_ns(), 0) && frame_epoch != epoch.load(std::memory_order_acquire))) return;
     if (dock_reveal::identity(frame_pose)) {
         original_paint(layer, context);
@@ -126,8 +133,10 @@ int raster(void *frame, void *tree, bool ignore_cache, void *damage, int64_t vie
     const auto now = now_ns();
     frame_epoch = epoch.load(std::memory_order_acquire);
     const bool active = enabled.load(std::memory_order_acquire) && ready.load(std::memory_order_acquire);
-    const bool locked = active && keyguard_locked.load(std::memory_order_acquire);
-    const bool following = active && finishing(now, 0);
+    const bool raw_locked = active && keyguard_locked.load(std::memory_order_acquire);
+    const uint32_t pre_state = raw_locked ? pre_unlock_state.load(std::memory_order_acquire) : 0;
+    const bool locked = raw_locked && pre_state == 0;
+    const bool following = active && ((raw_locked && pre_state == 1) || finishing(now, 0));
     const auto pending_restore = restore_epoch.load(std::memory_order_acquire);
     const bool restoring = active && pending_restore != 0 && pending_restore == frame_epoch;
     restored_background = false;
@@ -152,33 +161,107 @@ void render(void *engine, int64_t view, void *tree_owner, float density) {
     const auto generation = epoch.load(std::memory_order_acquire);
     dock_reveal::FollowPose pose;
     bool request_next = false;
-    if (tree && enabled.load(std::memory_order_acquire)
-        && !keyguard_locked.load(std::memory_order_acquire) && end_ns.load(std::memory_order_acquire) != 0) {
+    const bool is_enabled = enabled.load(std::memory_order_acquire);
+    const bool is_locked = keyguard_locked.load(std::memory_order_acquire);
+    if (tree && is_enabled && is_locked) {
+        const auto samples = dock_reveal_icon_samples.load(std::memory_order_acquire);
+        const auto source = dock_reveal::source_pose(
+            std::bit_cast<double>(dock_reveal_icon_alpha.load(std::memory_order_relaxed)),
+            std::bit_cast<double>(dock_reveal_icon_y.load(std::memory_order_relaxed)));
+        uint32_t pre = pre_unlock_state.load(std::memory_order_acquire);
+        if (pre == 0) {
+            // Launcher's stock unlock animation starts before SystemUI finishes
+            // dismissing keyguard (especially during custom swipe-up dismissal).
+            // Prepared lock poses sit at alpha=0; active entry emits alpha>0 & non-identity.
+            if (samples > locked_sample_floor.load(std::memory_order_acquire)
+                && source.alpha > 0.001f && !dock_reveal::identity(source)) {
+                const auto start = now_ns();
+                begin_ns.store(start, std::memory_order_release);
+                end_ns.store(start + dock_reveal::FollowSession::kMotionLimitNs, std::memory_order_release);
+                restore_epoch.store(generation, std::memory_order_release);
+                pre_unlock_state.store(1, std::memory_order_release);
+                pose = source;
+                request_next = true;
+                __android_log_print(ANDROID_LOG_INFO, kTag,
+                    "pre-unlock Dock icon motion active while keyguard_locked=1; alpha=%.3f y=%.1f",
+                    source.alpha, source.y);
+            } else {
+                pose = {0, 0};
+            }
+        } else if (pre == 1) {
+            const auto now = now_ns();
+            const auto limit = end_ns.load(std::memory_order_acquire);
+            if (source.alpha <= 0.001f && !dock_reveal::identity(source)) {
+                pre_unlock_state.store(0, std::memory_order_release);
+                end_ns.store(0, std::memory_order_release);
+                locked_sample_floor.store(samples, std::memory_order_release);
+                pose = {0, 0};
+            } else if (dock_reveal::identity(source) || (limit != 0 && now >= limit)) {
+                end_ns.store(0, std::memory_order_release);
+                if (dock_reveal::identity(source) || source.alpha > 0.5f) {
+                    pre_unlock_state.store(2, std::memory_order_release);
+                    pose = {};
+                    request_next = true;
+                    __android_log_print(ANDROID_LOG_INFO, kTag,
+                        "pre-unlock Dock entry settled to identity while keyguard_locked=1");
+                } else {
+                    pre_unlock_state.store(0, std::memory_order_release);
+                    locked_sample_floor.store(samples, std::memory_order_release);
+                    pose = {0, 0};
+                }
+            } else {
+                pose = source;
+                request_next = true;
+            }
+        } else {
+            // Already settled during this lock epoch; re-hide if prepare ran again.
+            if (source.alpha <= 0.001f && !dock_reveal::identity(source)) {
+                pre_unlock_state.store(0, std::memory_order_release);
+                locked_sample_floor.store(samples, std::memory_order_release);
+                pose = {0, 0};
+            } else {
+                pose = {};
+            }
+        }
+    } else if (tree && is_enabled && !is_locked && end_ns.load(std::memory_order_acquire) != 0) {
         thread_local dock_reveal::FollowSession session;
         session.allow_fallback = dock_reveal_local_graph != 0;
         const auto samples = dock_reveal_icon_samples.load(std::memory_order_acquire);
         const auto source = dock_reveal::source_pose(
             std::bit_cast<double>(dock_reveal_icon_alpha.load(std::memory_order_relaxed)),
             std::bit_cast<double>(dock_reveal_icon_y.load(std::memory_order_relaxed)));
-        const auto result = session.sample(generation, now_ns(), begin_ns.load(std::memory_order_acquire),
-            sample_floor.load(std::memory_order_acquire), samples, source);
-        pose = result.pose;
-        // Schedule one final regenerated normal tree too. Changing a deadline
-        // alone cannot replace a glass-free frame already retained by the GPU.
-        request_next = result.complete || session.needs_frame();
-        if (result.complete && epoch.load(std::memory_order_acquire) == generation) {
-            end_ns.store(0, std::memory_order_release);
+        const bool was_handoff = pre_unlock_handoff.exchange(false, std::memory_order_acq_rel);
+        if (was_handoff && dock_reveal::identity(source)) {
+            pose = {};
+            request_next = true;
+            if (epoch.load(std::memory_order_acquire) == generation) {
+                end_ns.store(0, std::memory_order_release);
+            }
             __android_log_print(ANDROID_LOG_INFO, kTag,
-                "unlock session complete; restore Dock; fresh_samples=%llu",
-                static_cast<unsigned long long>(samples - sample_floor.load(std::memory_order_acquire)));
+                "pre-unlock handoff already at identity; restoring Dock immediately");
+        } else {
+            const auto result = session.sample(generation, now_ns(), begin_ns.load(std::memory_order_acquire),
+                sample_floor.load(std::memory_order_acquire), samples, source);
+            pose = result.pose;
+            // Schedule one final regenerated normal tree too. Changing a deadline
+            // alone cannot replace a glass-free frame already retained by the GPU.
+            request_next = result.complete || session.needs_frame();
+            if (result.complete && epoch.load(std::memory_order_acquire) == generation) {
+                end_ns.store(0, std::memory_order_release);
+                __android_log_print(ANDROID_LOG_INFO, kTag,
+                    "unlock session complete; restore Dock; fresh_samples=%llu",
+                    static_cast<unsigned long long>(samples - sample_floor.load(std::memory_order_acquire)));
+            }
         }
     }
     if (tree) submitted_frames.put(tree, generation, pose);
     original_render(engine, view, tree_owner, density);
     // Engine is borrowed only during this UI-thread callback. No worker timer,
     // retained Engine pointer or cross-thread ScheduleFrame call is involved.
+    const bool allow_schedule = !keyguard_locked.load(std::memory_order_acquire)
+        || pre_unlock_state.load(std::memory_order_acquire) != 0;
     if (request_next && schedule_frame && epoch.load(std::memory_order_acquire) == generation
-        && enabled.load(std::memory_order_acquire) && !keyguard_locked.load(std::memory_order_acquire))
+        && enabled.load(std::memory_order_acquire) && allow_schedule)
         schedule_frame(engine, true);
 }
 void keyguard(void *watcher, bool locked) {
@@ -190,17 +273,53 @@ void keyguard(void *watcher, bool locked) {
         epoch.fetch_add(1, std::memory_order_acq_rel);
         end_ns.store(0, std::memory_order_release);
         restore_epoch.store(0, std::memory_order_release);
+        pre_unlock_state.store(0, std::memory_order_release);
+        pre_unlock_handoff.store(false, std::memory_order_release);
+        locked_sample_floor.store(
+            dock_reveal_icon_samples.load(std::memory_order_acquire),
+            std::memory_order_release);
     } else if (was_locked && ready.load(std::memory_order_acquire) && enabled.load(std::memory_order_acquire)) {
-        const auto start = now_ns();
-        begin_ns.store(start, std::memory_order_release);
-        sample_floor.store(dock_reveal_icon_samples.load(std::memory_order_acquire), std::memory_order_release);
-        const auto generation = epoch.fetch_add(1, std::memory_order_acq_rel) + 1;
-        restore_epoch.store(generation, std::memory_order_release);
-        // Cancellation limit only; pose and rebound still come from the icon.
-        end_ns.store(start + dock_reveal::FollowSession::kMotionLimitNs, std::memory_order_release);
-        __android_log_print(ANDROID_LOG_INFO, kTag, "unlock follows stock Dock icon; glass_id=%llu source_samples=%llu",
-            static_cast<unsigned long long>(dock_reveal_native_id.load()),
-            static_cast<unsigned long long>(dock_reveal_icon_samples.load()));
+        const uint32_t prev_pre = pre_unlock_state.exchange(0, std::memory_order_acq_rel);
+        const auto samples = dock_reveal_icon_samples.load(std::memory_order_acquire);
+        const auto live_source = dock_reveal::source_pose(
+            std::bit_cast<double>(dock_reveal_icon_alpha.load(std::memory_order_relaxed)),
+            std::bit_cast<double>(dock_reveal_icon_y.load(std::memory_order_relaxed)));
+        if (prev_pre == 2 || (prev_pre == 1 && dock_reveal::identity(live_source))) {
+            // Pre-unlock follow already drove Dock glass to settled identity; do not re-hide.
+            pre_unlock_handoff.store(false, std::memory_order_release);
+            const auto generation = epoch.fetch_add(1, std::memory_order_acq_rel) + 1;
+            end_ns.store(0, std::memory_order_release);
+            restore_epoch.store(generation, std::memory_order_release);
+            __android_log_print(ANDROID_LOG_INFO, kTag,
+                "unlock already completed during pre-unlock motion; keeping Dock visible");
+        } else if (prev_pre == 1) {
+            // Keep the current epoch so any LayerTree already submitted on the UI thread
+            // matches submitted_frames on the Raster thread without a one-frame blank.
+            const auto start = now_ns();
+            begin_ns.store(start, std::memory_order_release);
+            const uint64_t floor = samples > 0 ? (samples - 1) : 0;
+            sample_floor.store(floor, std::memory_order_release);
+            pre_unlock_handoff.store(true, std::memory_order_release);
+            const auto generation = epoch.load(std::memory_order_acquire);
+            restore_epoch.store(generation, std::memory_order_release);
+            end_ns.store(start + dock_reveal::FollowSession::kMotionLimitNs, std::memory_order_release);
+            __android_log_print(ANDROID_LOG_INFO, kTag,
+                "handoff mid-flight pre-unlock Dock follow; glass_id=%llu source_samples=%llu",
+                static_cast<unsigned long long>(dock_reveal_native_id.load()),
+                static_cast<unsigned long long>(samples));
+        } else {
+            pre_unlock_handoff.store(false, std::memory_order_release);
+            const auto start = now_ns();
+            begin_ns.store(start, std::memory_order_release);
+            sample_floor.store(samples, std::memory_order_release);
+            const auto generation = epoch.fetch_add(1, std::memory_order_acq_rel) + 1;
+            restore_epoch.store(generation, std::memory_order_release);
+            // Cancellation limit only; pose and rebound still come from the icon.
+            end_ns.store(start + dock_reveal::FollowSession::kMotionLimitNs, std::memory_order_release);
+            __android_log_print(ANDROID_LOG_INFO, kTag, "unlock follows stock Dock icon; glass_id=%llu source_samples=%llu",
+                static_cast<unsigned long long>(dock_reveal_native_id.load()),
+                static_cast<unsigned long long>(samples));
+        }
     }
     original_keyguard(watcher, locked);
 }
@@ -399,6 +518,8 @@ void *worker(void *) {
             const auto generation = epoch.fetch_add(1, std::memory_order_acq_rel) + 1;
             end_ns.store(0, std::memory_order_release);
             restore_epoch.store(generation, std::memory_order_release);
+            pre_unlock_state.store(0, std::memory_order_release);
+            pre_unlock_handoff.store(false, std::memory_order_release);
         }
         if (active && !attempted) attempted = install(images());
         const auto id = dock_reveal_native_id.load(std::memory_order_acquire);

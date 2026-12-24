@@ -225,6 +225,7 @@ class HyperSystemUiModule : XposedModule() {
     private val unlockFocusAuthHook by lazy { UnlockFocusAuthHook(this) }
     private val customDepthWallpaperHooks by lazy { CustomDepthWallpaperHooks(this) }
     private val dynamicWallpaperPortHooks by lazy { DynamicWallpaperPortHooks(this) }
+    private val interactiveWallpaperEngineHooks by lazy { InteractiveWallpaperEngineHooks(this) }
     private val os4100ScreenRecorderIslandHook by lazy { Os4100ScreenRecorderIslandHook(this, TAG) }
     private val os4100MultiAppVolumeHook by lazy { Os4100MultiAppVolumeHook(this, TAG) }
     internal fun installHook(member: java.lang.reflect.Executable) = hook(member)
@@ -1307,7 +1308,7 @@ class HyperSystemUiModule : XposedModule() {
             return
         }
         if (param.packageName == LOCKSCREEN_WALLPAPER) {
-            // The new HyperMusicCover runtime above owns this process's wallpaper hooks.
+            // Keep each wallpaper feature independent of the HyperMusicCover runtime.
             runCatching {
                 customDepthWallpaperHooks.installMiWallpaper(
                     param.defaultClassLoader,
@@ -1323,6 +1324,11 @@ class HyperSystemUiModule : XposedModule() {
                 )
             }.onFailure { error ->
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install dynamic wallpaper port MiWallpaper hook", error)
+            }
+            runCatching {
+                interactiveWallpaperEngineHooks.install(param.defaultClassLoader)
+            }.onFailure { error ->
+                HookModuleLogger.log(this, Log.WARN, TAG, "Could not install interactive wallpaper engine hook", error)
             }
             return
         }
@@ -1463,6 +1469,7 @@ class HyperSystemUiModule : XposedModule() {
                     }
                     if (param.packageName == SYSTEM_UI) {
                         lockscreenHooks.installClockCustomSystemUiHooks(param.defaultClassLoader, preferences)
+                        lockscreenHooks.installInteractiveWallpaper(param.defaultClassLoader)
                     }
                     if (!lockscreenCarrierHideHookInstalled) {
                         lockscreenCarrierHideHookInstalled = installLockscreenCarrierHideHook(
@@ -1489,6 +1496,7 @@ class HyperSystemUiModule : XposedModule() {
                         systemUiDepthHookInstalled = true
                     }
                     if (param.packageName == SYSTEM_UI) {
+                        lockscreenHooks.installCurtainUnlockHooks(param.defaultClassLoader, preferences)
                         lockscreenHooks.installBottomTextHooks(param.defaultClassLoader, preferences)
                         lockscreenHooks.installBottomGestureLineHooks(param.defaultClassLoader, preferences)
                     }
@@ -1548,6 +1556,7 @@ class HyperSystemUiModule : XposedModule() {
                         installClockMaterialLimitHook(param.defaultClassLoader, preferences)
                         installClockMaterialCapabilityHook(param.defaultClassLoader, preferences)
                         installSystemUiClockWallpaperHook(param.defaultClassLoader, preferences)
+                        lockscreenHooks.installClockGlassHooks(param.defaultClassLoader, preferences, editor = false)
                         systemUiClockMaterialLimitHookInstalled = true
                     }
                     if (param.packageName == SYSTEM_UI_PLUGIN && !softGlassThemePluginHookInstalled) {
@@ -1556,6 +1565,7 @@ class HyperSystemUiModule : XposedModule() {
                     }
                 }
                 AOD -> {
+                    lockscreenHooks.installInteractiveEditor(param.defaultClassLoader, preferences)
                     customDepthWallpaperHooks.installVideoValidationBypass(param.defaultClassLoader)
                     lockscreenHooks.installVideoDepthHooks(param.defaultClassLoader, preferences)
                     runCatching {
@@ -1574,6 +1584,7 @@ class HyperSystemUiModule : XposedModule() {
                         installClockMaterialLimitHook(param.defaultClassLoader, preferences)
                         installClockMaterialCapabilityHook(param.defaultClassLoader, preferences)
                         installAodClockMaterialLimitHook(param.defaultClassLoader, preferences)
+                        lockscreenHooks.installClockGlassHooks(param.defaultClassLoader, preferences, editor = true)
                         aodClockMaterialLimitHookInstalled = true
                     }
                     if (!aodLockscreenClockColonHookInstalled) {
@@ -1623,6 +1634,7 @@ class HyperSystemUiModule : XposedModule() {
                     }
                 }
                 THEME_MANAGER -> {
+                    lockscreenHooks.installInteractiveEditor(param.defaultClassLoader, preferences)
                     customDepthWallpaperHooks.installThemeManager(param.defaultClassLoader, preferences)
                     customDepthWallpaperHooks.installVideoValidationBypass(param.defaultClassLoader)
                     lockscreenHooks.installVideoDepthHooks(param.defaultClassLoader, preferences)
@@ -1642,6 +1654,7 @@ class HyperSystemUiModule : XposedModule() {
                             setOf("vyq", "lrht", "uv6"),
                         )
                         installThemeManagerEditorClockMaterialHook(param.defaultClassLoader, preferences)
+                        lockscreenHooks.installClockGlassHooks(param.defaultClassLoader, preferences, editor = true)
                         themeManagerClockMaterialLimitHookInstalled = true
                     }
                     installAodLockscreenTemplateLimitHook(param.defaultClassLoader, preferences)
@@ -3485,7 +3498,7 @@ class HyperSystemUiModule : XposedModule() {
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("clock-material-limit")
                 .intercept { chain ->
-                    if (!preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false)) {
+                    if (!preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false)) {
                         return@intercept chain.proceed()
                     }
                     // SystemUI uses (preset, context, bean), while the DEV AOD build uses
@@ -3503,7 +3516,7 @@ class HyperSystemUiModule : XposedModule() {
                         bean?.javaClass?.getMethod("getClockEffect")?.invoke(bean) as? Int
                     }.getOrNull()
                     val result = chain.proceed()
-                    if (originalEffect == CLOCK_EFFECT_GLASS || originalEffect == CLOCK_EFFECT_OVERLAY) {
+                    if (isClockGlass(originalEffect) || originalEffect == CLOCK_EFFECT_OVERLAY) {
                         runCatching {
                             bean?.javaClass?.getMethod("setClockEffect", Int::class.javaPrimitiveType)
                                 ?.invoke(bean, originalEffect)
@@ -3535,7 +3548,7 @@ class HyperSystemUiModule : XposedModule() {
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("systemui-preserve-glass-clock-on-wallpaper-change")
                 .intercept { chain ->
-                    if (!preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false)) {
+                    if (!preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false)) {
                         return@intercept chain.proceed()
                     }
                     val container = readField(chain.thisObject, "this\$0")
@@ -3545,7 +3558,7 @@ class HyperSystemUiModule : XposedModule() {
 
                     val controller = readField(container, "mMiuiClockController")
                     val bean = readField(controller, "mClockBean")
-                    if (readField(bean, "clockEffect") == CLOCK_EFFECT_GLASS) null else chain.proceed()
+                    if (isClockGlass(readField(bean, "clockEffect"))) null else chain.proceed()
                 }
         }.onFailure { error ->
             HookModuleLogger.log(this, Log.WARN, TAG, "Clock wallpaper fallback hook unavailable", error)
@@ -5429,8 +5442,9 @@ class HyperSystemUiModule : XposedModule() {
         runCatching {
             val companionClass = classLoader.loadClass("com.miui.keyguard.editor.viewmodel.EditFragmentViewModel\$Companion")
             val method = companionClass.declaredMethods.firstOrNull {
-                it.name == "computeSupportedClockEffect" && it.parameterCount == 2 &&
-                    it.parameterTypes[1] == Int::class.javaPrimitiveType
+                it.name == "computeSupportedClockEffect" && it.parameterCount in 2..3 &&
+                    it.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                    (it.parameterCount == 2 || it.parameterTypes[2] == Context::class.java)
             } ?: error("computeSupportedClockEffect was not found")
             method.isAccessible = true
             hookDeoptimized(method)
@@ -5438,8 +5452,8 @@ class HyperSystemUiModule : XposedModule() {
                 .setId("aod-editor-clock-material-limit")
                 .intercept { chain ->
                     val effect = chain.getArg(1) as? Int
-                    if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                        (effect == CLOCK_EFFECT_GLASS || effect == CLOCK_EFFECT_OVERLAY)
+                    if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                        (isClockGlass(effect) || effect == CLOCK_EFFECT_OVERLAY)
                     ) effect else chain.proceed()
                 }
 
@@ -5452,8 +5466,8 @@ class HyperSystemUiModule : XposedModule() {
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("aod-editor-glass-selection-limit")
                     .intercept { chain ->
-                        if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                            chain.getArg(0) == CLOCK_EFFECT_GLASS
+                        if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                            isClockGlass(chain.getArg(0))
                         ) false else chain.proceed()
                     }
             }
@@ -5470,8 +5484,8 @@ class HyperSystemUiModule : XposedModule() {
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("aod-editor-glass-effect-disable")
                     .intercept { chain ->
-                        if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                            chain.getArg(0) == CLOCK_EFFECT_GLASS
+                        if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                            isClockGlass(chain.getArg(0))
                         ) false else chain.proceed()
                     }
             }
@@ -5489,8 +5503,8 @@ class HyperSystemUiModule : XposedModule() {
                             val filterId = runCatching {
                                 chain.thisObject.javaClass.getMethod("getFilterId").invoke(chain.thisObject) as? Int
                             }.getOrNull()
-                            if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                                (filterId == CLOCK_EFFECT_GLASS || filterId == CLOCK_EFFECT_OVERLAY)
+                            if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                                (isClockGlass(filterId) || filterId == CLOCK_EFFECT_OVERLAY)
                             ) chain.proceed(arrayOf(true)) else chain.proceed()
                         }
                 }
@@ -5502,8 +5516,8 @@ class HyperSystemUiModule : XposedModule() {
                     val filterId = runCatching {
                         chain.thisObject.javaClass.getMethod("getFilterId").invoke(chain.thisObject) as? Int
                     }.getOrNull()
-                    if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                        filterId == CLOCK_EFFECT_GLASS
+                    if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                        isClockGlass(filterId)
                     ) true else chain.proceed()
                 }
 
@@ -5518,8 +5532,8 @@ class HyperSystemUiModule : XposedModule() {
                     .intercept { chain ->
                         val filter = chain.getArg(0)
                         val effect = runCatching { filter?.javaClass?.getMethod("getFilterId")?.invoke(filter) as? Int }.getOrNull()
-                        if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                            (effect == CLOCK_EFFECT_GLASS || effect == CLOCK_EFFECT_OVERLAY)
+                        if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                            (isClockGlass(effect) || effect == CLOCK_EFFECT_OVERLAY)
                         ) false else chain.proceed()
                     }
             }
@@ -5540,8 +5554,8 @@ class HyperSystemUiModule : XposedModule() {
                     }.getOrNull()
                     val effect = runCatching { clock?.javaClass?.getMethod("getClockEffect")?.invoke(clock) as? Int }.getOrNull()
                     val result = chain.proceed()
-                    if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                        (effect == CLOCK_EFFECT_GLASS || effect == CLOCK_EFFECT_OVERLAY)
+                    if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                        (isClockGlass(effect) || effect == CLOCK_EFFECT_OVERLAY)
                     ) {
                         runCatching {
                             clock?.javaClass?.getMethod("setClockEffect", Int::class.javaPrimitiveType)?.invoke(clock, effect)
@@ -5565,16 +5579,20 @@ class HyperSystemUiModule : XposedModule() {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
         runCatching {
             val config = classLoader.loadClass("com.miui.clock.utils.DeviceConfig")
+            val capabilityNames = if (aliases.isNotEmpty() && config.declaredMethods.any {
+                    it.name == "gvn7" && it.parameterTypes.contentEquals(arrayOf(Context::class.java)) &&
+                        it.returnType == Boolean::class.javaPrimitiveType
+                }) setOf("e", "uv6", "vyq") else aliases
             config.declaredMethods.filter {
                 it.parameterCount == 0 && it.returnType == Boolean::class.javaPrimitiveType &&
-                    it.name in setOf("supportGlassEffect", "supportDiffEffect", "supportDiffEffectAndGradientEffect") + aliases
+                    it.name in setOf("supportGlassEffect", "supportDiffEffect", "supportDiffEffectAndGradientEffect") + capabilityNames
             }.forEach { method ->
                 method.isAccessible = true
                 hookDeoptimized(method)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("clock-material-capability-${method.name}")
                     .intercept { chain ->
-                        if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false)) true else chain.proceed()
+                        if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false)) true else chain.proceed()
                     }
             }
         }.onFailure { error ->
@@ -5587,25 +5605,29 @@ class HyperSystemUiModule : XposedModule() {
         runCatching {
             val companion = classLoader.loadClass("com.miui.keyguard.editor.viewmodel.EditFragmentViewModel\$Companion")
             val configClass = classLoader.loadClass("com.miui.keyguard.editor.data.bean.CommonConfig")
-            val method = companion.getDeclaredMethod("k", configClass, Int::class.javaPrimitiveType)
+            val method = companion.declaredMethods.firstOrNull {
+                it.name == "toq" && it.parameterTypes.contentEquals(arrayOf(configClass, Integer.TYPE, Context::class.java))
+            } ?: companion.getDeclaredMethod("k", configClass, Int::class.javaPrimitiveType)
             method.isAccessible = true
             hookDeoptimized(method)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("theme-manager-editor-clock-material-limit")
                 .intercept { chain ->
                     val effect = chain.getArg(1) as? Int
-                    if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                        (effect == CLOCK_EFFECT_GLASS || effect == CLOCK_EFFECT_OVERLAY)
+                    if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                        (isClockGlass(effect) || effect == CLOCK_EFFECT_OVERLAY)
                     ) effect else chain.proceed()
                 }
-            companion.getDeclaredMethod("f7l8", Int::class.javaPrimitiveType, configClass).also { disable ->
+            companion.getDeclaredMethod(
+                if (method.parameterCount == 3) "ld6" else "f7l8", Integer.TYPE, configClass,
+            ).also { disable ->
                 disable.isAccessible = true
                 hook(disable)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("theme-manager-editor-glass-selection-limit")
                     .intercept { chain ->
-                        if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                            chain.getArg(0) == CLOCK_EFFECT_GLASS
+                        if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                            isClockGlass(chain.getArg(0))
                         ) false else chain.proceed()
                     }
             }
@@ -5624,8 +5646,8 @@ class HyperSystemUiModule : XposedModule() {
                                 chain.thisObject.javaClass.getDeclaredMethod("s").apply { isAccessible = true }
                                     .invoke(chain.thisObject) as? Int
                             }.getOrNull()
-                            if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                                filterId == CLOCK_EFFECT_GLASS
+                            if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                                isClockGlass(filterId)
                             ) true else chain.proceed()
                         }
                 }
@@ -5689,14 +5711,15 @@ class HyperSystemUiModule : XposedModule() {
         runCatching {
             val templateApi = classLoader.loadClass(THEME_MANAGER_TEMPLATE_API_CLASS)
             val applyWallpaperType = templateApi.declaredMethods.firstOrNull {
-                it.name == THEME_MANAGER_TEMPLATE_API_METHOD && it.parameterCount == 3
+                it.name in setOf(THEME_MANAGER_TEMPLATE_API_METHOD, "hyow") && it.parameterCount == 3 &&
+                    it.parameterTypes[2].name == "com.miui.keyguard.editor.data.bean.CommonConfig"
             } ?: error("$THEME_MANAGER_TEMPLATE_API_METHOD was not found")
             applyWallpaperType.isAccessible = true
             hookDeoptimized(applyWallpaperType)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("theme-manager-clock-material-limit")
                 .intercept { chain ->
-                    if (!preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false)) {
+                    if (!preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false)) {
                         return@intercept chain.proceed()
                     }
                     val templateConfig = chain.getArg(2)
@@ -5708,7 +5731,7 @@ class HyperSystemUiModule : XposedModule() {
                         clockInfo?.javaClass?.getMethod("getClockEffect")?.invoke(clockInfo) as? Int
                     }.getOrNull()
                     val result = chain.proceed()
-                    if (originalEffect == CLOCK_EFFECT_GLASS || originalEffect == CLOCK_EFFECT_OVERLAY) {
+                    if (isClockGlass(originalEffect) || originalEffect == CLOCK_EFFECT_OVERLAY) {
                         runCatching {
                             clockInfo?.javaClass?.getMethod(
                                 "setClockEffect",
@@ -6700,6 +6723,7 @@ class HyperSystemUiModule : XposedModule() {
                                 installClockMaterialLimitHook(it, preferences)
                                 installClockMaterialCapabilityHook(it, preferences)
                                 installAodClockMaterialLimitHook(it, preferences)
+                                lockscreenHooks.installClockGlassHooks(it, preferences, editor = true)
                                 installVideoWallpaperGlassSupportHook(it, preferences)
                             }
                         }
@@ -11177,7 +11201,7 @@ class HyperSystemUiModule : XposedModule() {
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("editor-clock-glass-wallpaper-limit")
                 .intercept { chain ->
-                    if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
+                    if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
                         isDynamicClockWallpaper(editorWallpaperType(chain.thisObject, requireAllInOne = false))
                     ) false else chain.proceed()
                 }
@@ -11203,7 +11227,7 @@ class HyperSystemUiModule : XposedModule() {
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("editor-video-wallpaper-glass-support-${method.name}")
                     .intercept { chain ->
-                        if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false)) true
+                        if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false)) true
                         else chain.proceed()
                     }
             }
@@ -11226,7 +11250,7 @@ class HyperSystemUiModule : XposedModule() {
                     .setId("editor-glass-wallpaper-filter-support")
                     .intercept { chain ->
                         val resourceType = chain.getArg(0) as? String
-                        if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
+                        if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
                             isDynamicWallpaperResourceType(resourceType)
                         ) true else chain.proceed()
                     }
@@ -11236,7 +11260,7 @@ class HyperSystemUiModule : XposedModule() {
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("editor-preserve-glass-filter-on-dynamic-wallpaper")
                 .intercept { chain ->
-                    if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
+                    if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
                         isDynamicWallpaperResourceType(editorWallpaperType(chain.thisObject, requireAllInOne = true))
                     ) null else chain.proceed()
                 }
@@ -12617,7 +12641,6 @@ class HyperSystemUiModule : XposedModule() {
         private const val BIG_CLOCK_WIDTH_ENVELOPE_MULTIPLIER = 4
         private val bigClockWidthCalculationDepth = ThreadLocal.withInitial { 0 }
         private const val CLOCK_EFFECT_OVERLAY = 2
-        private const val CLOCK_EFFECT_GLASS = 5
         private const val DYNAMIC_ISLAND_BACKGROUND_CLASS = "miui.systemui.dynamicisland.DynamicIslandBackgroundView"
         private const val DYNAMIC_ISLAND_BASE_CONTENT_CLASS =
             "miui.systemui.dynamicisland.window.content.DynamicIslandBaseContentView"
@@ -12823,7 +12846,6 @@ class HyperSystemUiModule : XposedModule() {
         private const val KEY_MINI_PLAYER_SOFT_GLASS_LUMINANCE = "mini_player_soft_glass_luminance"
         private const val KEY_KEEP_SOFT_GLASS_AFTER_GLOBAL_THEME =
             "keep_soft_glass_after_global_theme"
-        private const val KEY_REMOVE_CLOCK_MATERIAL_LIMIT = "remove_clock_material_limit"
         private const val KEY_HIDE_STATUS_BAR_WIFI_STANDARD = "hide_status_bar_wifi_standard"
         private const val KEY_HIDE_STATUS_BAR_CLOCK_TEXT = "hide_status_bar_clock_text"
         private const val KEY_HIDE_STATUS_BAR_NETWORK_ACTIVITY = "hide_status_bar_network_activity"

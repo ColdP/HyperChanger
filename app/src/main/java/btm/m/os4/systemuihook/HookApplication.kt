@@ -103,6 +103,8 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
                 .onFailure { ModuleLog.w("VideoDepth", "Could not sync video depth settings", it) }
             runCatching { DynamicWallpaperPortSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("DynamicWallpaperPort", "Could not sync dynamic wallpaper port settings", it) }
+            runCatching { InteractiveWallpaperRemote.publish(this, service) }
+                .onFailure { ModuleLog.w("InteractiveWallpaper", "Could not sync interactive wallpaper", it) }
             runCatching { HyperMusicCoverSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("HyperMusicCover", "Could not sync music settings", it) }
             runCatching { LockscreenCapsuleNotificationSettingsStore(this).syncRemote(service) }

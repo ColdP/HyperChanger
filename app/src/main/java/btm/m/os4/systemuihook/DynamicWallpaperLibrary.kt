@@ -54,9 +54,23 @@ internal data class DynamicWallpaperEntry(
     val sizeBytes: Long,
     val sha1: String,
     val isBuiltIn: Boolean,
+    val colorFamily: String? = null,
+    val isInteractive: Boolean = videoSource is DynamicWallpaperAssetSource.LocalFile &&
+        PersonaBundle.recognizes(videoSource.file),
 ) {
+    val interactiveType: String get() = PersonaBundle.type((videoSource as DynamicWallpaperAssetSource.LocalFile).file)
+
     fun displayTitle(): String =
-        if (!titleKey.isNullOrBlank()) tr(titleKey, defaultTitle) else defaultTitle
+        if (colorFamily != null) when (defaultTitle) {
+            "Green" -> tr("dyn_wp_tendies_green", "绿色")
+            "Blue" -> tr("dyn_wp_tendies_blue", "蓝色")
+            "Yellow" -> tr("dyn_wp_tendies_yellow", "黄色")
+            "Pink" -> tr("dyn_wp_tendies_pink", "粉色")
+            "Black" -> tr("dyn_wp_tendies_black", "黑色")
+            "White" -> tr("dyn_wp_tendies_white", "白色")
+            "Natural" -> tr("dyn_wp_tendies_natural", "原色")
+            else -> defaultTitle
+        } else if (!titleKey.isNullOrBlank()) tr(titleKey, defaultTitle) else defaultTitle
 }
 
 internal data class DynamicWallpaperPack(
@@ -219,6 +233,7 @@ internal object ImportedDynamicWallpaperSource : DynamicWallpaperPackSource {
                         titleKey = null,
                         defaultTitle = eo.optString("defaultTitle", key),
                         cmfCode = eo.optString("cmf", ""),
+                        colorFamily = eo.optString("colorFamily").takeIf { it.matches(Regex("[a-f0-9]{32}")) },
                         accentHex = eo.optString("accentHex", "#64748B"),
                         videoFileName = videoFileName,
                         previewFileName = pf.name,
@@ -589,6 +604,7 @@ internal class DynamicWallpaperLibrary(
             )
         }
 
+        if (item.isInteractive) require(PersonaBundle.recognizes(dstVideo)) { tr("dyn_wp_interactive_failed", "无法加载交互壁纸") }
         val probe = probeVideoFile(dstVideo)
         if (!dstPrev.isFile || dstPrev.length() < 64L) {
             if (probe.previewBitmap != null) {
@@ -640,6 +656,67 @@ internal class DynamicWallpaperLibrary(
             entries = mergedEntries,
         )
         return entry
+    }
+
+    fun importTendies(uri: Uri, progress: (Int, Int, Int) -> Unit): DynamicWallpaperPack {
+        val title = appearanceAssetDisplayName(context, uri).substringBeforeLast('.').take(60)
+            .ifBlank { tr("dyn_wp_interactive_title", "交互壁纸") }
+        val key = java.util.UUID.randomUUID().toString().replace("-", "")
+        val packId = "imp_$key"
+        val work = File(context.cacheDir, "tendies_$key")
+        val output = File(work, packId)
+        check(output.mkdirs())
+        try {
+            val input = File(work, "source.tendies")
+            checkNotNull(context.contentResolver.openInputStream(uri)).use { src ->
+                input.outputStream().use { dst ->
+                    val buffer = ByteArray(65536)
+                    var size = 0L
+                    while (true) {
+                        val n = src.read(buffer)
+                        if (n < 0) break
+                        size += n
+                        require(size <= 256L * 1024 * 1024)
+                        dst.write(buffer, 0, n)
+                    }
+                }
+            }
+            val dark = context.resources.configuration.isNightModeActive
+            val entries = TendiesArchive(input).use { archive ->
+                val variants = archive.variants()
+                val sharedName = variants.map { it.name }.reduce { a, b -> a.commonPrefixWith(b) }
+                    .substringBeforeLast(' ', "")
+                variants.mapIndexed { index, variant ->
+                    progress(index+1, variants.size, 0)
+                    val stem = "scene_$index"
+                    val video = File(output, "$stem.mp4")
+                    val cover = File(output, "$stem.jpg")
+                    val id = TendiesConverter.convert(archive, variant, dark, work, video, cover) { current, total ->
+                        progress(index+1, variants.size, current * 100 / total)
+                    }
+                    val color = variant.name.removePrefix(sharedName).trim().ifBlank { (index+1).toString() }
+                    DynamicWallpaperEntry(
+                        id = "$packId:$stem", packId = packId, entryKey = stem, titleKey = null,
+                        defaultTitle = if (variants.size == 1) title else color,
+                        cmfCode = "", colorFamily = if (variants.size == 1) null else key,
+                        accentHex = extractAccentHex(cover), videoFileName = video.name, previewFileName = cover.name,
+                        videoSource = DynamicWallpaperAssetSource.LocalFile(video),
+                        previewSource = DynamicWallpaperAssetSource.LocalFile(cover),
+                        allKeyFrame = true, supportFullScreenAod = true, width = TendiesConverter.WIDTH,
+                        height = TendiesConverter.HEIGHT, fps = if (id.first() in "bp") 16 else 4,
+                        durationMs = if (id.startsWith("b")) 3000L else 1000L,
+                        sizeBytes = video.length(), sha1 = computeSha1(video), isBuiltIn = false,
+                    )
+                }
+            }
+            writePackMetadata(output, packId, title, tr("dyn_wp_interactive_title", "交互壁纸"),
+                "Tendies", false, "", true, entries)
+            val root = ImportedDynamicWallpaperSource.importedRootDir(context)
+            root.mkdirs()
+            val destination = File(root, packId)
+            check(output.renameTo(destination))
+            return checkNotNull(ImportedDynamicWallpaperSource.loadPackFromDir(destination))
+        } finally { work.deleteRecursively() }
     }
 
     /**
@@ -780,6 +857,7 @@ internal class DynamicWallpaperLibrary(
                     titleKey = null,
                     defaultTitle = entryTitle,
                     cmfCode = cmf,
+                    colorFamily = item.optString("colorFamily").takeIf { it.matches(Regex("[a-f0-9]{32}")) },
                     accentHex = item.optString("accentHex").takeIf { it.startsWith("#") } ?: extractAccentHex(dstPrev),
                     videoFileName = dstVideo.name,
                     previewFileName = dstPrev.name,
@@ -931,6 +1009,7 @@ internal class DynamicWallpaperLibrary(
                             .put("originPath", "./${entry.previewFileName}")
                             .put("videoPath", "./${entry.videoFileName}")
                             .put("sha1", entry.sha1)
+                            .apply { if (entry.isInteractive) put("interactiveType", entry.interactiveType) }
                             .put("videoType", 0)
                             .put("mattingMode", 0)
                             .put("allKeyFrame", if (entry.allKeyFrame) 1 else 0)
@@ -979,7 +1058,8 @@ internal class DynamicWallpaperLibrary(
         force: Boolean = false,
     ): DynamicWallpaperStageResult {
         val current = store.settings
-        val stage = stageAllPacks(current, force = force)
+        if (service != null) InteractiveWallpaperRemote.publish(context, service, force)
+        val stage = stageAllPacks(current, force = force, includeInteractive = service != null)
         if (current.stagedThemeRoot != stage.themeRoot ||
             current.stagedCmfConfigPath != stage.cmfConfigPath ||
             current.stagedMiRoot != stage.miRoot
@@ -995,14 +1075,20 @@ internal class DynamicWallpaperLibrary(
         return stage
     }
 
-    fun stageAllPacks(settings: DynamicWallpaperPortSettings, force: Boolean = false): DynamicWallpaperStageResult {
-        val activeGroups: List<Pair<DynamicWallpaperPack, List<DynamicWallpaperEntry>>> = listPacks()
+    private fun stageAllPacks(settings: DynamicWallpaperPortSettings, force: Boolean, includeInteractive: Boolean): DynamicWallpaperStageResult {
+        val enabledGroups = listPacks()
             .filter { settings.isPackImportEnabled(it.id) }
             .mapNotNull { pack ->
                 val enabledEntries = pack.entries.filter { settings.isEntryImportEnabled(pack.id, it.id) }
                 if (enabledEntries.isEmpty()) null else pack to enabledEntries
             }
 
+        // The native lock screen editor consumes interactive bundles through LSPosed.
+        // Staging them as stock videos would expose a second, non-interactive copy.
+        val activeGroups = enabledGroups.mapNotNull { (pack, entries) ->
+            entries.filterNot { it.isInteractive }.takeIf { it.isNotEmpty() }?.let { pack to it }
+        }
+        val syncedGroups = if (includeInteractive) enabledGroups else activeGroups
         val themeData = resolveDynWpExternalFilesDir("com.android.thememanager")
         val miData = resolveDynWpAppDataDir("com.miui.miwallpaper")
         val themeRoot = "$themeData/MIUI/wallpaper/$DYN_WP_STAGED_SUBDIR"
@@ -1011,13 +1097,12 @@ internal class DynamicWallpaperLibrary(
 
         val fpBuilder = StringBuilder("v4:")
             .append("aod=").append(if (settings.fullScreenAodCompat) '1' else '0').append('|')
-        var totalEntries = 0
+        val totalEntries = syncedGroups.sumOf { it.second.size }
         activeGroups.forEachIndexed { idx, (pack, entries) ->
             fpBuilder.append(idx).append(':').append(pack.id)
                 .append('[').append(pack.displayTitle()).append(']')
                 .append(':').append(if (pack.supportFullScreenAod) '1' else '0').append('{')
             for (e in entries) {
-                totalEntries++
                 fpBuilder.append(e.id).append(':').append(e.sha1.ifBlank { e.sizeBytes.toString() })
                     .append(':').append(if (e.allKeyFrame) '1' else '0').append(',')
             }
@@ -1031,7 +1116,7 @@ internal class DynamicWallpaperLibrary(
                 cmfConfigPath = cmfConfigPath,
                 miRoot = miRoot,
                 stagedCount = totalEntries,
-                stagedGroupCount = activeGroups.size,
+                stagedGroupCount = syncedGroups.size,
             )
         }
 
@@ -1153,7 +1238,7 @@ internal class DynamicWallpaperLibrary(
             cmfConfigPath = cmfConfigPath,
             miRoot = miRoot,
             stagedCount = totalEntries,
-            stagedGroupCount = activeGroups.size,
+            stagedGroupCount = syncedGroups.size,
         )
     }
 
@@ -1224,6 +1309,7 @@ internal class DynamicWallpaperLibrary(
                     .put("originPath", "./${e.previewFileName}")
                     .put("videoPath", "./${e.videoFileName}")
                     .put("sha1", e.sha1)
+                    .apply { if (e.isInteractive) put("interactiveType", e.interactiveType) }
                     .put("videoType", 0)
                     .put("mattingMode", 0)
                     .put("allKeyFrame", if (e.allKeyFrame) 1 else 0)
@@ -1258,6 +1344,7 @@ internal class DynamicWallpaperLibrary(
         .put("key", entry.entryKey)
         .put("defaultTitle", entry.defaultTitle)
         .put("cmf", entry.cmfCode)
+        .put("colorFamily", entry.colorFamily)
         .put("accentHex", entry.accentHex)
         .put("videoFile", entry.videoFileName)
         .put("previewFile", entry.previewFileName)
@@ -1268,6 +1355,7 @@ internal class DynamicWallpaperLibrary(
         .put("fps", entry.fps)
         .put("durationMs", entry.durationMs)
         .put("sha1", entry.sha1)
+        .apply { if (entry.isInteractive) put("interactiveType", entry.interactiveType) }
 
     private fun buildWallpaperConfigItem(
         previewAbs: String,

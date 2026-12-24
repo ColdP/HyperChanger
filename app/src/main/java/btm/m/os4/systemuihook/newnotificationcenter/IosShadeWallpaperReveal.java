@@ -17,6 +17,7 @@ public final class IosShadeWallpaperReveal {
     private float previousProgress;
     private boolean exiting;
     private boolean stagedMode;
+    private boolean interactive;
     private int lastBlur = -1;
     private ViewGroup root;
 
@@ -34,18 +35,22 @@ public final class IosShadeWallpaperReveal {
         glass.setRefractionEnabled(enabled);
     }
 
-    public void update(boolean enabled, boolean showWallpaper, float progress, boolean switching, float switchFraction,
+    public void update(boolean enabled, boolean showWallpaper, boolean interactive, float progress, boolean switching, float switchFraction,
                        boolean landscape, ViewGroup root, float sheetOffset, float radius) {
         this.landscape = landscape;
         this.root = root;
         stagedMode = enabled;
+        this.interactive = enabled && interactive;
         if (progress <= 0f || !enabled) exiting = false;
         else if (progress < previousProgress) exiting = true;
         else if (progress > previousProgress) exiting = false;
         previousProgress = progress;
         boolean full = showWallpaper && progress >= 1f && switchFraction >= 1f && !switching;
         boolean start = state.update(enabled, progress, full, showWallpaper && switching);
-        if (!enabled || !start || animatorTarget != state.targetAlpha) cancel();
+        if (this.interactive || !enabled || !start || animatorTarget != state.targetAlpha) cancel();
+        // The linkage track follows the finger in both directions, including reversals.
+        // Waiting for the normal end-of-gesture reveal would hide the entire track.
+        if (this.interactive) state.advance(progress);
         if (!enabled) {
             if (wallpaper.getVisibility() != View.VISIBLE) wallpaper.setVisibility(View.VISIBLE);
             wallpaper.setAlpha(1f);
@@ -62,7 +67,7 @@ public final class IosShadeWallpaperReveal {
     }
 
     private void animateToTarget() {
-        if (!stagedMode || animator != null || state.alpha == state.targetAlpha) return;
+        if (!stagedMode || interactive || animator != null || state.alpha == state.targetAlpha) return;
         // A failed/delayed capture must not remove the last valid local sampling source.
         // Keep the wallpaper on exit until the scene is ready, or until native close.
         if (state.targetAlpha < state.alpha && !glass.hasBackdrop()) return;
