@@ -4,6 +4,7 @@
 #include "home_effects.h"
 #include "home_full_glass.h"
 #include "home_native_dock.h"
+#include "shortcut_nomask_resolver.h"
 #include "widgets/dart_profiles.h"
 #include "widgets/widget_capabilities.h"
 #include "nativehook/memory_io.h"
@@ -26,6 +27,7 @@
 #include <pthread.h>
 #include <string>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -77,9 +79,18 @@ void folder_edge_blur_wrap_8_01_03_1383();
 [[gnu::visibility("hidden")]] alignas(4) uint32_t folder_owns_window_blur = 0; // Dart UI isolate.
 void multi_split_support_return();
 void widget_support_return();
+void shortcut_nomask_gate();
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_nomask_model_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_nomask_pkg_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_nomask_id_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_nomask_stock_delta{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> shortcut_nomask_active_slot{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> shortcut_nomask_hit{0};
+[[gnu::visibility("hidden")]] alignas(8) uint8_t shortcut_nomask_buf[2][shortcut_nomask::kTableCapacity]{};
 }
 static_assert(sizeof(folder_spacing_value) == sizeof(int32_t));
 static_assert(std::atomic<int32_t>::is_always_lock_free);
+static_assert(shortcut_nomask::kTableCapacity == (size_t{1} << 14));
 
 namespace {
 constexpr char kTag[] = "HyperChangerFolder";
@@ -121,6 +132,67 @@ std::vector<NativeGate> folder_fullscreen_blur_gates, window_blur_gates;
 std::vector<NativeGate> icon_gates, radius_gates, recents_gates;
 std::vector<NativeGate> menu_scene_gates, menu_surface_gates;
 std::vector<NativeGate> menu_color_gates;
+std::vector<NativeGate> shortcut_nomask_gates;
+std::vector<nhk::CodeSource> shortcut_nomask_missed_sources;
+
+struct ShortcutNoMaskFileState {
+    bool exists = false;
+    uint64_t inode = 0;
+    int64_t mtime_sec = 0;
+    int64_t mtime_nsec = 0;
+    int64_t size = 0;
+    size_t count = 0;
+    uint32_t last_slot = 0;
+};
+ShortcutNoMaskFileState shortcut_nomask_file_state{};
+
+bool sync_shortcut_nomask_config() {
+    static const std::string path = "/data/user/" + std::to_string(getuid() / 100000)
+        + "/com.miui.home/files/hyperchanger-shortcut-nomask";
+    struct stat st{};
+    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+        if (shortcut_nomask_file_state.exists || shortcut_nomask_file_state.count != 0) {
+            shortcut_nomask_active_slot.store(0, std::memory_order_release);
+            const uint32_t preserved_slot = shortcut_nomask_file_state.last_slot;
+            shortcut_nomask_file_state = {};
+            shortcut_nomask_file_state.last_slot = preserved_slot;
+            __android_log_print(ANDROID_LOG_INFO, kTag, "Shortcut no-mask list cleared");
+        }
+        return false;
+    }
+    const uint64_t inode = static_cast<uint64_t>(st.st_ino);
+    const int64_t sec = static_cast<int64_t>(st.st_mtim.tv_sec);
+    const int64_t nsec = static_cast<int64_t>(st.st_mtim.tv_nsec);
+    const int64_t sz = static_cast<int64_t>(st.st_size);
+    if (shortcut_nomask_file_state.exists &&
+        shortcut_nomask_file_state.inode == inode &&
+        shortcut_nomask_file_state.mtime_sec == sec &&
+        shortcut_nomask_file_state.mtime_nsec == nsec &&
+        shortcut_nomask_file_state.size == sz) {
+        return shortcut_nomask_file_state.count > 0;
+    }
+
+    std::string content;
+    if (sz <= 65536) {
+        std::ifstream file(path, std::ios::binary);
+        if (file) {
+            content.resize(static_cast<size_t>(sz));
+            file.read(content.data(), static_cast<std::streamsize>(content.size()));
+            content.resize(static_cast<size_t>(file.gcount()));
+        }
+    } else {
+        __android_log_print(ANDROID_LOG_WARN, kTag,
+            "Shortcut no-mask list exceeds 64 KiB (%lld bytes), ignoring",
+            static_cast<long long>(sz));
+    }
+    const uint32_t next_idx = (shortcut_nomask_file_state.last_slot & 1U) ^ 1U;
+    const size_t count = shortcut_nomask::encode_table(
+        content, shortcut_nomask_buf[next_idx], shortcut_nomask::kTableCapacity);
+    shortcut_nomask_active_slot.store(count > 0 ? (2U | next_idx) : 0U, std::memory_order_release);
+    shortcut_nomask_file_state = {true, inode, sec, nsec, sz, count, next_idx};
+    __android_log_print(ANDROID_LOG_INFO, kTag, "Shortcut no-mask list loaded: %zu entries", count);
+    return count > 0;
+}
 bool appearance_active() {
     if (shortcut_color_mode.load()) return true;
     if (shortcut_blur.load() || shortcut_dim.load() != 100 || shortcut_glass.load()) return true;
@@ -483,6 +555,7 @@ const AppearanceMap *appearance_map(const std::vector<nhk::ExecutableMapping> &m
         auto &code = buffers.emplace_back(bytes / 4);
         if (!nhk::safe_read(map.begin, std::as_writable_bytes(std::span(code)))) return nullptr;
         for (const auto *gates : {&menu_scene_gates, &menu_surface_gates, &menu_color_gates,
+                &shortcut_nomask_gates,
                 &icon_gates, &radius_gates, &recents_gates, &folder_edge_blur_gates,
                 &folder_fullscreen_blur_gates, &window_blur_gates, &native_gates, &widget_gates}) {
             for (const auto &gate : *gates) {
@@ -1046,12 +1119,89 @@ void update_effects(const std::vector<nhk::ExecutableMapping> &mappings,
     }
 }
 
+void update_shortcut_nomask(const std::vector<nhk::ExecutableMapping> &mappings, bool active) {
+    for (auto &gate : shortcut_nomask_gates) {
+        if (source_at(mappings, gate.address) == gate.source) {
+            write_native_gate(gate, active);
+        }
+    }
+    if (!active) return;
+
+    for (const auto &generation : nhk::runtime_generations(mappings)) {
+        if (generation.empty()) continue;
+        const bool already_installed = std::ranges::any_of(shortcut_nomask_gates, [&](const NativeGate &g) {
+            return source_at(generation, g.address) == g.source;
+        });
+        if (already_installed) continue;
+
+        const auto gen_tag = generation[0].source_at(generation[0].begin, sizeof(uint32_t));
+        if (gen_tag && std::ranges::find(shortcut_nomask_missed_sources, *gen_tag) != shortcut_nomask_missed_sources.end()) {
+            continue;
+        }
+
+        size_t total = 0;
+        for (const auto &mapping : generation) total += mapping.end - mapping.begin;
+        if (total > nhk::kMaxExecutableCodeBytes) continue;
+
+        bool read_ok = true;
+        std::vector<shortcut_nomask::GateSite> matches;
+        for (const auto &mapping : generation) {
+            const size_t bytes = mapping.end - mapping.begin;
+            std::vector<uint32_t> code(bytes / sizeof(uint32_t));
+            if (!nhk::safe_read(mapping.begin, std::as_writable_bytes(std::span(code)))) {
+                read_ok = false;
+                matches.clear();
+                break;
+            }
+            shortcut_nomask::scan_sites(code, mapping.begin, matches);
+            if (matches.size() > 1) break;
+        }
+        if (matches.size() != 1) {
+            if (read_ok && gen_tag && shortcut_nomask_missed_sources.size() < 16) {
+                shortcut_nomask_missed_sources.push_back(*gen_tag);
+                __android_log_print(ANDROID_LOG_WARN, kTag,
+                    "Shortcut no-mask gate: expected 1 site, found %zu", matches.size());
+            }
+            continue;
+        }
+        if (shortcut_nomask_gates.size() >= kMaxSlots) continue;
+
+        const auto &site = matches[0];
+        const auto source = source_at(generation, site.gate_addr);
+        if (!source || source_at(inventory(), site.gate_addr) != source) continue;
+
+        uint32_t live = 0;
+        if (!nhk::safe_read(site.gate_addr, std::as_writable_bytes(std::span(&live, 1)))
+            || live != site.orig_insn) {
+            continue;
+        }
+        const auto branch = allocate_branch(
+            site.gate_addr,
+            reinterpret_cast<uintptr_t>(shortcut_nomask_gate),
+            site.gate_addr + 4);
+        if (!branch || source_at(inventory(), site.gate_addr) != source) continue;
+
+        shortcut_nomask_model_off.store(site.model_off, std::memory_order_release);
+        shortcut_nomask_pkg_off.store(site.pkg_off, std::memory_order_release);
+        shortcut_nomask_id_off.store(site.id_off, std::memory_order_release);
+        shortcut_nomask_stock_delta.store(site.stock_delta, std::memory_order_release);
+        auto &gate = shortcut_nomask_gates.emplace_back(
+            NativeGate{site.gate_addr, *source, site.orig_insn, *branch, 0, "shortcut_nomask"});
+        if (write_native_gate(gate, true)) {
+            __android_log_print(ANDROID_LOG_INFO, kTag,
+                "Shortcut no-mask gate installed at %p model_off=%d pkg_off=%d id_off=%d stock_delta=%d",
+                reinterpret_cast<void *>(site.gate_addr), site.model_off, site.pkg_off, site.id_off, site.stock_delta);
+        }
+    }
+}
+
 void *worker(void *) {
     pthread_setname_np(pthread_self(), "hc-folder");
     int previous = -1000;
     bool previous_glass = false;
     bool previous_dock = false;
     bool previous_native_dock = false;
+    bool previous_shortcut_nomask_active = false;
     unsigned tick = 0;
     uint32_t previous_menu_request = 0, previous_menu_applied = 0, previous_menu_hit = 0;
     while (true) {
@@ -1077,13 +1227,24 @@ void *worker(void *) {
             tick = 0;
         }
         bool pass_ready = false;
+        const bool shortcut_nomask_active = sync_shortcut_nomask_config();
+        bool has_shortcut_nomask_gates = !shortcut_nomask_gates.empty();
+        bool shortcut_nomask_has_missed = !shortcut_nomask_missed_sources.empty();
+        const bool shortcut_nomask_changed = shortcut_nomask_active != previous_shortcut_nomask_active;
+        const bool shortcut_nomask_pending =
+            shortcut_nomask_active && !has_shortcut_nomask_gates && !shortcut_nomask_has_missed;
+        const bool shortcut_nomask_needs_inventory =
+            shortcut_nomask_changed
+            || shortcut_nomask_pending
+            || (shortcut_nomask_active && has_shortcut_nomask_gates && tick % 20 == 0);
         if (settings.enabled || !slots.empty() || material.enabled || material.dock_enabled
             || material.native_dock_enabled || snapshot.multi_split.enabled
             || snapshot.widgets || !widget_gates.empty()
             || snapshot.appearance.enabled() || snapshot.menu.enabled() || appearance_active()
             || snapshot.folder_fullscreen_blur != 0 || folder_fullscreen_blur.load(std::memory_order_relaxed) != 0
             || snapshot.folder_viewport != 0 || folder_viewport_flags.load(std::memory_order_relaxed) != 0
-            || !effect_slots.empty() || !native_gates.empty()) {
+            || !effect_slots.empty() || !native_gates.empty()
+            || shortcut_nomask_needs_inventory) {
             const auto mappings = inventory();
             pass_ready = !mappings.empty();
             for (const auto &slot : slots) {
@@ -1100,12 +1261,16 @@ void *worker(void *) {
             update_widgets(mappings, snapshot.widgets, tick);
             update_home_appearance(mappings, snapshot.folder_fullscreen_blur, snapshot.folder_viewport, snapshot.appearance, snapshot.menu);
             update_effects(mappings, material, snapshot.multi_split, tick);
+            update_shortcut_nomask(mappings, shortcut_nomask_active);
+            has_shortcut_nomask_gates = !shortcut_nomask_gates.empty();
+            shortcut_nomask_has_missed = !shortcut_nomask_missed_sources.empty();
         } else {
             // An idle pass before libapp was loaded says nothing about the
             // configuration that will be present at load time.
             const std::lock_guard lock(wake_mutex);
             pass_ready = first_load_seen && !load_pending;
         }
+        previous_shortcut_nomask_active = shortcut_nomask_active;
         const auto requested = snapshot.menu.color_mode;
         const auto applied = shortcut_color_mode.load(std::memory_order_acquire);
         if (requested != previous_menu_request || applied != previous_menu_applied) {
@@ -1120,9 +1285,13 @@ void *worker(void *) {
             __android_log_print(ANDROID_LOG_INFO, kTag, "Shortcut menu item used color mode=%u", hit);
             previous_menu_hit = hit;
         }
+        if (shortcut_nomask_hit.exchange(0, std::memory_order_acquire) != 0) {
+            __android_log_print(ANDROID_LOG_INFO, kTag, "Shortcut no-mask gate bypassed applyStyle");
+        }
         ++tick;
         const bool waiting_for_app = effect_slots.empty() && native_gates.empty()
-            && folder_fullscreen_blur_gates.empty() && folder_edge_blur_gates.empty();
+            && folder_fullscreen_blur_gates.empty() && folder_edge_blur_gates.empty()
+            && !has_shortcut_nomask_gates && !shortcut_nomask_has_missed;
         const useconds_t delay = (waiting_for_app && tick < 200) ? 2000
             : ((settings.enabled && slots.empty()) || (snapshot.multi_split.enabled && native_gates.empty())
                 || tick < 40 ? 50000 : 500000);

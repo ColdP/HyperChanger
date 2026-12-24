@@ -501,6 +501,13 @@ class HyperSystemUiModule : XposedModule() {
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install predictive back-to-home hook", error)
         }
 
+        // ---- Pinned desktop shortcut custom icons ----
+        runCatching {
+            HomeShortcutIconHook.install(this, loader, prefs)
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install shortcut icon hook", error)
+        }
+
         // ---- OS 4.100 Screen Recorder Island meta-data ----
         runCatching {
             val computerEngine = loadFrameworkClass(loader, miuiLoader, "com.android.server.pm.ComputerEngine")

@@ -22,6 +22,7 @@ add_library(hyperchanger_folder SHARED
     targets/home/folder_spacing_arm64.S
     targets/home/folder_blur_arm64.S
     targets/home/home_appearance_arm64.S
+    targets/home/shortcut_nomask_arm64.S
     targets/home/home_launch_tilt.cpp)
 target_include_directories(hyperchanger_folder PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(hyperchanger_folder PRIVATE cxx_std_20)
