@@ -167,7 +167,7 @@ internal fun AppNavigationPage(back: () -> Unit) {
     // Membership changes only on entry/refresh; preference notifications still update switches.
     val (enabledApps, disabledApps) = remember(installedApps, store, installationRevision) {
         installedApps.partition { item ->
-            ScopedSettings.getBoolean(store.preferences, item.packageName, ScopedSettings.KEY_ENABLED, true)
+            ScopedSettings.getBoolean(store.preferences, item.packageName, ScopedSettings.KEY_ENABLED, ScopedSettings.DEFAULT_BAR_ENABLED)
         }
     }
     val query = searchQuery.trim()
@@ -834,7 +834,7 @@ private fun AppNavigationCard(
     val layer = rememberGraphicsLayer()
     var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var enabled by remember(item.packageName, revision, service) {
-        mutableStateOf(ScopedSettings.getBoolean(prefs, item.packageName, ScopedSettings.KEY_ENABLED, true))
+        mutableStateOf(ScopedSettings.getBoolean(prefs, item.packageName, ScopedSettings.KEY_ENABLED, ScopedSettings.DEFAULT_BAR_ENABLED))
     }
 
     fun unscaledBoundsOf(coords: LayoutCoordinates?): Rect? {
@@ -920,7 +920,7 @@ private fun AppNavigationCard(
 private fun AppNavigationSettings(appItem: AppNavItem, store: AppNavigationSettingsStore, service: XposedService?, onChanged: () -> Unit, openMaterial: () -> Unit, back: () -> Unit) {
     val prefs = store.preferences
     val enabledKey = ScopedSettings.key(appItem.packageName, ScopedSettings.KEY_ENABLED)
-    var enabled by remember(appItem.packageName, service) { mutableStateOf(ScopedSettings.getBoolean(prefs, appItem.packageName, ScopedSettings.KEY_ENABLED, true)) }
+    var enabled by remember(appItem.packageName, service) { mutableStateOf(ScopedSettings.getBoolean(prefs, appItem.packageName, ScopedSettings.KEY_ENABLED, ScopedSettings.DEFAULT_BAR_ENABLED)) }
     var styleIndex by remember(appItem.packageName, service) { mutableIntStateOf(NavigationStyle.fromPreference(ScopedSettings.getString(prefs, appItem.packageName, NavigationStyle.PREFERENCE_KEY, NavigationStyle.DEFAULT_VALUE)).ordinal) }
     var liquidGlassVersionIndex by remember(appItem.packageName, service) {
         mutableIntStateOf(NavigationLiquidGlassVersionSettings.read(prefs, appItem.packageName).ordinal)

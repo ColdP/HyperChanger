@@ -10,6 +10,7 @@ data class ScopeApp(
 object ScopedSettings {
     const val KEY_MODULE_ENABLED = "module_enabled"
     const val KEY_ENABLED = "enabled"
+    const val DEFAULT_BAR_ENABLED = false
     const val KEY_SHOW_LABELS = "show_labels"
     const val KEY_LABEL_MODE = "label_mode"
     const val KEY_BLUR_RADIUS = "blur_radius"

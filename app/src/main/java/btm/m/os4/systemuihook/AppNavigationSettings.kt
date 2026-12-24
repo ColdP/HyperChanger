@@ -118,7 +118,7 @@ internal fun completeAppNavigationPreset(values: JSONObject, preferences: Shared
     ScopedSettings.apps.forEach { app ->
         val pkg = app.packageName
         put(pkg, ScopedSettings.KEY_MODULE_ENABLED, "boolean", true)
-        put(pkg, ScopedSettings.KEY_ENABLED, "boolean", true)
+        put(pkg, ScopedSettings.KEY_ENABLED, "boolean", ScopedSettings.DEFAULT_BAR_ENABLED)
         put(pkg, NavigationStyle.PREFERENCE_KEY, "string", NavigationStyle.DEFAULT_VALUE)
         put(pkg, ScopedSettings.KEY_LABEL_MODE, "string", ScopedSettings.getLabelMode(preferences, pkg))
         put(pkg, ScopedSettings.KEY_COLOR_MODE, "string", AppColorMode.DEFAULT_VALUE)
