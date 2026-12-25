@@ -126,6 +126,7 @@ internal object ShadeReflect {
         val dimForeground: Field? = findField(type, "dimForeground")
         val stackingInfoCalculator: Field? = findField(type, "stackingInfoCalculator")
         val extClipBottomAmount: Field? = findField(type, "extClipBottomAmount")
+        val layoutIndex: Field? = findField(type, "layoutIndex")
     }
 
     class ViewStateInfo(type: Class<*>) {

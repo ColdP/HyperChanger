@@ -85,7 +85,7 @@ internal class LockscreenHooks(
             val controllerClass = classLoader.loadClass(KEYGUARD_INDICATION_CONTROLLER_CLASS)
             val rotateField = controllerClass.getDeclaredField("mRotateTextViewController")
                 .apply { isAccessible = true }
-            module.hook(controllerClass.getMethod("updateDeviceEntryIndication", Boolean::class.javaPrimitiveType))
+            module.hookDeoptimized(controllerClass.getMethod("updateDeviceEntryIndication", Boolean::class.javaPrimitiveType))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("lockscreen-hide-charging-text")
                 .intercept { chain ->

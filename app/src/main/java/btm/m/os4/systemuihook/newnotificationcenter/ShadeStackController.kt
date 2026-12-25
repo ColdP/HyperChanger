@@ -66,15 +66,36 @@ internal object ShadeStackController {
         var right = 0f
         var bottom = 0f
         var radius = 0f
+        var z = 0f
+        var layoutIndex = Int.MAX_VALUE
 
-        fun set(view: View, left: Float, top: Float, right: Float, bottom: Float, radius: Float) {
+        fun set(
+            view: View,
+            left: Float,
+            top: Float,
+            right: Float,
+            bottom: Float,
+            radius: Float,
+            z: Float,
+            layoutIndex: Int,
+        ) {
             this.view = view
             this.left = left
             this.top = top
             this.right = right
             this.bottom = bottom
             this.radius = radius
+            this.z = z
+            this.layoutIndex = layoutIndex
         }
+    }
+
+    private fun isFrontOf(a: RowPosition, b: RowPosition): Boolean {
+        val zDiff = a.z - b.z
+        if (zDiff > 0.01f) return true
+        if (zDiff < -0.01f) return false
+        if (a.layoutIndex != b.layoutIndex) return a.layoutIndex < b.layoutIndex
+        return a.top < b.top
     }
 
     fun invalidateRestingCache() {
@@ -256,8 +277,13 @@ internal object ShadeStackController {
                 val topEdge = top + clipTop * scaleY
                 val rightEdge = left + child.width * scaleX
                 val bottomEdge = top + max(0, bottom) * scaleY
+                val z = child.z
+                val injector = try { info.getInjector?.invoke(child) } catch (_: Throwable) { null }
+                val layoutIndex = injector?.let {
+                    ShadeReflect.readInt(ShadeReflect.injector(it).layoutIndex, it, Int.MAX_VALUE)
+                } ?: Int.MAX_VALUE
                 val pos = acquireRowPos()
-                pos.set(child, left, topEdge, rightEdge, bottomEdge, radius)
+                pos.set(child, left, topEdge, rightEdge, bottomEdge, radius, z, layoutIndex)
                 activeRows.add(pos)
 
                 fingerprint = fingerprint * 31L + System.identityHashCode(child)
@@ -266,6 +292,8 @@ internal object ShadeStackController {
                 fingerprint = fingerprint * 31L + java.lang.Float.floatToRawIntBits(rightEdge)
                 fingerprint = fingerprint * 31L + java.lang.Float.floatToRawIntBits(bottomEdge)
                 fingerprint = fingerprint * 31L + java.lang.Float.floatToRawIntBits(radius)
+                fingerprint = fingerprint * 31L + java.lang.Float.floatToRawIntBits(z)
+                fingerprint = fingerprint * 31L + layoutIndex
             } catch (_: Throwable) {}
         }
 
@@ -290,7 +318,7 @@ internal object ShadeStackController {
             for (i in 1 until count) {
                 val key = activeRows[i]
                 var j = i - 1
-                while (j >= 0 && activeRows[j].top > key.top) {
+                while (j >= 0 && isFrontOf(key, activeRows[j])) {
                     activeRows[j + 1] = activeRows[j]
                     j--
                 }
@@ -595,9 +623,29 @@ internal object ShadeStackController {
                 chain.proceed(args)
             }
             Xp.hookAll(stack, "getScrollRange") { chain ->
-                val result = chain.proceed()
-                if (!ShadePresentation.isActive()) return@hookAll result
-                val view = chain.thisObject as? View ?: return@hookAll result
+                val view = chain.thisObject as? View
+                if (view == null || !ShadePresentation.isActive() || !ShadePresentation.ownsStack(view)) {
+                    return@hookAll chain.proceed()
+                }
+                val stackInfo = ShadeReflect.stack(view)
+                val controller = try { stackInfo.mController?.get(view) } catch (_: Throwable) { null }
+                val injector = if (controller != null) {
+                    try { ShadeReflect.stackController(controller).mNsslControllerInjector?.get(controller) } catch (_: Throwable) { null }
+                } else null
+                val injInfo = if (injector != null) ShadeReflect.nsslInjector(injector) else null
+                val oldStackingBottom = if (injector != null && injInfo != null) {
+                    ShadeReflect.readFloat(injInfo.stackingBottom, injector)
+                } else 0f
+                val result = try {
+                    if (injector != null && injInfo != null) {
+                        ShadeReflect.writeFloat(injInfo.stackingBottom, injector, ShadePresentation.viewportBottom(view))
+                    }
+                    chain.proceed()
+                } finally {
+                    if (injector != null && injInfo != null) {
+                        ShadeReflect.writeFloat(injInfo.stackingBottom, injector, oldStackingBottom)
+                    }
+                }
                 val num = result as? Number ?: return@hookAll result
                 num.toInt() + ShadePresentation.extraScrollRange(view)
             }
@@ -657,36 +705,35 @@ internal object ShadeStackController {
                         morphClipStack = null
                         canvas.clipRect(0f, 0f, view.width.toFloat(), drawBottom)
                     }
-                    chain.proceed()
-                    if (deferredSeen.isNotEmpty()) {
-                        val drawChildMethod = stackInfo.drawChild
-                        if (drawChildMethod != null) {
-                            val drawTime = view.drawingTime
-                            drawingDeferred = true
-                            try {
-                                canvas.disableZ()
-                                for (i in orderedMaskedRows.indices) {
-                                    val child = orderedMaskedRows[i]
-                                    if (!deferredSeen.contains(child)) continue
-                                    val masks = stackMasks[child]
-                                    val childSave = canvas.save()
-                                    try {
-                                        if (morphClipStack === view && !isMorphingChild(child)) {
-                                            canvas.clipRect(0f, 0f, view.width.toFloat(), morphClipBottom)
-                                        }
-                                        if (masks != null) {
-                                            for (m in masks.indices) canvas.clipOutPath(masks[m])
-                                        }
-                                        drawChildMethod.invoke(view, canvas, child, drawTime)
-                                    } finally {
-                                        canvas.restoreToCount(childSave)
+                    val drawChildMethod = stackInfo.drawChild
+                    if (drawChildMethod != null && orderedMaskedRows.isNotEmpty()) {
+                        val drawTime = view.drawingTime
+                        drawingDeferred = true
+                        try {
+                            canvas.disableZ()
+                            for (i in orderedMaskedRows.size - 1 downTo 0) {
+                                val child = orderedMaskedRows[i]
+                                if (child.parent !== view || !child.isShown) continue
+                                val masks = stackMasks[child]
+                                deferredSeen.add(child)
+                                val childSave = canvas.save()
+                                try {
+                                    if (morphClipStack === view && !isMorphingChild(child)) {
+                                        canvas.clipRect(0f, 0f, view.width.toFloat(), morphClipBottom)
                                     }
+                                    if (masks != null) {
+                                        for (m in masks.indices) canvas.clipOutPath(masks[m])
+                                    }
+                                    drawChildMethod.invoke(view, canvas, child, drawTime)
+                                } finally {
+                                    canvas.restoreToCount(childSave)
                                 }
-                            } finally {
-                                drawingDeferred = false
                             }
+                        } finally {
+                            drawingDeferred = false
                         }
                     }
+                    chain.proceed()
                 } finally {
                     morphClipStack = null
                     deferredSeen.clear()
@@ -704,18 +751,17 @@ internal object ShadeStackController {
                     return@hookAll chain.proceed()
                 }
                 val ownerStack = chain.thisObject as? View
+                if (ownerStack === maskedStack && deferredSeen.contains(arg1)) {
+                    return@hookAll false
+                }
                 val needsBottomClip = ownerStack != null && ownerStack === morphClipStack && !isMorphingChild(arg1)
                 val masks = if (ownerStack === maskedStack) stackMasks[arg1] else null
                 if (masks != null && masks.isNotEmpty()) {
-                    if (ShadeReflect.stack(ownerStack!!).drawChild != null) {
-                        deferredSeen.add(arg1)
-                        return@hookAll true
-                    }
                     val canvas = chain.args.getOrNull(0) as? Canvas ?: return@hookAll chain.proceed()
                     val save = canvas.save()
                     try {
                         if (needsBottomClip) {
-                            canvas.clipRect(0f, 0f, ownerStack.width.toFloat(), morphClipBottom)
+                            canvas.clipRect(0f, 0f, ownerStack!!.width.toFloat(), morphClipBottom)
                         }
                         for (i in masks.indices) canvas.clipOutPath(masks[i])
                         return@hookAll chain.proceed()

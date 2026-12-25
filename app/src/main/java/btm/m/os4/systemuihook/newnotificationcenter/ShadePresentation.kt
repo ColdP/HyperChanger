@@ -11,8 +11,12 @@ import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.Outline
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.os.SystemClock
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -147,6 +151,13 @@ object ShadePresentation {
     private var notificationBottomOffsetDp = 0
     private var shortcutNotificationBottomOffsetDp = 0
     private var notificationShortcutsEnabled = false
+    private var bottomTextView: TextView? = null
+    private var followLockscreenBottomText = false
+    private var lockscreenBottomCustomText = ""
+    private var bottomTextWallpaperDim = 0
+    private var lastBottomTextColor = Int.MIN_VALUE
+    private var lastBottomTextMarginBottom = -1
+    private var lastBottomTextMarginHorizontal = -1
     private var clearButton: View? = null
     private val clearButtonStates = WeakHashMap<View, IntArray>()
 
@@ -629,6 +640,35 @@ object ShadePresentation {
         requestStackUpdate(stack)
     }
 
+    private fun isBottomTextActive(): Boolean =
+        followLockscreenBottomText && lockscreenBottomCustomText.isNotEmpty()
+
+    @JvmStatic
+    fun setFollowLockscreenBottomText(enabled: Boolean, text: String, wallpaperDimPercent: Int) {
+        val wasActive = isBottomTextActive()
+        val changed = followLockscreenBottomText != enabled ||
+            lockscreenBottomCustomText != text ||
+            bottomTextWallpaperDim != wallpaperDimPercent
+        followLockscreenBottomText = enabled
+        lockscreenBottomCustomText = text
+        bottomTextWallpaperDim = wallpaperDimPercent
+        if (!changed) return
+        syncDirty = true
+        if (wasActive != isBottomTextActive()) {
+            restingNotificationY = Float.NaN
+            lastNotificationY = Float.NaN
+            requestStackUpdate(stack)
+        }
+        if (isActive()) syncLockscreenBottomText()
+    }
+
+    @JvmStatic
+    fun onLockscreenBottomDarkStyleChanged() {
+        if (!isBottomTextActive() || !isActive()) return
+        syncDirty = true
+        syncLockscreenBottomText()
+    }
+
     @JvmStatic
     fun setNotificationHeaderGap(gapDp: Int) {
         val bounded = gapDp.coerceIn(-40, 64)
@@ -680,6 +720,8 @@ object ShadePresentation {
             offset += ShadeShortcutHost.bottomSpace(panel)
         } else if (!landscape && isCapsuleActive()) {
             offset += 64f * density
+        } else if (!landscape && isBottomTextActive()) {
+            offset += 28f * density
         }
         if (landscape) {
             inset = 8f * density
@@ -713,9 +755,22 @@ object ShadePresentation {
         val clearance = stackClearance(view)
         if (clearance <= 0.5f) return 0
         return try {
-            val contentHeight = ShadeReflect.readFloat(ShadeReflect.stack(view).mContentHeight, view)
+            val stackInfo = ShadeReflect.stack(view)
+            val contentHeight = ShadeReflect.readFloat(stackInfo.mContentHeight, view)
             val bottom = viewportBottom(view)
-            val addedOverflow = max(0f, contentHeight + clearance - bottom) - max(0f, contentHeight - bottom)
+            var scrimTop = 0f
+            val algorithm = try { stackInfo.mStackScrollAlgorithm?.get(view) } catch (_: Throwable) { null }
+            if (algorithm != null) {
+                val ambient = try { stackInfo.mAmbientState?.get(view) } catch (_: Throwable) { null }
+                if (ambient != null) {
+                    try {
+                        val m = ShadeReflect.algorithm(algorithm).getScrimTopPaddingOrZero
+                        (m?.invoke(algorithm, ambient) as? Number)?.let { scrimTop = it.toFloat() }
+                    } catch (_: Throwable) {}
+                }
+            }
+            val threshold = max(0f, bottom - scrimTop)
+            val addedOverflow = max(0f, contentHeight + clearance - threshold) - max(0f, contentHeight - threshold)
             max(0, ceil(min(clearance, addedOverflow).toDouble()).toInt())
         } catch (_: Throwable) {
             max(0, ceil(clearance.toDouble()).toInt())
@@ -953,6 +1008,7 @@ object ShadePresentation {
         syncStatus()
         if (hideClearButton && clearButtonScanNeeded) syncClearButton()
         syncShortcuts()
+        syncLockscreenBottomText()
         syncEmptyText()
 
         val s = stack
@@ -2010,6 +2066,7 @@ object ShadePresentation {
             bar.setRenderEffect(null)
             if (bar.visibility != View.GONE) bar.visibility = View.GONE
         }
+        bottomTextView?.let { if (it.visibility != View.GONE) it.visibility = View.GONE }
         notificationHeaderHasContent = false
         headerYInitialized = false
         headerVelocityY = 0f
@@ -2142,6 +2199,11 @@ object ShadePresentation {
         host?.let { (it.parent as? ViewGroup)?.removeView(it) }
         status?.let { (it.parent as? ViewGroup)?.removeView(it) }
         removeNotificationHeader()
+        bottomTextView?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        bottomTextView = null
+        lastBottomTextColor = Int.MIN_VALUE
+        lastBottomTextMarginBottom = -1
+        lastBottomTextMarginHorizontal = -1
         host = null
         panel = null
         clock = null
@@ -2182,6 +2244,107 @@ object ShadePresentation {
                 p.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE &&
                 isActive() && !isKeyguardLocked(),
         )
+    }
+
+    private fun syncLockscreenBottomText() {
+        if (!isBottomTextActive() || !isActive() || isKeyguardLocked()) {
+            bottomTextView?.let { if (it.visibility != View.GONE) it.visibility = View.GONE }
+            return
+        }
+        val h = host ?: return
+        val p = panel ?: return
+        val density = p.resources.displayMetrics.density
+        var tv = bottomTextView
+        if (tv == null || tv.parent !== h) {
+            tv?.let { (it.parent as? ViewGroup)?.removeView(it) }
+            val textSizePx = resolveDimenPx(
+                p.resources,
+                "miui_default_lock_screen_unlock_hint_text_size",
+                13f * density,
+            )
+            tv = TextView(p.context).apply {
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.MARQUEE
+                marqueeRepeatLimit = -1
+                isSelected = true
+                gravity = Gravity.CENTER_HORIZONTAL
+                isClickable = false
+                isFocusable = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, textSizePx)
+                typeface = Typeface.create(Typeface.DEFAULT, 500, false)
+            }
+            h.addView(
+                tv,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+                ),
+            )
+            bottomTextView = tv
+            lastBottomTextColor = Int.MIN_VALUE
+            lastBottomTextMarginBottom = -1
+            lastBottomTextMarginHorizontal = -1
+        }
+        if (tv.text?.toString() != lockscreenBottomCustomText) {
+            tv.text = lockscreenBottomCustomText
+        }
+        val useDark = wallpaperEnabled &&
+            bottomTextWallpaperDim < 25 &&
+            btm.m.os4.systemuihook.LockscreenBottomGestureLineHook.latestDarkStyle
+        val color = if (useDark) 0xCC000000.toInt() else 0xCCFFFFFF.toInt()
+        if (color != lastBottomTextColor) {
+            lastBottomTextColor = color
+            tv.setTextColor(color)
+            if (useDark) {
+                tv.setShadowLayer(0f, 0f, 0f, 0)
+            } else {
+                tv.setShadowLayer(2f * density, 0f, 1f * density, 0x44000000)
+            }
+        }
+        val navBottom = p.rootWindowInsets
+            ?.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
+            ?.bottom ?: 0
+        val baseBottom = resolveDimenPx(
+            p.resources,
+            "keyguard_bottom_indication_text_margin_bottom",
+            12f * density,
+        ).roundToInt()
+        val bottomMargin = max(baseBottom, navBottom + (4f * density).roundToInt())
+        val horizontalMargin = if (notificationShortcutsEnabled && !landscapeLayout) {
+            resolveDimenPx(p.resources, "keyguard_affordance_fixed_width", 84f * density).roundToInt()
+        } else {
+            (24f * density).roundToInt()
+        }
+        if (bottomMargin != lastBottomTextMarginBottom || horizontalMargin != lastBottomTextMarginHorizontal) {
+            lastBottomTextMarginBottom = bottomMargin
+            lastBottomTextMarginHorizontal = horizontalMargin
+            val lp = tv.layoutParams as? FrameLayout.LayoutParams
+            if (lp != null) {
+                lp.bottomMargin = bottomMargin
+                lp.leftMargin = horizontalMargin
+                lp.rightMargin = horizontalMargin
+                tv.layoutParams = lp
+            }
+        }
+        if (tv.visibility != View.VISIBLE) tv.visibility = View.VISIBLE
+        if (h.getChildAt(h.childCount - 1) !== tv) tv.bringToFront()
+    }
+
+    private fun resolveDimenPx(resources: Resources, name: String, fallbackPx: Float): Float {
+        var ids = resourceIds[resources]
+        val key = "dimen:$name"
+        val cached = ids?.get(key)
+        val id = cached ?: resources.getIdentifier(name, "dimen", "com.android.systemui")
+        if (cached == null && id != 0) {
+            if (ids == null) {
+                ids = HashMap()
+                resourceIds[resources] = ids
+            }
+            ids[key] = id
+        }
+        return if (id != 0) resources.getDimension(id) else fallbackPx
     }
 
     @JvmStatic

@@ -2264,6 +2264,9 @@ class HyperSystemUiModule : XposedModule() {
                                     // injected child, whose listener owns the eventual action.
                                     false
                                 } else {
+                                    synchronized(controlCenterButtonsLock) {
+                                        controlCenterActiveTouchButton = null
+                                    }
                                     chain.proceed()
                                 }
                             }
@@ -2306,6 +2309,19 @@ class HyperSystemUiModule : XposedModule() {
                         }
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN -> {
+                                val source = chain.args.getOrNull(1) as? String
+                                val handler = chain.thisObject
+                                if (!isControlCenterExpandedForTopButtons(handler)) {
+                                    synchronized(controlCenterButtonsLock) {
+                                        controlCenterActiveTouchButton = null
+                                    }
+                                    if (source == "status_bar" &&
+                                        readInheritedField(handler, "handlingExpand") == true
+                                    ) {
+                                        clearControlCenterHandlerExpandFlag(handler)
+                                    }
+                                    return@intercept chain.proceed()
+                                }
                                 val hit = findControlCenterTopButtonHit(event)
                                 if (hit != null) {
                                     synchronized(controlCenterButtonsLock) {
@@ -2314,6 +2330,9 @@ class HyperSystemUiModule : XposedModule() {
                                     btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Control-center button DOWN via event handler: ${hit.tag}")
                                     true
                                 } else {
+                                    synchronized(controlCenterButtonsLock) {
+                                        controlCenterActiveTouchButton = null
+                                    }
                                     chain.proceed()
                                 }
                             }
@@ -2322,6 +2341,7 @@ class HyperSystemUiModule : XposedModule() {
                                 synchronized(controlCenterButtonsLock) {
                                     controlCenterActiveTouchButton = null
                                 }
+                                clearControlCenterHandlerExpandFlag(chain.thisObject)
                                 performControlCenterTopButtonAction(active)
                                 true
                             } else chain.proceed()
@@ -2329,6 +2349,7 @@ class HyperSystemUiModule : XposedModule() {
                                 synchronized(controlCenterButtonsLock) {
                                     controlCenterActiveTouchButton = null
                                 }
+                                clearControlCenterHandlerExpandFlag(chain.thisObject)
                                 true
                             } else chain.proceed()
                             else -> if (active != null) true else chain.proceed()
@@ -2532,12 +2553,67 @@ class HyperSystemUiModule : XposedModule() {
         if (height == null || max <= 0f) 0f else (height.toFloat() / max).coerceIn(0f, 1f)
     }.getOrDefault(0f)
 
+    private fun isControlCenterExpandedForTopButtons(handler: Any?): Boolean {
+        var resolvedAny = false
+        if (handler != null) {
+            val startable = readInheritedField(handler, "startable")
+            if (startable != null) {
+                resolvedAny = true
+                val expanded = runCatching {
+                    startable.javaClass.methods.firstOrNull {
+                        it.name == "getExpanded" && it.parameterCount == 0
+                    }?.invoke(startable) as? Boolean
+                }.getOrNull()
+                if (expanded == true) return true
+            }
+            val expandDelegate = readInheritedField(handler, "expandDelegate")
+            if (expandDelegate != null) {
+                resolvedAny = true
+                val appearance = runCatching {
+                    expandDelegate.javaClass.methods.firstOrNull {
+                        it.name == "getAppearance" && it.parameterCount == 0
+                    }?.invoke(expandDelegate) as? Boolean
+                }.getOrNull()
+                if (appearance == true) return true
+            }
+            if (resolvedAny) return false
+        }
+        return synchronized(controlCenterButtonsLock) {
+            !controlCenterButtonsHiddenByCollapse &&
+                !controlCenterButtonsCollapsing &&
+                controlCenterButtonsExpansionProgress > 0.05f
+        }
+    }
+
+    private fun clearControlCenterHandlerExpandFlag(handler: Any?) {
+        if (handler == null) return
+        runCatching {
+            findField(handler.javaClass, "handlingExpand")?.setBoolean(handler, false)
+            findField(handler.javaClass, "receivedSelfEvent")?.setBoolean(handler, false)
+        }
+    }
+
     private fun findControlCenterTopButtonHit(event: MotionEvent): View? {
         val buttons = synchronized(controlCenterButtonsLock) {
+            if (controlCenterButtonsHiddenByCollapse ||
+                controlCenterButtonsCollapsing ||
+                controlCenterButtonsExpansionProgress <= 0.05f
+            ) {
+                return null
+            }
             listOf(controlCenterPlusButton, controlCenterPowerButton)
         }
         return buttons.filterNotNull().firstOrNull { button ->
-            if (!button.isShown || button.width <= 0 || button.height <= 0) return@firstOrNull false
+            if (!button.isShown || button.alpha <= 0.05f || button.width <= 0 || button.height <= 0) {
+                return@firstOrNull false
+            }
+            var ancestor = button.parent
+            while (ancestor is View) {
+                if (ancestor.visibility != View.VISIBLE || ancestor.alpha <= 0.05f) {
+                    return@firstOrNull false
+                }
+                ancestor = ancestor.parent
+            }
             val visibleBounds = Rect()
             if (!button.getGlobalVisibleRect(visibleBounds) || !visibleBounds.contains(event.rawX.toInt(), event.rawY.toInt()))
                 return@firstOrNull false

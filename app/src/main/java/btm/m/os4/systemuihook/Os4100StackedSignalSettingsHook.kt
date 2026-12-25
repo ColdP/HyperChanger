@@ -207,6 +207,13 @@ internal class Os4100StackedSignalSettingsHook(
                 SignalStyleTileIconDrawable(context, stacked = index == 1, nightMode = nightMode),
             )
         }
+        runCatching {
+            val popupIcons = arrayOf<Drawable>(
+                SignalStylePopupDrawable(context, stacked = false, nightMode = nightMode),
+                SignalStylePopupDrawable(context, stacked = true, nightMode = nightMode),
+            )
+            pref.javaClass.getMethod("setEntryIcons", Array<Drawable>::class.java).invoke(pref, popupIcons)
+        }
     }
 
     private fun readSystemStackedStyle(context: Context): Int {

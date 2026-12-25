@@ -64,6 +64,8 @@ private const val WIDGET_WIDTH_DP = 360f
 private const val WIDGET_PRESENTATION_POSITION_DURATION_MS = 360L
 private const val WIDGET_COMBINATION_TWO_HEIGHT_DP = 64f
 private const val WIDGET_VERTICAL_OFFSET_DP = 80f
+private const val WIDGET_SUNKEN_BOTTOM_OFFSET_DP =
+    WIDGET_VERTICAL_OFFSET_DP - WIDGET_COMBINATION_TWO_HEIGHT_DP / 2f
 private const val WIDGET_CLOCK_BOTTOM_GAP_DP = 14f
 private const val WIDGET_TEXT_SIZE_SP = 15.3f
 private const val WIDGET_COMBINATION_METRIC_TEXT_SIZE_SP = 12.24f
@@ -338,6 +340,7 @@ private data class LockscreenClockTarget(
     val timeLayers: List<ClockTimeLayer>,
     val dateContent: View?,
     val movementRoot: View,
+    val signatureContent: View? = null,
 )
 
 private data class ClockTimeLayer(val view: View, val bounds: RectF)
@@ -401,9 +404,13 @@ private class StepsProgressView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val stroke = (width.coerceAtMost(height) * .095f).coerceAtLeast(dp(4f))
-        val inset = stroke / 2f + dp(2f)
-        bounds.set(inset, inset, width - inset, height - inset)
+        val minDim = width.coerceAtMost(height).toFloat()
+        if (minDim <= 0f) return
+        val stroke = (minDim * .095f).coerceAtLeast(dp(4f))
+        val cx = width / 2f
+        val cy = height / 2f
+        val halfSpan = (minDim / 2f - stroke / 2f - dp(2f)).coerceAtLeast(1f)
+        bounds.set(cx - halfSpan, cy - halfSpan, cx + halfSpan, cy + halfSpan)
         ringPaint.strokeWidth = stroke
         ringPaint.strokeCap = Paint.Cap.ROUND
         ringPaint.color = Color.argb(72, Color.red(foregroundColor), Color.green(foregroundColor), Color.blue(foregroundColor))
@@ -412,7 +419,7 @@ private class StepsProgressView(context: Context) : View(context) {
         val progress = (steps.toFloat() / goal).coerceIn(0f, 1f)
         canvas.drawArc(bounds, -50f, 280f * progress, false, ringPaint)
         icon?.let { drawable ->
-            val iconSize = (width.coerceAtMost(height) * .36f).roundToInt()
+            val iconSize = (minDim * .36f).roundToInt()
             val left = (width - iconSize) / 2
             val top = (height - iconSize) / 2
             drawable.setBounds(left, top, left + iconSize, top + iconSize)
@@ -511,6 +518,9 @@ private class LockscreenWidgetView(
     private val countdownTitle = TextView(context)
     private val countdownDays = TextView(context)
     private val countdownDate = TextView(context)
+    private val memoHeaderRow = LinearLayout(context)
+    private val memoHeaderIcon = ImageView(context)
+    private val memoBodyRow = LinearLayout(context)
     private val memoIcon = ImageView(context)
     private val memoTitle = TextView(context)
     private val memoContent = TextView(context)
@@ -921,26 +931,43 @@ private class LockscreenWidgetView(
         if (hasWidget(LockscreenWidgetIds.CUSTOM_MEMO)) {
             val memoSurface = createSurface(circular = false)
             val content = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(13), 0, dp(12), 0)
-            }
-            memoIcon.setImageDrawable(loadModuleDrawable(context, "ic_widget_memo"))
-            memoIcon.scaleType = ImageView.ScaleType.CENTER_INSIDE
-            content.addView(memoIcon, LinearLayout.LayoutParams(dp(20), dp(20)))
-            val texts = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(4), dp(10), dp(4))
             }
-            style(memoTitle, 11.2f)
-            memoTitle.alpha = .76f
+            memoHeaderRow.orientation = LinearLayout.HORIZONTAL
+            memoHeaderRow.gravity = Gravity.CENTER_VERTICAL
+            memoHeaderIcon.setImageDrawable(loadModuleDrawable(context, "ic_widget_memo"))
+            memoHeaderIcon.scaleType = ImageView.ScaleType.CENTER_INSIDE
+            memoHeaderRow.addView(memoHeaderIcon, LinearLayout.LayoutParams(dp(13), dp(13)))
+            style(memoTitle, 10.2f)
+            memoTitle.alpha = .78f
+            memoTitle.maxLines = 1
             memoTitle.ellipsize = android.text.TextUtils.TruncateAt.END
-            texts.addView(memoTitle, LinearLayout.LayoutParams(-1, dp(17)))
-            style(memoContent, 13.5f)
-            memoContent.maxLines = 1
+            memoHeaderRow.addView(
+                memoTitle,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    leftMargin = dp(4)
+                },
+            )
+            content.addView(memoHeaderRow, LinearLayout.LayoutParams(-1, -2))
+
+            memoBodyRow.orientation = LinearLayout.HORIZONTAL
+            memoBodyRow.gravity = Gravity.CENTER_VERTICAL
+            memoIcon.setImageDrawable(loadModuleDrawable(context, "ic_widget_memo"))
+            memoIcon.scaleType = ImageView.ScaleType.CENTER_INSIDE
+            memoBodyRow.addView(
+                memoIcon,
+                LinearLayout.LayoutParams(dp(15), dp(15)).apply {
+                    rightMargin = dp(6)
+                },
+            )
+            style(memoContent, 12.2f)
+            memoContent.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            memoContent.setLineSpacing(0f, 1.02f)
             memoContent.ellipsize = android.text.TextUtils.TruncateAt.END
-            texts.addView(memoContent, LinearLayout.LayoutParams(-1, dp(22)).apply { topMargin = dp(2) })
-            content.addView(texts, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
+            memoBodyRow.addView(memoContent, LinearLayout.LayoutParams(0, -2, 1f))
+            content.addView(memoBodyRow, LinearLayout.LayoutParams(-1, -2))
             memoSurface.addView(content, LayoutParams(-1, -1))
             surfaces[LockscreenWidgetIds.CUSTOM_MEMO] = memoSurface to compactWeatherWidth
         }
@@ -1456,12 +1483,32 @@ private class LockscreenWidgetView(
         }
         if (hasWidget(LockscreenWidgetIds.CUSTOM_MEMO)) {
             val hasTitle = data.memoTitle.isNotBlank()
-            memoTitle.visibility = if (hasTitle) View.VISIBLE else View.GONE
-            memoTitle.text = data.memoTitle
-            memoContent.maxLines = if (hasTitle) 1 else 2
-            memoContent.text = data.memoContent.ifBlank {
+            val text = data.memoContent.ifBlank {
                 widgetLocalized("保持热爱，奔赴山海", "Stay curious", "毎日を大切に")
             }
+            val visualLen = memoVisualLength(text)
+            memoHeaderRow.visibility = if (hasTitle) View.VISIBLE else View.GONE
+            memoTitle.text = data.memoTitle
+            memoIcon.visibility = if (hasTitle) View.GONE else View.VISIBLE
+            (memoBodyRow.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                val targetTop = if (hasTitle) dp(2) else 0
+                if (lp.topMargin != targetTop) {
+                    lp.topMargin = targetTop
+                    memoBodyRow.layoutParams = lp
+                }
+            }
+            val (contentSizeSp, lines) = if (hasTitle) {
+                if (visualLen <= 16f) 11.8f to 2 else 10.2f to 3
+            } else {
+                when {
+                    visualLen <= 14f -> 12.2f to 2
+                    visualLen <= 24f -> 11.0f to 3
+                    else -> 9.8f to 4
+                }
+            }
+            memoContent.textSize = contentSizeSp
+            memoContent.maxLines = lines
+            memoContent.text = text
         }
         if (hasWidget(LockscreenWidgetIds.SLEEP)) {
             sleepValue.text = formatSleepDuration(data.sleepMinutes)
@@ -1508,7 +1555,7 @@ private class LockscreenWidgetView(
         ).forEach { it.setTextColor(color) }
         listOf(
             weatherIcon, combinationWeatherIcon, sunIcon, stepIcon, batteryIcon, windIcon, alarmIcon,
-            rainIcon, batteryTempIcon, btIcon, countdownIcon, memoIcon, sleepIcon,
+            rainIcon, batteryTempIcon, btIcon, countdownIcon, memoHeaderIcon, memoIcon, sleepIcon,
             soundModeIcon, flashlightIcon,
         ).forEach {
             it.imageTintList = ColorStateList.valueOf(color)
@@ -1736,7 +1783,22 @@ internal class LockscreenWidgetController(
         }
     }
     private var lastLockscreenVisible: Boolean? = null
+    private var lastObservedNotificationTop: Float? = null
+    private var hasObservedNotificationTop = false
     private var notificationStack: WeakReference<View>? = null
+    private class NotifRowVisibilityHandles(
+        val getSuperAlpha: java.lang.reflect.Method?,
+        val getSuperTransitionAlpha: java.lang.reflect.Method?,
+        val getExtAlpha: java.lang.reflect.Method?,
+        val getExtTransitionAlpha: java.lang.reflect.Method?,
+        val getTransitionAlpha: java.lang.reflect.Method?,
+        val getActualHeight: java.lang.reflect.Method?,
+        val getInjector: java.lang.reflect.Method?,
+        val getViewState: java.lang.reflect.Method?,
+    )
+    private val notifVisibilityHandleCache = WeakHashMap<Class<*>, NotifRowVisibilityHandles>()
+    private val notifInjectorNumStateAlphaCache = WeakHashMap<Class<*>, java.lang.reflect.Field?>()
+    private val notifViewStateHiddenCache = WeakHashMap<Class<*>, java.lang.reflect.Field?>()
     private val refreshSurfaceMaterials = Runnable { view?.refreshSurfaceMaterials() }
     private val refreshBackgroundShape = Runnable {
         view?.updateBackgroundShape(readLockscreenWidgetBackgroundShape(preferences))
@@ -1780,6 +1842,19 @@ internal class LockscreenWidgetController(
             if (currentFollowClockBottom) {
                 position(fromPreDraw = true)
             } else {
+                if (preferences.getBoolean(KEY_LOCKSCREEN_WIDGET_NOTIFICATION_AVOID, true)) {
+                    val currentNotifTop = firstVisibleNotificationTop()
+                    val prevNotifTop = lastObservedNotificationTop
+                    val changed = !hasObservedNotificationTop ||
+                        (currentNotifTop == null) != (prevNotifTop == null) ||
+                        (currentNotifTop != null && prevNotifTop != null &&
+                            kotlin.math.abs(currentNotifTop - prevNotifTop) > 1f)
+                    if (changed) {
+                        hasObservedNotificationTop = true
+                        lastObservedNotificationTop = currentNotifTop
+                        position(fromPreDraw = true)
+                    }
+                }
                 val widgetLocation = IntArray(2).also(widget::getLocationOnScreen)
                 adjustClockForWidget(widgetLocation[1].toFloat() - dp(NOTIFICATION_SAFE_GAP_DP))
             }
@@ -1831,6 +1906,8 @@ internal class LockscreenWidgetController(
         positionAnimationTargetX = Float.NaN
         positionAnimationTargetY = Float.NaN
         lastKnownClockBottomInHost = Float.NaN
+        lastObservedNotificationTop = null
+        hasObservedNotificationTop = false
         view = null
         displayedWidgetIds = emptyList()
         displayedInteractiveEnabled = true
@@ -2562,8 +2639,10 @@ internal class LockscreenWidgetController(
         }
         if (widget.width <= 0 || widget.height <= 0) return
         val targetX = centerX - widget.width / 2f - widget.left
-        val sunkenTargetY = centerY - widget.height / 2f - dp(WIDGET_VERTICAL_OFFSET_DP) +
-            dp(currentVerticalOffsetDp.toFloat()) - widget.top
+        val visualHalfHeight = widget.height * currentScaleFactor / 2f
+        val sunkenBottomY = centerY - dp(WIDGET_SUNKEN_BOTTOM_OFFSET_DP) +
+            dp(currentVerticalOffsetDp.toFloat())
+        val sunkenTargetY = sunkenBottomY - visualHalfHeight - widget.height / 2f - widget.top
         val notificationTop = if (preferences.getBoolean(KEY_LOCKSCREEN_WIDGET_NOTIFICATION_AVOID, true)) {
             firstVisibleNotificationTop()
         } else {
@@ -2573,8 +2652,9 @@ internal class LockscreenWidgetController(
             if (!appearanceAnimating) syncShortcutAppearance(widget)
             positionBelowClock(widget, hostLocation[1], centerY, sunkenTargetY, notificationTop)
         } else {
-            notificationTop?.let { minOf(sunkenTargetY, it - dp(NOTIFICATION_SAFE_GAP_DP) - widget.height - widget.top) }
-                ?: sunkenTargetY
+            notificationTop?.let {
+                minOf(sunkenTargetY, it - dp(NOTIFICATION_SAFE_GAP_DP) - visualHalfHeight - widget.height / 2f - widget.top)
+            } ?: sunkenTargetY
         }
         if (presentationPositionAnimating && !currentFollowClockBottom) {
             val targetChanged = positionAnimationTargetX.isNaN() ||
@@ -2606,13 +2686,23 @@ internal class LockscreenWidgetController(
     fun positionInNotificationCenter(clockBottom: Float, shortcutCenterY: Float, notificationTop: Float) {
         val widget = view ?: return
         if (widget.width <= 0 || widget.height <= 0 || host.width <= 0 || host.height <= 0) return
+        val hostLocation = IntArray(2).also(host::getLocationOnScreen)
+        val tiltedClockBottomInHost = if (LockscreenClockTiltRenderer.hasAnyActiveTilt()) {
+            findLockscreenClockTargets(host.rootView).mapNotNull { target ->
+                val tiltedRect = LockscreenClockTiltRenderer.getTiltedClockBounds(target.clock) ?: return@mapNotNull null
+                val tiltedScreenBottom = target.clock.clockBoundsOnScreen(tiltedRect).bottom
+                val sigBottom = target.signatureContent?.takeIf(::isVisibleClockLayer)?.clockBoundsOnScreen()?.bottom
+                (listOfNotNull(tiltedScreenBottom, sigBottom).maxOrNull() ?: tiltedScreenBottom) - hostLocation[1]
+            }.maxOrNull()
+        } else null
+        val effectiveClockBottom = maxOf(clockBottom, tiltedClockBottomInHost ?: clockBottom)
         val scale = min(currentScaleFactor, (host.width - dp(16f)).coerceAtLeast(1) / widget.width.toFloat())
         val visualHeight = widget.height * scale
         val inset = dp(8f).toFloat()
         val offset = dp(currentVerticalOffsetDp.toFloat())
-        val sunkenTop = shortcutCenterY - visualHeight / 2f - dp(WIDGET_VERTICAL_OFFSET_DP) + offset
-        val clockTop = if (clockBottom > 0f) clockBottom + dp(WIDGET_CLOCK_BOTTOM_GAP_DP) else inset
-        val desiredTop = if (currentFollowClockBottom && clockBottom > 0f) clockTop + offset else sunkenTop
+        val sunkenTop = shortcutCenterY - dp(WIDGET_SUNKEN_BOTTOM_OFFSET_DP) - visualHeight + offset
+        val clockTop = if (effectiveClockBottom > 0f) effectiveClockBottom + dp(WIDGET_CLOCK_BOTTOM_GAP_DP) else inset
+        val desiredTop = if (currentFollowClockBottom && effectiveClockBottom > 0f) clockTop + offset else sunkenTop
         val latestTop = min(
             host.height - inset - visualHeight,
             notificationTop - dp(NOTIFICATION_SAFE_GAP_DP) - visualHeight,
@@ -2645,7 +2735,7 @@ internal class LockscreenWidgetController(
         // Resolve the fitted clock and the widget's visual top in the same pre-draw pass.
         adjustClockForWidget(clockLimit)?.let { lastKnownClockBottomInHost = it - hostTopOnScreen }
         val minY = dp(8f).toFloat()
-        val maxY = (shortcutCenterY - widget.height / 2f - dp(16f)).coerceAtLeast(minY)
+        val maxY = (shortcutCenterY - dp(WIDGET_SUNKEN_BOTTOM_OFFSET_DP) - widgetHeight).coerceAtLeast(minY)
         val desiredTop = if (lastKnownClockBottomInHost.isNaN()) {
             sunkenTargetY + widget.top + pivotOffset
         } else {
@@ -2659,19 +2749,30 @@ internal class LockscreenWidgetController(
         // Read the live OEM geometry after removing the previous frame's widget transforms.
         restoreClockPosition()
         val targets = findLockscreenClockTargets(host.rootView).mapNotNull { target ->
-            val rendered = target.clock.getRenderedClockContentRect()?.let {
-                target.clock.clockBoundsOnScreen(RectF(it))
+            val baseRect = target.clock.getRenderedClockContentRect()?.let(::RectF)
+            val tiltedRect = LockscreenClockTiltRenderer.getTiltedClockBounds(target.clock)
+            val effectiveLocalRect = when {
+                baseRect != null && tiltedRect != null -> RectF(baseRect).apply { union(tiltedRect) }
+                tiltedRect != null -> RectF(tiltedRect)
+                else -> baseRect
             }
+            val rendered = effectiveLocalRect?.let { target.clock.clockBoundsOnScreen(it) }
             val layers = target.timeLayers
             val timeBottom = layers.maxOfOrNull { it.bounds.bottom }
-            val visibleBottom = rendered?.bottom ?: timeBottom
+            val signatureBottom = target.signatureContent?.takeIf(::isVisibleClockLayer)?.clockBoundsOnScreen()?.bottom
+            val visibleBottom = listOfNotNull(rendered?.bottom, signatureBottom).maxOrNull() ?: timeBottom
             val clockBottom = target.clockBottomOnScreen(visibleBottom)
                 ?: return@mapNotNull null
+            val effectiveTimeBottom = if (tiltedRect != null && rendered != null) {
+                minOf(rendered.bottom, clockBottom)
+            } else {
+                timeBottom?.let { minOf(it, clockBottom, rendered?.bottom ?: clockBottom) }
+            }
             ClockAvoidanceBounds(
                 target,
                 clockBottom,
                 if (layers.isEmpty()) null else rendered?.top ?: layers.minOf { it.bounds.top },
-                timeBottom?.let { minOf(it, clockBottom, rendered?.bottom ?: clockBottom) },
+                effectiveTimeBottom,
             )
         }
         val lowestBottom = targets.maxOfOrNull { it.bottom } ?: return null
@@ -2715,6 +2816,10 @@ internal class LockscreenWidgetController(
             target.dateContent
                 ?.takeUnless { moveRoot && (it === target.movementRoot || it.isDescendantOf(target.movementRoot)) }
                 ?.let { applyClockTranslation(it, timeTopOffset + translationY) }
+            val sigOffset = ((bounds.timeBottom ?: anchorY) - anchorY).coerceAtLeast(0f) * (scale - 1f) + translationY
+            target.signatureContent
+                ?.takeUnless { moveRoot && (it === target.movementRoot || it.isDescendantOf(target.movementRoot)) }
+                ?.let { applyClockTranslation(it, sigOffset) }
         }
         return fittedBottom + translationY
     }
@@ -2812,8 +2917,10 @@ internal class LockscreenWidgetController(
             }
 
         var top: Int? = null
+        val screenLimitY = (host.rootView?.height?.takeIf { it > 0 } ?: host.resources.displayMetrics.heightPixels) - dp(8f)
         fun recordTop(candidate: View) {
             val location = IntArray(2).also(candidate::getLocationOnScreen)
+            if (location[1] >= screenLimitY) return
             top = top?.let { minOf(it, location[1]) } ?: location[1]
         }
         fun visitNotificationRow(candidate: View) {
@@ -2857,9 +2964,95 @@ internal class LockscreenWidgetController(
         return false
     }
 
-    private fun isVisibleForNotificationAvoidance(candidate: View): Boolean =
-        candidate.visibility == View.VISIBLE && candidate.alpha > 0.01f &&
-            candidate.width > 0 && candidate.height > dp(24f)
+    private fun resolveNotifVisibilityHandles(cls: Class<*>): NotifRowVisibilityHandles {
+        synchronized(notifVisibilityHandleCache) {
+            notifVisibilityHandleCache[cls]?.let { return it }
+        }
+        fun noArg(name: String): java.lang.reflect.Method? = runCatching {
+            cls.getMethod(name).apply { isAccessible = true }
+        }.getOrNull()
+        val resolved = NotifRowVisibilityHandles(
+            getSuperAlpha = noArg("getSuperAlpha"),
+            getSuperTransitionAlpha = noArg("getSuperTransitionAlpha"),
+            getExtAlpha = noArg("getExtAlpha"),
+            getExtTransitionAlpha = noArg("getExtTransitionAlpha"),
+            getTransitionAlpha = noArg("getTransitionAlpha"),
+            getActualHeight = noArg("getActualHeight"),
+            getInjector = noArg("getInjector"),
+            getViewState = noArg("getViewState"),
+        )
+        synchronized(notifVisibilityHandleCache) {
+            notifVisibilityHandleCache[cls] = resolved
+        }
+        return resolved
+    }
+
+    private fun readCachedField(
+        target: Any,
+        fieldName: String,
+        cache: WeakHashMap<Class<*>, java.lang.reflect.Field?>,
+    ): java.lang.reflect.Field? {
+        val cls = target.javaClass
+        synchronized(cache) {
+            if (cache.containsKey(cls)) return cache[cls]
+        }
+        var found: java.lang.reflect.Field? = null
+        var cur: Class<*>? = cls
+        while (cur != null && cur != Any::class.java) {
+            found = runCatching { cur.getDeclaredField(fieldName).apply { isAccessible = true } }.getOrNull()
+            if (found != null) break
+            cur = cur.superclass
+        }
+        synchronized(cache) {
+            cache[cls] = found
+        }
+        return found
+    }
+
+    private fun isVisibleForNotificationAvoidance(candidate: View): Boolean {
+        if (candidate.visibility != View.VISIBLE || !candidate.isShown ||
+            candidate.alpha <= 0.01f || candidate.width <= 0 || candidate.height <= dp(24f)
+        ) {
+            return false
+        }
+        // Check ancestor effective alpha (including HyperOS PropertiesFrameLayout superAlpha).
+        val root = host.rootView
+        var ancestor: View? = candidate.parent as? View
+        while (ancestor != null) {
+            if (ancestor.visibility != View.VISIBLE || ancestor.alpha <= 0.01f) return false
+            val ah = resolveNotifVisibilityHandles(ancestor.javaClass)
+            val aSuper = ah.getSuperAlpha?.let { runCatching { it.invoke(ancestor) as? Float }.getOrNull() }
+            if (aSuper != null && aSuper <= 0.01f) return false
+            if (ancestor === root) break
+            ancestor = ancestor.parent as? View
+        }
+        val handles = resolveNotifVisibilityHandles(candidate.javaClass)
+        val superAlpha = handles.getSuperAlpha?.let { runCatching { it.invoke(candidate) as? Float }.getOrNull() }
+        if (superAlpha != null && superAlpha <= 0.01f) return false
+        val superTransAlpha = handles.getSuperTransitionAlpha?.let { runCatching { it.invoke(candidate) as? Float }.getOrNull() }
+        if (superTransAlpha != null && superTransAlpha <= 0.01f) return false
+        val extAlpha = handles.getExtAlpha?.let { runCatching { it.invoke(candidate) as? Float }.getOrNull() }
+        if (extAlpha != null && extAlpha <= 0.01f) return false
+        val extTransAlpha = handles.getExtTransitionAlpha?.let { runCatching { it.invoke(candidate) as? Float }.getOrNull() }
+        if (extTransAlpha != null && extTransAlpha <= 0.01f) return false
+        val transAlpha = handles.getTransitionAlpha?.let { runCatching { it.invoke(candidate) as? Float }.getOrNull() }
+        if (transAlpha != null && transAlpha <= 0.01f) return false
+        val actualHeight = handles.getActualHeight?.let { runCatching { it.invoke(candidate) as? Int }.getOrNull() }
+        if (actualHeight != null && actualHeight <= dp(12f)) return false
+        val injector = handles.getInjector?.let { runCatching { it.invoke(candidate) }.getOrNull() }
+        if (injector != null) {
+            val numStateField = readCachedField(injector, "numStateAlpha", notifInjectorNumStateAlphaCache)
+            val numStateAlpha = numStateField?.let { runCatching { it.getFloat(injector) }.getOrNull() }
+            if (numStateAlpha != null && numStateAlpha <= 0.01f) return false
+        }
+        val viewState = handles.getViewState?.let { runCatching { it.invoke(candidate) }.getOrNull() }
+        if (viewState != null) {
+            val hiddenField = readCachedField(viewState, "hidden", notifViewStateHiddenCache)
+            val hidden = hiddenField?.let { runCatching { it.getBoolean(viewState) }.getOrNull() }
+            if (hidden == true) return false
+        }
+        return true
+    }
 
     private fun syncShortcutAppearance(widget: LockscreenWidgetView) {
         // The lock-screen clock and shortcut surfaces use the same swipe/AOD
@@ -2928,7 +3121,8 @@ internal class LockscreenWidgetController(
         } else {
             clock
         }
-        return LockscreenClockTarget(clock, container, timeLayers, date, movementRoot)
+        val signature = findClockSignatureContent(clock)
+        return LockscreenClockTarget(clock, container, timeLayers, date, movementRoot, signature)
     }
 
     private fun findVendorClockRoot(root: View): View? {
@@ -2999,6 +3193,23 @@ internal class LockscreenWidgetController(
         return sequenceOf(clock, container)
             .mapNotNull { root -> findVisibleViewByIdName(root, ids) }
             .firstOrNull()
+    }
+
+    private fun findClockSignatureContent(clock: View): View? {
+        val candidate = findViewField(clock, arrayOf("mSignatureTextContainer"))
+            ?: findVisibleViewByIdName(clock, setOf("signature_text_container"))
+            ?: return null
+        if (candidate.visibility != View.VISIBLE || candidate.height <= 0) return null
+        fun hasNonEmptyText(v: View): Boolean {
+            if (v is TextView && !v.text.isNullOrBlank()) return true
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    if (hasNonEmptyText(v.getChildAt(i))) return true
+                }
+            }
+            return false
+        }
+        return candidate.takeIf(::hasNonEmptyText)
     }
 
     private fun findViewField(root: View, fieldNames: Array<String>): View? {

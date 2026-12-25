@@ -17,7 +17,11 @@ import java.util.Collections
 import java.util.WeakHashMap
 
 /** One set of reflection handles per clock library, including the editor's plugin copy. */
-internal class ClockGlassRenderer(loader: ClassLoader, private val report: (Throwable) -> Unit) {
+internal class ClockGlassRenderer(
+    loader: ClassLoader,
+    private val opticsProvider: () -> ClockGlassOptics = { ClockGlassOptics() },
+    private val report: (Throwable) -> Unit,
+) {
     private val controller = loader.loadClass("com.miui.clock.MiuiClockController")
     private val clock = loader.loadClass("com.miui.clock.MiuiClockController\$IClockView")
     private val bean = loader.loadClass("com.miui.clock.module.ClockBean")
@@ -96,7 +100,7 @@ internal class ClockGlassRenderer(loader: ClassLoader, private val report: (Thro
     private val selections = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
     private val applied = Collections.synchronizedMap(WeakHashMap<View, Layer>())
     private class Layer(val info: Any) {
-        val members = mutableListOf<WeakReference<View>>()
+        val members = mutableListOf<Pair<WeakReference<View>, Boolean>>()
     }
 
     fun install(enabled: () -> Boolean, bind: (Method, (Chain) -> Any?) -> Unit) {
@@ -149,7 +153,7 @@ internal class ClockGlassRenderer(loader: ClassLoader, private val report: (Thro
 
     private fun remove(root: View) {
         val layer = applied.remove(root) ?: return
-        for (ref in layer.members) {
+        for ((ref, _) in layer.members) {
             val view = ref.get() ?: continue
             if (view is TextView) runCatching { setPaintGlass(view, false) }
             runCatching { clearGlass.invoke(null, view, layer.info, true) }
@@ -170,10 +174,23 @@ internal class ClockGlassRenderer(loader: ClassLoader, private val report: (Thro
         if (container.parameterCount == 4) container.invoke(null, root, radius, info, false)
         else container.invoke(null, root, radius, info, false, false)
         for ((view, minute) in targets) {
-            layer.members.add(WeakReference(view))
+            layer.members.add(WeakReference(view) to minute)
             glass.invoke(null, view, glassParams(info, minute))
             if (view is TextView) runCatching { setPaintGlass(view, true) }
             view.invalidate()
+        }
+    }
+
+    fun refreshApplied() {
+        val layers = synchronized(applied) { applied.values.toList() }
+        for (layer in layers) {
+            for ((ref, minute) in layer.members) {
+                val view = ref.get() ?: continue
+                runCatching {
+                    glass.invoke(null, view, glassParams(layer.info, minute))
+                    view.invalidate()
+                }.onFailure(report)
+            }
         }
     }
 
@@ -190,6 +207,9 @@ internal class ClockGlassRenderer(loader: ClassLoader, private val report: (Thro
                 this[5] = 1f + opacity * 0.5f
                 this[17] = 1.5f - opacity * 1.1f
             }
+            val optics = opticsProvider()
+            this[28] = optics.highlight
+            this[32] = optics.refractionIor
         }
     }
 

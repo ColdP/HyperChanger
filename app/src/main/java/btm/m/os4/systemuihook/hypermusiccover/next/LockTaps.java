@@ -3,6 +3,7 @@
 package btm.m.os4.systemuihook.hypermusiccover.next;
 
 import btm.m.os4.systemuihook.hypermusiccover.next.island.MiniPlayerRuntime;
+import java.lang.reflect.Field;
 import java.util.List;
 import btm.m.os4.systemuihook.hypermusiccover.next.immersive.ImmersiveHost;
 import android.content.Context;
@@ -386,7 +387,10 @@ public final class LockTaps {
                     // arrow - is the page's, and the row must not see it. See
                     // ImmersiveHost.routeTouch.
                     try {
-                        if (ImmersiveHost.routeTouch(ev)) return Boolean.TRUE;
+                        if (ImmersiveHost.routeTouch(ev)) {
+                            clearShadeWindowTouchOnEnd(chain.getThisObject(), ev);
+                            return Boolean.TRUE;
+                        }
                     } catch (Throwable ignored) {
                     }
                     // The one case this hook does more than watch. Returning true without
@@ -395,7 +399,10 @@ public final class LockTaps {
                     // A gesture that starts on the mini player is the mini player's alone: its
                     // swipe up would otherwise also be swipe-to-unlock.
                     try {
-                        if (MiniPlayerRuntime.routeTouch(ev)) return Boolean.TRUE;
+                        if (MiniPlayerRuntime.routeTouch(ev)) {
+                            clearShadeWindowTouchOnEnd(chain.getThisObject(), ev);
+                            return Boolean.TRUE;
+                        }
                     } catch (Throwable ignored) {
                     }
                     // A downward swipe on the media card folds it back into the mini player. Seen
@@ -413,7 +420,10 @@ public final class LockTaps {
                             }
                             return Boolean.TRUE;
                         }
-                        if (swipe == CardTouch.SWIPE_HELD) return Boolean.TRUE;
+                        if (swipe == CardTouch.SWIPE_HELD) {
+                            clearShadeWindowTouchOnEnd(chain.getThisObject(), ev);
+                            return Boolean.TRUE;
+                        }
                     } catch (Throwable t) {
                         MiniPlayerRuntime.noteTouch("card swipe failed: " + t);
                     }
@@ -421,15 +431,24 @@ public final class LockTaps {
                     // never overlap. Taken whole for the same reason the artwork's is: under it
                     // is the card, whose own click opens the player.
                     try {
-                        if (Main.swallowPageTap(ev)) return Boolean.TRUE;
+                        if (Main.swallowPageTap(ev)) {
+                            clearShadeWindowTouchOnEnd(chain.getThisObject(), ev);
+                            return Boolean.TRUE;
+                        }
                     } catch (Throwable ignored) {
                     }
                     try {
-                        if (CardTouch.swallowTitleTap(ev)) return Boolean.TRUE;
+                        if (CardTouch.swallowTitleTap(ev)) {
+                            clearShadeWindowTouchOnEnd(chain.getThisObject(), ev);
+                            return Boolean.TRUE;
+                        }
                     } catch (Throwable ignored) {
                     }
                     try {
-                        if (Main.swallowArtTap(ev)) return Boolean.TRUE;
+                        if (Main.swallowArtTap(ev)) {
+                            clearShadeWindowTouchOnEnd(chain.getThisObject(), ev);
+                            return Boolean.TRUE;
+                        }
                     } catch (Throwable ignored) {
                     }
                     feedTap(ev);
@@ -439,6 +458,70 @@ public final class LockTaps {
             Xp.log(Main.TAG + "lock screen tap hooked");
         } catch (Throwable t) {
             Xp.w(Main.TAG + "lock screen tap hook failed: " + t);
+        }
+    }
+
+    private static boolean sWindowTouchFieldsResolved;
+    private static Field sWindowInteractionHandlerField;
+    private static Field sWindowControllerField;
+    private static Field sTouchActiveField;
+    private static Field sTrackingBarGestureField;
+    private static Field sShadeTouchHandlerField;
+    private static Field sShadeHandlingField;
+
+    private static Field findField(Class<?> type, String name) {
+        Class<?> cur = type;
+        while (cur != null) {
+            try {
+                Field f = cur.getDeclaredField(name);
+                f.setAccessible(true);
+                return f;
+            } catch (NoSuchFieldException ignored) {
+                cur = cur.getSuperclass();
+            }
+        }
+        return null;
+    }
+
+    private static void clearShadeWindowTouchOnEnd(Object shadeWindow, MotionEvent ev) {
+        if (shadeWindow == null || ev == null) return;
+        int action = ev.getActionMasked();
+        if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) return;
+        try {
+            if (!sWindowTouchFieldsResolved) {
+                sWindowTouchFieldsResolved = true;
+                sWindowInteractionHandlerField = findField(shadeWindow.getClass(), "mInteractionEventHandler");
+            }
+            if (sWindowInteractionHandlerField == null) return;
+            Object handler = sWindowInteractionHandlerField.get(shadeWindow);
+            if (handler == null) return;
+            if (sWindowControllerField == null) {
+                sWindowControllerField = findField(handler.getClass(), "this$0");
+            }
+            if (sWindowControllerField == null) return;
+            Object controller = sWindowControllerField.get(handler);
+            if (controller == null) return;
+            if (sTouchActiveField == null) {
+                sTouchActiveField = findField(controller.getClass(), "mTouchActive");
+            }
+            if (sTrackingBarGestureField == null) {
+                sTrackingBarGestureField = findField(controller.getClass(), "mIsTrackingBarGesture");
+            }
+            if (sShadeTouchHandlerField == null) {
+                sShadeTouchHandlerField = findField(controller.getClass(), "mShadeTouchHandler");
+            }
+            if (sTouchActiveField != null) sTouchActiveField.setBoolean(controller, false);
+            if (sTrackingBarGestureField != null) sTrackingBarGestureField.setBoolean(controller, false);
+            if (sShadeTouchHandlerField != null) {
+                Object shadeTouch = sShadeTouchHandlerField.get(controller);
+                if (shadeTouch != null) {
+                    if (sShadeHandlingField == null) {
+                        sShadeHandlingField = findField(shadeTouch.getClass(), "shadeHandling");
+                    }
+                    if (sShadeHandlingField != null) sShadeHandlingField.setBoolean(shadeTouch, false);
+                }
+            }
+        } catch (Throwable ignored) {
         }
     }
 }

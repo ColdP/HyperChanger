@@ -151,7 +151,8 @@ internal fun LockscreenWidgetSlotAndPresetCard(
     selectedIds: List<String>,
     onApplyPreset: (List<String>) -> Unit,
 ) {
-    val presets = lockscreenWidgetQuickPresets()
+    val langStrings = currentLanguageStrings()
+    val presets = remember(langStrings) { lockscreenWidgetQuickPresets() }
     Card(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 26.dp,
@@ -300,43 +301,47 @@ internal fun LockscreenWidgetExtendedPreview(
         }
         LockscreenWidgetIds.BATTERY_RING -> {
             Box(modifier, contentAlignment = Alignment.Center) {
-                Canvas(Modifier.fillMaxSize().padding(2.dp)) {
-                    val stroke = 4.dp.toPx()
-                    val inset = stroke / 2f
-                    val arcSize = Size(size.width - stroke, size.height - stroke)
-                    drawArc(
-                        color = textColor.copy(alpha = 0.28f),
-                        startAngle = -90f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = Offset(inset, inset),
-                        size = arcSize,
-                        style = Stroke(stroke, cap = StrokeCap.Round),
-                    )
-                    drawArc(
-                        color = textColor,
-                        startAngle = -90f,
-                        sweepAngle = 360f * 0.82f,
-                        useCenter = false,
-                        topLeft = Offset(inset, inset),
-                        size = arcSize,
-                        style = Stroke(stroke, cap = StrokeCap.Round),
-                    )
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_widget_battery_bolt),
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        colorFilter = ColorFilter.tint(textColor),
-                    )
-                    Text(
-                        "82%",
-                        color = textColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 13.sp,
-                    )
+                Box(Modifier.aspectRatio(1f), contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.fillMaxSize().padding(2.dp)) {
+                        val stroke = 4.dp.toPx()
+                        val diameter = (minOf(size.width, size.height) - stroke).coerceAtLeast(1f)
+                        val left = (size.width - diameter) / 2f
+                        val top = (size.height - diameter) / 2f
+                        val arcSize = Size(diameter, diameter)
+                        drawArc(
+                            color = textColor.copy(alpha = 0.28f),
+                            startAngle = -90f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = Offset(left, top),
+                            size = arcSize,
+                            style = Stroke(stroke, cap = StrokeCap.Round),
+                        )
+                        drawArc(
+                            color = textColor,
+                            startAngle = -90f,
+                            sweepAngle = 360f * 0.82f,
+                            useCenter = false,
+                            topLeft = Offset(left, top),
+                            size = arcSize,
+                            style = Stroke(stroke, cap = StrokeCap.Round),
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_widget_battery_bolt),
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            colorFilter = ColorFilter.tint(textColor),
+                        )
+                        Text(
+                            "82%",
+                            color = textColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 13.sp,
+                        )
+                    }
                 }
             }
         }
@@ -479,34 +484,69 @@ internal fun LockscreenWidgetExtendedPreview(
             }
         }
         LockscreenWidgetIds.CUSTOM_MEMO -> {
-            val title = extSettings.memoTitle.ifBlank { tr("lockscreenWidgetMemoDefaultTitle", "便签") }
+            val hasTitle = extSettings.memoTitle.isNotBlank()
             val content = extSettings.memoContent.ifBlank { tr("lockscreenWidgetMemoDefaultContent", "保持热爱，奔赴山海") }
-            Row(
-                modifier.padding(horizontal = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_widget_memo),
-                    contentDescription = null,
-                    modifier = Modifier.size(19.dp),
-                    colorFilter = ColorFilter.tint(textColor),
-                )
-                Spacer(Modifier.width(6.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                    Text(
-                        title,
-                        color = textColor.copy(alpha = 0.78f),
-                        fontSize = 10.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            val visualLen = memoVisualLength(content)
+            if (hasTitle) {
+                Column(
+                    modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.Start,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_widget_memo),
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            colorFilter = ColorFilter.tint(textColor),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            extSettings.memoTitle,
+                            color = textColor.copy(alpha = 0.78f),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         content,
                         color = textColor,
-                        fontSize = 12.5.sp,
+                        fontSize = if (visualLen <= 16f) 11.5.sp else 10.sp,
+                        lineHeight = if (visualLen <= 16f) 13.5.sp else 11.5.sp,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        maxLines = if (visualLen <= 16f) 2 else 3,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                val (fontSize, lineHeight, lines) = when {
+                    visualLen <= 14f -> Triple(12.sp, 14.sp, 2)
+                    visualLen <= 24f -> Triple(10.8.sp, 12.5.sp, 3)
+                    else -> Triple(9.8.sp, 11.2.sp, 4)
+                }
+                Row(
+                    modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_widget_memo),
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        colorFilter = ColorFilter.tint(textColor),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        content,
+                        color = textColor,
+                        fontSize = fontSize,
+                        lineHeight = lineHeight,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = lines,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -534,28 +574,33 @@ internal fun LockscreenWidgetExtendedPreview(
             ) {
                 Canvas(Modifier.size(38.dp)) {
                     val stroke = 4.dp.toPx()
-                    val outerInset = stroke / 2f + 1.dp.toPx()
-                    val outerSize = Size(size.width - outerInset * 2, size.height - outerInset * 2)
+                    val minDim = minOf(size.width, size.height)
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val outerDiameter = (minDim - stroke - 2.dp.toPx()).coerceAtLeast(1f)
+                    val outerTopLeft = Offset(cx - outerDiameter / 2f, cy - outerDiameter / 2f)
+                    val outerSize = Size(outerDiameter, outerDiameter)
                     drawArc(
                         textColor.copy(alpha = 0.28f), -90f, 360f, false,
-                        Offset(outerInset, outerInset), outerSize,
+                        outerTopLeft, outerSize,
                         style = Stroke(stroke, cap = StrokeCap.Round),
                     )
                     drawArc(
                         textColor, -90f, 360f * 0.74f, false,
-                        Offset(outerInset, outerInset), outerSize,
+                        outerTopLeft, outerSize,
                         style = Stroke(stroke, cap = StrokeCap.Round),
                     )
-                    val innerInset = outerInset + stroke + 2.5.dp.toPx()
-                    val innerSize = Size(size.width - innerInset * 2, size.height - innerInset * 2)
+                    val innerDiameter = (outerDiameter - (stroke + 2.5.dp.toPx()) * 2f).coerceAtLeast(1f)
+                    val innerTopLeft = Offset(cx - innerDiameter / 2f, cy - innerDiameter / 2f)
+                    val innerSize = Size(innerDiameter, innerDiameter)
                     drawArc(
                         textColor.copy(alpha = 0.28f), -90f, 360f, false,
-                        Offset(innerInset, innerInset), innerSize,
+                        innerTopLeft, innerSize,
                         style = Stroke(stroke, cap = StrokeCap.Round),
                     )
                     drawArc(
                         textColor.copy(alpha = 0.84f), -90f, 360f * 0.67f, false,
-                        Offset(innerInset, innerInset), innerSize,
+                        innerTopLeft, innerSize,
                         style = Stroke(stroke, cap = StrokeCap.Round),
                     )
                 }
@@ -632,43 +677,47 @@ private fun CircularGaugePreview(
     smallValue: Boolean = false,
 ) {
     Box(modifier, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize().padding(2.dp)) {
-            val stroke = 4.dp.toPx()
-            val inset = stroke / 2f
-            val arcSize = Size(size.width - stroke, size.height - stroke)
-            drawArc(
-                color = textColor.copy(alpha = 0.28f),
-                startAngle = 130f,
-                sweepAngle = 280f,
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = arcSize,
-                style = Stroke(stroke, cap = StrokeCap.Round),
-            )
-            drawArc(
+        Box(Modifier.aspectRatio(1f), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize().padding(2.dp)) {
+                val stroke = 4.dp.toPx()
+                val diameter = (minOf(size.width, size.height) - stroke).coerceAtLeast(1f)
+                val left = (size.width - diameter) / 2f
+                val top = (size.height - diameter) / 2f
+                val arcSize = Size(diameter, diameter)
+                drawArc(
+                    color = textColor.copy(alpha = 0.28f),
+                    startAngle = 130f,
+                    sweepAngle = 280f,
+                    useCenter = false,
+                    topLeft = Offset(left, top),
+                    size = arcSize,
+                    style = Stroke(stroke, cap = StrokeCap.Round),
+                )
+                drawArc(
+                    color = textColor,
+                    startAngle = 130f,
+                    sweepAngle = 280f * progress.coerceIn(0f, 1f),
+                    useCenter = false,
+                    topLeft = Offset(left, top),
+                    size = arcSize,
+                    style = Stroke(stroke, cap = StrokeCap.Round),
+                )
+            }
+            Text(
+                text = valueText,
                 color = textColor,
-                startAngle = 130f,
-                sweepAngle = 280f * progress.coerceIn(0f, 1f),
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = arcSize,
-                style = Stroke(stroke, cap = StrokeCap.Round),
+                fontSize = if (smallValue) 11.5.sp else 16.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.offset(y = (-2).dp),
+            )
+            Text(
+                text = bottomLabel,
+                color = textColor.copy(alpha = 0.82f),
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp),
             )
         }
-        Text(
-            text = valueText,
-            color = textColor,
-            fontSize = if (smallValue) 11.5.sp else 16.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.offset(y = (-2).dp),
-        )
-        Text(
-            text = bottomLabel,
-            color = textColor.copy(alpha = 0.82f),
-            fontSize = 8.5.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp),
-        )
     }
 }
 
@@ -812,6 +861,7 @@ internal fun LockscreenWidgetExtendedConfigCards(
         hint = tr("lockscreenWidgetMemoContentHint", "输入锁屏展示的短句或备忘提醒"),
         initialValue = extSettings.memoContent,
         allowBlank = true,
+        singleLine = false,
         onDismiss = { showMemoContentDialog = false },
         onSave = { value ->
             onUpdate { it.copy(memoContent = value.trim().take(48)) }
@@ -827,6 +877,7 @@ private fun LockscreenWidgetTextEditDialog(
     hint: String,
     initialValue: String,
     allowBlank: Boolean = false,
+    singleLine: Boolean = true,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
@@ -843,7 +894,7 @@ private fun LockscreenWidgetTextEditDialog(
             value = value,
             onValueChange = { value = it },
             label = hint,
-            singleLine = true,
+            singleLine = singleLine,
         )
     }
 }

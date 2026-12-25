@@ -17,18 +17,22 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.UserHandle
 import android.provider.Settings
 import android.util.TypedValue
+import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.CompoundButton
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RelativeLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import btm.m.os4.systemuihook.ModuleLog as Log
 import io.github.libxposed.api.XposedInterface.ExceptionMode
@@ -43,6 +47,8 @@ import java.util.WeakHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
+import kotlin.math.atan
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -88,9 +94,30 @@ internal class LockscreenClockCustomHooks(
     @Volatile private var sysUiCropMtimeLoaded: Long = -1L
     @Volatile private var sysUiDepthInteractorRef: WeakReference<Any>? = null
     @Volatile private var sysUiObserverRegistered = false
+    @Volatile private var sysUiContextRef: WeakReference<Context>? = null
+    @Volatile private var cachedTemplateJson: String? = null
+    @Volatile private var cachedTemplateExtraFlag: Int = 0
     private val activeSystemUiTimeViews = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
 
-    // --- AOD editor contour, depth & switch state ---
+    // --- Preference listener state ---
+    @Volatile private var prefListenerRegistered = false
+    private var prefChangeListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+
+    // --- Per-wallpaper ClockStyleInfo extraFlag cache ---
+    private val clockStyleInfoExtraFlags = Collections.synchronizedMap(WeakHashMap<Any, Int>())
+
+    // --- Baseline OEM margins & container heights for Date, Signature & MiGlass tilt avoidance ---
+    private data class BaseDateSigMargins(
+        val baseRect: Rect,
+        val dateTopMargin: Int?,
+        val sigTopMargin: Int?,
+        val blurContainerHeight: Int?,
+        val animContainerHeight: Int?,
+    )
+    private val baseDateSigMargins = Collections.synchronizedMap(WeakHashMap<View, BaseDateSigMargins>())
+    private val pendingDateSigUpdates = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+
+    // --- AOD editor contour, depth, tilt & switch state ---
     @Volatile private var aodActiveEditorRef: WeakReference<View>? = null
     @Volatile private var aodCachedSubjectBitmapRef: WeakReference<Bitmap>? = null
     @Volatile private var aodCachedContour: SubjectContourProfile? = null
@@ -98,6 +125,7 @@ internal class LockscreenClockCustomHooks(
     @Volatile private var aodSuppressSwitchCallback = false
     @Volatile private var aodAutoDisablingDepth = false
     private val aodAvoidSwitches = Collections.synchronizedMap(WeakHashMap<View, CompoundButton>())
+    private val aodTiltSwitches = Collections.synchronizedMap(WeakHashMap<View, CompoundButton>())
     private val aodHorizontalSwitches = Collections.synchronizedMap(WeakHashMap<View, CompoundButton>())
     private val activeAodTimeViews = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val editorFontMap = Collections.synchronizedMap(WeakHashMap<Any, List<RemoteClockFontEntry>>())
@@ -114,21 +142,26 @@ internal class LockscreenClockCustomHooks(
     fun installSystemUi(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
         if (!systemUiInstalled.compareAndSet(false, true)) return
+        ensurePreferenceListenerRegistered(preferences)
+        installPerWallpaperExtraFlagHooks(classLoader, preferences, "systemui", isEditor = false)
         installFontResolutionHooks(classLoader, preferences, "systemui")
         installTimeViewAvoidanceHook(classLoader, preferences, isEditor = false)
         installSystemUiDepthConflictHooks(classLoader, preferences)
-        HookModuleLogger.log(module, Log.INFO, logTag, "Installed SystemUI clock avoidance & custom font hooks")
+        HookModuleLogger.log(module, Log.INFO, logTag, "Installed SystemUI clock avoidance, 3D tilt & custom font hooks")
     }
 
     fun installAod(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
         if (!aodInstalled.compareAndSet(false, true)) return
+        ensurePreferenceListenerRegistered(preferences)
+        installPerWallpaperExtraFlagHooks(classLoader, preferences, "aod", isEditor = true)
         installFontResolutionHooks(classLoader, preferences, "aod")
         installAodFontSelectorInjectionHooks(classLoader, preferences)
         installTimeViewAvoidanceHook(classLoader, preferences, isEditor = true)
         installAodFontTabSwitchHooks(classLoader, preferences, "aod")
+        installEditorTrackingHooks(classLoader, preferences, "aod")
         installAodDepthConflictAndApplyHooks(classLoader, preferences)
-        HookModuleLogger.log(module, Log.INFO, logTag, "Installed AOD clock avoidance & custom font hooks")
+        HookModuleLogger.log(module, Log.INFO, logTag, "Installed AOD clock avoidance, 3D tilt & custom font hooks")
     }
 
     fun installThemeManager(classLoader: ClassLoader, preferences: SharedPreferences) {
@@ -141,10 +174,212 @@ internal class LockscreenClockCustomHooks(
         ) {
             themeManagerClockClassLoader = base.classLoader
         }
+        ensurePreferenceListenerRegistered(preferences)
+        installPerWallpaperExtraFlagHooks(classLoader, preferences, "thememanager", isEditor = true)
         installFontResolutionHooks(classLoader, preferences, "thememanager")
         installTimeViewAvoidanceHook(classLoader, preferences, isEditor = true, renderOnly = true)
         installAodFontSelectorInjectionHooks(classLoader, preferences)
         installAodFontTabSwitchHooks(classLoader, preferences, "thememanager")
+        installEditorTrackingHooks(classLoader, preferences, "thememanager")
+    }
+
+    private fun ensurePreferenceListenerRegistered(preferences: SharedPreferences) {
+        if (prefListenerRegistered) return
+        synchronized(this) {
+            if (prefListenerRegistered) return
+            val watchedKeys = setOf(
+                KEY_LOCKSCREEN_CLOCK_AVOIDANCE_ENABLED,
+                KEY_LOCKSCREEN_CLOCK_TILT_3D_ENABLED,
+            )
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key !in watchedKeys) return@OnSharedPreferenceChangeListener
+                mainHandler.post {
+                    invalidateTrackedTimeViews(activeSystemUiTimeViews)
+                    invalidateTrackedTimeViews(activeAodTimeViews)
+                    val ctx = sysUiContextRef?.get()
+                    val interactor = sysUiDepthInteractorRef?.get()
+                    if (key == KEY_LOCKSCREEN_CLOCK_AVOIDANCE_ENABLED && ctx != null && interactor != null) {
+                        if (isClockAvoidanceModuleEnabled(preferences) && isSystemUiCurrentWallpaperAvoidanceEnabled(ctx)) {
+                            suppressSystemUiDepthForeground(interactor)
+                            scheduleSystemUiContourReload(ctx, force = true)
+                        } else {
+                            restoreSystemUiDepthForeground(interactor)
+                        }
+                    }
+                }
+            }
+            prefChangeListener = listener
+            runCatching {
+                preferences.registerOnSharedPreferenceChangeListener(listener)
+                prefListenerRegistered = true
+            }
+        }
+    }
+
+    // =========================================================================
+    // 0. Per-Wallpaper ClockInfo.extraFlag Persistence Hooks
+    // =========================================================================
+
+    private fun installPerWallpaperExtraFlagHooks(
+        classLoader: ClassLoader,
+        preferences: SharedPreferences,
+        scope: String,
+        isEditor: Boolean,
+    ) {
+        // 1. All processes: capture ClockBean.extraFlag into WeakHashMap keyed by ClockStyleInfo
+        runCatching {
+            val styleInfoClass = classLoader.loadClass("com.miui.clock.module.ClockStyleInfo")
+            val beanClass = classLoader.loadClass("com.miui.clock.module.ClockBean")
+            val ctor = styleInfoClass.getDeclaredConstructor(beanClass, Int::class.javaPrimitiveType!!)
+                .apply { isAccessible = true }
+            module.hookDeoptimized(ctor)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("lockscreen-clock-extraflag-styleinfo:$scope")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val bean = chain.getArg(0)
+                    if (bean != null) {
+                        val flag = invokeGetExtraFlag(bean)
+                        clockStyleInfoExtraFlags[chain.thisObject] = flag
+                    }
+                    result
+                }
+        }.onFailure { err ->
+            HookModuleLogger.log(module, Log.DEBUG, logTag, "ClockStyleInfo extraFlag ctor hook skipped ($scope)", err)
+        }
+
+        if (!isEditor) return
+
+        // 2. Editor: copy ClockInfo.extraFlag -> ClockBean(s) during BaseClockView.initTemplateBean / u
+        runCatching {
+            val baseClockClass = classLoader.loadClass("com.miui.keyguard.editor.edit.base.BaseClockView")
+            baseClockClass.declaredMethods
+                .filter {
+                    (it.name == "initTemplateBean" || it.name == "u") &&
+                        it.parameterCount == 1 &&
+                        it.parameterTypes[0].name.endsWith("TemplateConfig")
+                }
+                .forEachIndexed { idx, method ->
+                    method.isAccessible = true
+                    module.hookDeoptimized(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("lockscreen-clock-extraflag-init:$scope:${method.name}:$idx")
+                        .intercept { chain ->
+                            val clockView = chain.thisObject
+                            val templateConfig = chain.getArg(0)
+                            val flag = readExtraFlagFromTemplateConfig(templateConfig)
+                            if (flag != null) {
+                                applyExtraFlagToClockViewBeans(clockView, flag)
+                            }
+                            val result = chain.proceed()
+                            if (flag != null) {
+                                applyExtraFlagToClockViewBeans(clockView, flag)
+                            }
+                            result
+                        }
+                }
+        }.onFailure { err ->
+            HookModuleLogger.log(module, Log.DEBUG, logTag, "BaseClockView extraFlag init hook skipped ($scope)", err)
+        }
+
+        // 3. Editor: copy ClockBean.extraFlag -> ClockInfo during applyTemplateInfo / fn3e
+        listOf(
+            "com.miui.keyguard.editor.edit.base.BaseClockView",
+            "com.miui.keyguard.editor.edit.allinone.AllInOneTemplateView",
+        ).forEach { className ->
+            runCatching {
+                val cls = classLoader.loadClass(className)
+                cls.declaredMethods
+                    .filter {
+                        (it.name == "applyTemplateInfo" || it.name == "fn3e") &&
+                            it.parameterCount == 1 &&
+                            it.parameterTypes[0].name.endsWith("TemplateConfig")
+                    }
+                    .forEachIndexed { idx, method ->
+                        method.isAccessible = true
+                        module.hookDeoptimized(method)
+                            .setExceptionMode(ExceptionMode.PROTECTIVE)
+                            .setId("lockscreen-clock-extraflag-apply:$scope:${cls.simpleName}:${method.name}:$idx")
+                            .intercept { chain ->
+                                val result = chain.proceed()
+                                val clockView = chain.thisObject
+                                val templateConfig = chain.getArg(0)
+                                val currentBean = invokeNoArg(clockView, "getCurrentClockBean")
+                                val clockInfo = invokeNoArg(templateConfig, "getClockInfo")
+                                if (currentBean != null && clockInfo != null) {
+                                    invokeSetExtraFlag(clockInfo, invokeGetExtraFlag(currentBean))
+                                }
+                                result
+                            }
+                    }
+            }.onFailure { err ->
+                HookModuleLogger.log(module, Log.DEBUG, logTag, "$className extraFlag apply hook skipped ($scope)", err)
+            }
+        }
+
+        // 4. AOD: preserve extraFlag in AllInOneTemplateConfig.copyExtendedInfoToClockBean(ClockBean, ClockInfo)
+        runCatching {
+            val cfgClass = classLoader.loadClass("com.miui.aod.template.data.template.classicclock.AllInOneTemplateConfig")
+            cfgClass.declaredMethods
+                .firstOrNull { it.name == "copyExtendedInfoToClockBean" && it.parameterCount == 2 }
+                ?.apply { isAccessible = true }
+                ?.let { method ->
+                    module.hookDeoptimized(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("lockscreen-clock-extraflag-copy-ext:$scope")
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            val bean = chain.getArg(0)
+                            val info = chain.getArg(1)
+                            if (bean != null && info != null) {
+                                invokeSetExtraFlag(bean, invokeGetExtraFlag(info))
+                            }
+                            result
+                        }
+                }
+        }.onFailure { err ->
+            HookModuleLogger.log(module, Log.DEBUG, logTag, "AllInOneTemplateConfig extraFlag hook skipped ($scope)", err)
+        }
+
+        // 5. Preserve extraFlag across OTA migrations in CommonConfig$Companion
+        runCatching {
+            val companionClass = classLoader.loadClass("com.miui.keyguard.editor.data.bean.CommonConfig\$Companion")
+            companionClass.declaredMethods
+                .firstOrNull { it.name == "buildClockBeanFromClockInfo" && it.parameterCount == 1 }
+                ?.apply { isAccessible = true }
+                ?.let { method ->
+                    module.hookDeoptimized(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("lockscreen-clock-extraflag-ota-build:$scope")
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            val info = chain.getArg(0)
+                            if (result != null && info != null) {
+                                invokeSetExtraFlag(result, invokeGetExtraFlag(info))
+                            }
+                            result
+                        }
+                }
+            companionClass.declaredMethods
+                .firstOrNull { it.name == "applyClockBeanToClockInfo" && it.parameterCount == 2 }
+                ?.apply { isAccessible = true }
+                ?.let { method ->
+                    module.hookDeoptimized(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("lockscreen-clock-extraflag-ota-apply:$scope")
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            val bean = chain.getArg(0)
+                            val info = chain.getArg(1)
+                            if (bean != null && info != null) {
+                                invokeSetExtraFlag(info, invokeGetExtraFlag(bean))
+                            }
+                            result
+                        }
+                }
+        }.onFailure { err ->
+            HookModuleLogger.log(module, Log.DEBUG, logTag, "CommonConfig OTA extraFlag hook skipped ($scope)", err)
+        }
     }
 
     // =========================================================================
@@ -312,9 +547,72 @@ internal class LockscreenClockCustomHooks(
                                     }
                                 }
                             }
+                            if (base is View) {
+                                val rect = runCatching {
+                                    findField(base.javaClass, "mClockViewRect")?.get(base) as? Rect
+                                }.getOrNull() ?: (chain.getArg(0) as? Rect)
+                                if (rect != null && rect.width() > 0 && rect.height() > 0) {
+                                    captureBaselineDateSigMargins(base, rect)
+                                    val tiltParams = resolveAllInOneTiltParams(base, preferences, isEditor = scope != "systemui")
+                                    if (tiltParams != null) {
+                                        val canvasW = base.width.takeIf { it > 0 }?.toFloat()
+                                            ?: base.resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(1f)
+                                        val baseRectF = RectF(rect)
+                                        val projected = LockscreenClockTiltRenderer.computeProjectedClockBounds(
+                                            clockRect = baseRectF,
+                                            canvasW = canvasW,
+                                            params = tiltParams,
+                                            density = base.resources.displayMetrics.density,
+                                        )
+                                        LockscreenClockTiltRenderer.recordTiltedClockBounds(base, projected)
+                                        applyDateAndSignatureTiltAvoidance(base, baseRectF, projected, postToHandler = false)
+                                    } else {
+                                        LockscreenClockTiltRenderer.clearClockBounds(base)
+                                    }
+                                }
+                            }
                             result
                         }
                 }
+
+            // 4. SystemUI AllInOneBase.updateViewsLayoutParams() — re-expand mBlurBlendContainer / mAnimationContainer
+            if (scope == "systemui") {
+                allInOneClass.declaredMethods
+                    .filter { it.name == "updateViewsLayoutParams" && it.parameterCount == 0 }
+                    .forEachIndexed { idx, method ->
+                        method.isAccessible = true
+                        module.hookDeoptimized(method)
+                            .setExceptionMode(ExceptionMode.PROTECTIVE)
+                            .setId("lockscreen-clock-tilt-container-bounds:$scope:$idx")
+                            .intercept { chain ->
+                                val result = chain.proceed()
+                                val base = chain.thisObject as? View ?: return@intercept result
+                                val rect = runCatching {
+                                    findField(base.javaClass, "mClockViewRect")?.get(base) as? Rect
+                                }.getOrNull()
+                                if (rect != null && rect.width() > 0 && rect.height() > 0) {
+                                    captureBaselineDateSigMargins(base, rect, forceContainerHeights = true)
+                                    val tiltParams = resolveAllInOneTiltParams(base, preferences, isEditor = false)
+                                    if (tiltParams != null) {
+                                        val canvasW = base.width.takeIf { it > 0 }?.toFloat()
+                                            ?: base.resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(1f)
+                                        val baseRectF = RectF(rect)
+                                        val projected = LockscreenClockTiltRenderer.computeProjectedClockBounds(
+                                            clockRect = baseRectF,
+                                            canvasW = canvasW,
+                                            params = tiltParams,
+                                            density = base.resources.displayMetrics.density,
+                                        )
+                                        LockscreenClockTiltRenderer.recordTiltedClockBounds(base, projected)
+                                        applyDateAndSignatureTiltAvoidance(base, baseRectF, projected, postToHandler = false)
+                                    } else {
+                                        LockscreenClockTiltRenderer.clearClockBounds(base)
+                                    }
+                                }
+                                result
+                            }
+                    }
+            }
         }.onFailure { err ->
             HookModuleLogger.log(module, Log.DEBUG, logTag, "AllInOneBase custom font hooks skipped ($scope)", err)
         }
@@ -1250,8 +1548,11 @@ internal class LockscreenClockCustomHooks(
                     val canvas = chain.getArg(0) as? Canvas ?: return@intercept chain.proceed()
                     if (isEditor && !renderOnly) {
                         activeAodTimeViews.add(view)
+                    } else if (isEditor && renderOnly && isInsideEffectsTemplateEditor(view)) {
+                        activeAodTimeViews.add(view)
                     } else if (!isEditor) {
                         activeSystemUiTimeViews.add(view)
+                        sysUiContextRef = WeakReference(view.context.applicationContext ?: view.context)
                         ensureSystemUiObserverRegistered(view.context, preferences)
                     }
 
@@ -1265,8 +1566,28 @@ internal class LockscreenClockCustomHooks(
                         paint.typeface = customFont.first
                     }
 
-                    val avoidEnabled = !renderOnly && readLockscreenClockAvoidanceEnabled(view.context, preferences)
-                    val contour = if (avoidEnabled && isEligibleForAvoidance(view, isEditor)) {
+                    val wpExtraFlag = resolveTimeViewExtraFlag(view, isEditor)
+                    val avoidModuleOn = isClockAvoidanceModuleEnabled(preferences)
+                    val tiltModuleOn = isClockTilt3dModuleEnabled(preferences)
+
+                    val avoidEnabledForWp = avoidModuleOn &&
+                        LockscreenClockExtraFlags.isAvoidanceEnabled(wpExtraFlag) &&
+                        (!renderOnly || isInsideEffectsTemplateEditor(view))
+                    val tiltEnabledForWp = tiltModuleOn &&
+                        LockscreenClockExtraFlags.isTilt3dEnabled(wpExtraFlag) &&
+                        isEligibleForTilt3d(view, isEditor)
+                    val tiltParams = if (tiltEnabledForWp) {
+                        LockscreenClockExtraFlags.readTiltParams(wpExtraFlag)
+                    } else null
+                    if (tiltParams == null) {
+                        LockscreenClockTiltRenderer.clearView(view)
+                        findAncestorByClassName(view, "com.miui.clock.allInOne.AllInOneBase")?.let { parentAllInOne ->
+                            LockscreenClockTiltRenderer.clearClockBounds(parentAllInOne)
+                            restoreDateAndSignatureTiltAvoidance(parentAllInOne)
+                        }
+                    }
+
+                    val contour = if (avoidEnabledForWp && isEligibleForAvoidance(view, isEditor)) {
                         if (isEditor) resolveEditorContour(view) else resolveSystemUiContour(view.context)
                     } else null
 
@@ -1279,6 +1600,7 @@ internal class LockscreenClockCustomHooks(
                                 contour = contour,
                                 customFontAxes = customFont?.second,
                                 isCustomFont = customFont != null,
+                                tiltParams = tiltParams,
                                 applyVariationMethod = applyVariationMethod,
                                 paintFirstInVariation = paintFirstInVariation,
                                 simplifyPathMethod = simplifyPathMethod,
@@ -1295,16 +1617,18 @@ internal class LockscreenClockCustomHooks(
                         if (handled) return@intercept null
                     }
 
-                    // For custom fonts, bypass OEM TimeView.onDraw even when avoidance is off/inactive so
-                    // HyperOS's hardcoded ('wdth' 10, 'HGHT' 50) doesn't crush third-party fonts, colons
-                    // align optically, and Liquid Glass simplifies overlapping third-party bezier paths.
-                    if (customFont != null) {
-                        val handledCustom = runCatching {
-                            drawCustomFontNormalTimeView(
+                    // Handle custom fonts AND/OR 3D tilted built-in OEM fonts in a single unified path.
+                    if (customFont != null || tiltParams != null) {
+                        val handledCustomOrTilt = runCatching {
+                            drawCustomOrTiltedTimeView(
                                 view = view,
                                 timeViewClass = timeViewClass,
                                 canvas = canvas,
-                                customFontAxes = customFont.second,
+                                customFontAxes = customFont?.second,
+                                isCustomFont = customFont != null,
+                                tiltParams = tiltParams,
+                                applyVariationMethod = applyVariationMethod,
+                                paintFirstInVariation = paintFirstInVariation,
                                 simplifyPathMethod = simplifyPathMethod,
                                 paintFirstInSimplify = paintFirstInSimplify,
                                 setGlassEffectMethod = setGlassEffectMethod,
@@ -1314,9 +1638,9 @@ internal class LockscreenClockCustomHooks(
                                 setMiGlassMethod = setMiGlassMethod,
                             )
                         }.onFailure { err ->
-                            HookModuleLogger.log(module, Log.DEBUG, logTag, "Custom font draw fallback ($scope)", err)
+                            HookModuleLogger.log(module, Log.DEBUG, logTag, "Custom/tilt font draw fallback ($scope)", err)
                         }.getOrDefault(false)
-                        if (handledCustom) return@intercept null
+                        if (handledCustomOrTilt) return@intercept null
                     }
 
                     chain.proceed()
@@ -1356,19 +1680,48 @@ internal class LockscreenClockCustomHooks(
         return true
     }
 
+    private fun isEligibleForTilt3d(timeView: View, isEditor: Boolean): Boolean {
+        val parentAllInOne = findAncestorByClassName(timeView, "com.miui.clock.allInOne.AllInOneBase") ?: return false
+        val inNotif = runCatching {
+            findField(parentAllInOne.javaClass, "mInNotificationState")?.getBoolean(parentAllInOne) ?: false
+        }.getOrDefault(false)
+        if (inNotif) return false
+
+        if (!isEditor) {
+            val styleInfo = runCatching {
+                findField(parentAllInOne.javaClass, "mClockStyleInfo")?.get(parentAllInOne)
+            }.getOrNull()
+            if (styleInfo != null) {
+                val displayType = runCatching {
+                    findField(styleInfo.javaClass, "displayType")?.getInt(styleInfo) ?: 0
+                }.getOrDefault(0)
+                val isAod = runCatching {
+                    val infoClass = timeView.javaClass.classLoader!!.loadClass("com.miui.clock.module.ClockStyleInfo")
+                    infoClass.getMethod("isAODType", Int::class.javaPrimitiveType).invoke(null, displayType) as? Boolean
+                }.getOrDefault(false) == true
+                if (isAod) return false
+            }
+        }
+        return true
+    }
+
+    private fun isInsideEffectsTemplateEditor(view: View): Boolean =
+        findAncestorByClassName(view, "com.miui.keyguard.editor.edit.base.EffectsTemplateView") != null
+
     /**
-     * Clean renderer for custom fonts (styleId >= 10000) when Clock Avoidance is off or inactive:
-     * - Applies ONLY declared variable font axes clamped to real fvar ranges (never HyperOS's wdth=10 / HGHT=50).
-     * - Strips HyperOS's ss01 feature and opts into lining figures (lnum) on non-HyperOS fonts.
-     * - Optically centers the colon ':' vertically against digit ink height for non-HyperOS fonts.
-     * - Always runs MiuiBlurUtils.simplifyPath when Liquid Glass (MiGlass) is active so third-party
-     *   overlapping glyph contours never produce glass holes/artifacts.
+     * Unified renderer for custom fonts (styleId >= 10000) and/or 3D tilted clocks (both custom
+     * and built-in OEM fonts) when contour avoidance is inactive.
+     * Supports empty-clip capture passes from LockscreenClockGlassHooks in SystemUI.
      */
-    private fun drawCustomFontNormalTimeView(
+    private fun drawCustomOrTiltedTimeView(
         view: View,
         timeViewClass: Class<*>,
         canvas: Canvas,
         customFontAxes: FontVariableAxesInfo?,
+        isCustomFont: Boolean,
+        tiltParams: ClockTilt3dParams?,
+        applyVariationMethod: Method?,
+        paintFirstInVariation: Boolean,
         simplifyPathMethod: Method?,
         paintFirstInSimplify: Boolean,
         setGlassEffectMethod: Method?,
@@ -1385,7 +1738,7 @@ internal class LockscreenClockCustomHooks(
         val minuteOnlyPath = findField(timeViewClass, "mMinuteOnlyPath")?.get(view) as? Path ?: return false
         val textBounds = findField(timeViewClass, "mTextBounds")?.get(view) as? RectF ?: return false
 
-        val weight = findField(timeViewClass, "weight")?.getFloat(view) ?: (customFontAxes?.weightDefault ?: 400f)
+        val weight = findField(timeViewClass, "weight")?.getFloat(view) ?: (customFontAxes?.weightDefault ?: 700f)
         val width = findField(timeViewClass, "width")?.getFloat(view) ?: (customFontAxes?.widthDefault ?: 100f)
         val height = findField(timeViewClass, "height")?.getFloat(view) ?: (customFontAxes?.heightDefault ?: 28f)
         val textSizePx = findField(timeViewClass, "textSizePx")?.getFloat(view) ?: 0f
@@ -1397,24 +1750,31 @@ internal class LockscreenClockCustomHooks(
         val colonAlpha = findField(timeViewClass, "mColonAlpha")?.getFloat(view) ?: 1f
         val colonSplitIndex = findField(timeViewClass, "mColonSplitIndex")?.getInt(view) ?: 0
         val colonAdvanceWidth = findField(timeViewClass, "mColonAdvanceWidth")?.getFloat(view) ?: 0f
+        val fontStyle = findField(timeViewClass, "mFontStyle")?.getInt(view) ?: 21
         val isGlass = findField(timeViewClass, "isMiGlassEffectEnable")?.getBoolean(view) ?: false
         val glassData = findField(timeViewClass, "glassData")?.get(view) as? FloatArray
 
-        val isHyperStandard = isHyperOsStandardClockFont(customFontAxes)
-        if (!isHyperStandard) {
-            val currentFeat = paint.fontFeatureSettings
-            if (currentFeat == null || currentFeat.contains("ss01")) {
-                paint.fontFeatureSettings = if (currentFeat?.contains("tnum") == true) "lnum, tnum" else "lnum"
-            }
-        }
+        val isEmptyClip = isCanvasEmptyClipped(canvas)
+        val effectiveGlass = isGlass || (isEmptyClip && LockscreenClockLiquidGlassRenderer.enabled)
 
-        applyCustomFontVariation(paint, customFontAxes, weight, width, height)
+        if (isCustomFont) {
+            val isHyperStandard = isHyperOsStandardClockFont(customFontAxes)
+            if (!isHyperStandard) {
+                val currentFeat = paint.fontFeatureSettings
+                if (currentFeat == null || currentFeat.contains("ss01")) {
+                    paint.fontFeatureSettings = if (currentFeat?.contains("tnum") == true) "lnum, tnum" else "lnum"
+                }
+            }
+            applyCustomFontVariation(paint, customFontAxes, weight, width, height)
+        } else {
+            invokeApplyFontVariation(applyVariationMethod, paintFirstInVariation, paint, weight, width, height)
+        }
         applyPaintGlassEffect(paint, isGlass, setGlassEffectMethod, glassEffectField)
         paint.textSize = textSizePx
 
         val splitActive = colonSplitIndex > 0 && colonAlpha < 1f
         val colonPos = text.indexOf(':')
-        val shouldOpticalCenterColon = !isHyperStandard && colonPos >= 0
+        val shouldOpticalCenterColon = isCustomFont && !isHyperOsStandardClockFont(customFontAxes) && colonPos >= 0
 
         if (shouldOpticalCenterColon) {
             val zeroBounds = measureTextInkBounds(paint, "0")
@@ -1488,17 +1848,20 @@ internal class LockscreenClockCustomHooks(
             }
         }
 
-        val scaleY = customTimeViewScaleY[view] ?: 1f
-        if (scaleY != 1f) {
-            val stretch = Matrix().apply { setScale(1f, scaleY) }
-            textPath.transform(stretch)
-            if (splitActive) {
-                colonPath.transform(stretch)
-                minuteOnlyPath.transform(stretch)
+        if (isCustomFont) {
+            val scaleY = customTimeViewScaleY[view] ?: 1f
+            if (scaleY != 1f) {
+                val stretch = Matrix().apply { setScale(1f, scaleY) }
+                textPath.transform(stretch)
+                if (splitActive) {
+                    colonPath.transform(stretch)
+                    minuteOnlyPath.transform(stretch)
+                }
             }
         }
 
-        if (isGlass && simplifyPathMethod != null) {
+        val needSimplify = effectiveGlass && (isCustomFont || tiltParams != null || fontStyle == 23 || fontStyle == 24 || fontStyle == 25)
+        if (needSimplify && simplifyPathMethod != null) {
             invokeSimplifyPath(simplifyPathMethod, paintFirstInSimplify, paint, textPath)
             if (splitActive) {
                 invokeSimplifyPath(simplifyPathMethod, paintFirstInSimplify, paint, colonPath)
@@ -1506,10 +1869,62 @@ internal class LockscreenClockCustomHooks(
             }
         }
 
+        val parentClockForTilt = if (tiltParams != null) {
+            findAncestorByClassName(view, "com.miui.clock.allInOne.AllInOneBase")
+        } else null
+        var tiltBaseRect: RectF? = null
+        var tiltProjectedRect: RectF? = null
+        if (tiltParams != null) {
+            textPath.computeBounds(textBounds, true)
+            val canvasW = view.width.takeIf { it > 0 }?.toFloat()
+                ?: view.resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(1f)
+            val canvasH = view.height.takeIf { it > 0 }?.toFloat()
+                ?: view.resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(1f)
+            val clockRect = resolveClockRectForTilt(parentClockForTilt, drawTextX, drawTextY, textBounds, canvasW, canvasH)
+            val density = view.resources.displayMetrics.density
+            LockscreenClockTiltRenderer.applyAndPrepareExtrusion(
+                view = view,
+                clockRect = clockRect,
+                canvasW = canvasW,
+                params = tiltParams,
+                drawTextX = drawTextX,
+                drawTextY = drawTextY,
+                fontAlpha = fontAlpha,
+                splitActive = splitActive,
+                colonAlpha = colonAlpha,
+                colonAdvanceWidth = colonAdvanceWidth,
+                textPath = textPath,
+                colonPath = colonPath,
+                minuteOnlyPath = minuteOnlyPath,
+                bodyColor = paint.color,
+                isGlass = effectiveGlass,
+                density = density,
+            )
+            tiltBaseRect = clockRect
+            tiltProjectedRect = LockscreenClockTiltRenderer.computeProjectedClockBounds(clockRect, canvasW, tiltParams, density)
+        }
+
         textPath.computeBounds(textBounds, true)
         findField(timeViewClass, "textTop")?.setInt(view, (textBounds.top + drawTextY).toInt())
 
-        if (isGlass && glassData != null) {
+        if (tiltParams != null && parentClockForTilt != null && tiltBaseRect != null && tiltProjectedRect != null) {
+            val inkBounds = RectF(textBounds).apply { offset(drawTextX, drawTextY) }
+            if (!inkBounds.isEmpty && inkBounds.width() > 2f && inkBounds.height() > 2f) {
+                tiltProjectedRect.top = min(tiltProjectedRect.top, inkBounds.top)
+                tiltProjectedRect.bottom = max(tiltProjectedRect.bottom, inkBounds.bottom)
+            }
+            LockscreenClockTiltRenderer.recordTiltedClockBounds(parentClockForTilt, tiltProjectedRect)
+            applyDateAndSignatureTiltAvoidance(parentClockForTilt, tiltBaseRect, tiltProjectedRect, postToHandler = true)
+        }
+
+        if (isEmptyClip) {
+            // Outer LockscreenClockGlassHooks owns drawing Liquid Glass on the unclipped canvas.
+            return true
+        }
+
+        LockscreenClockLiquidGlassRenderer.ensureSynced(view.context)
+        val useLiquidGlass = LockscreenClockLiquidGlassRenderer.isActiveForView(view, isGlass)
+        if (!useLiquidGlass && isGlass && glassData != null) {
             val clipRect = RectF(textBounds)
             clipRect.offset(drawTextX, drawTextY)
             invokeGlassClip(
@@ -1529,25 +1944,55 @@ internal class LockscreenClockCustomHooks(
             paint.strokeMiter = glassData[20]
         }
 
-        val saveCount = canvas.save()
-        try {
-            if (!splitActive) {
-                paint.alpha = (fontAlpha * 255f).roundToInt().coerceIn(0, 255)
-                canvas.translate(drawTextX, drawTextY)
-                canvas.drawPath(textPath, paint)
-            } else {
-                canvas.translate(drawTextX, drawTextY)
-                if (colonAlpha > 0f) {
-                    paint.alpha = (fontAlpha * colonAlpha * 255f).roundToInt().coerceIn(0, 255)
-                    canvas.drawPath(colonPath, paint)
+        if (useLiquidGlass) {
+            LockscreenClockLiquidGlassRenderer.drawFromCustomDraw(
+                view = view,
+                canvas = canvas,
+                drawTextX = drawTextX,
+                drawTextY = drawTextY,
+                fontAlpha = fontAlpha,
+                splitActive = splitActive,
+                colonAlpha = colonAlpha,
+                colonAdvanceWidth = colonAdvanceWidth,
+                textPath = textPath,
+                colonPath = colonPath,
+                minuteOnlyPath = minuteOnlyPath,
+                glassData = glassData,
+                textKey = text + LockscreenClockTiltRenderer.tiltKeySuffix(view),
+            )
+        } else {
+            val saveCount = canvas.save()
+            try {
+                if (!splitActive) {
+                    paint.alpha = (fontAlpha * 255f).roundToInt().coerceIn(0, 255)
+                    canvas.translate(drawTextX, drawTextY)
+                    canvas.drawPath(textPath, paint)
+                } else {
+                    canvas.translate(drawTextX, drawTextY)
+                    if (colonAlpha > 0f) {
+                        paint.alpha = (fontAlpha * colonAlpha * 255f).roundToInt().coerceIn(0, 255)
+                        canvas.drawPath(colonPath, paint)
+                    }
+                    paint.alpha = (fontAlpha * 255f).roundToInt().coerceIn(0, 255)
+                    canvas.translate(colonAdvanceWidth, 0f)
+                    canvas.drawPath(minuteOnlyPath, paint)
                 }
-                paint.alpha = (fontAlpha * 255f).roundToInt().coerceIn(0, 255)
-                canvas.translate(colonAdvanceWidth, 0f)
-                canvas.drawPath(minuteOnlyPath, paint)
+            } finally {
+                canvas.restoreToCount(saveCount)
             }
-        } finally {
-            canvas.restoreToCount(saveCount)
         }
+        LockscreenClockStrokeRenderer.updateFromCustomDraw(
+            view = view,
+            drawTextX = drawTextX,
+            drawTextY = drawTextY,
+            fontAlpha = fontAlpha,
+            splitActive = splitActive,
+            colonAlpha = colonAlpha,
+            colonAdvanceWidth = colonAdvanceWidth,
+            textPath = textPath,
+            colonPath = colonPath,
+            minuteOnlyPath = minuteOnlyPath,
+        )
         return true
     }
 
@@ -1566,6 +2011,7 @@ internal class LockscreenClockCustomHooks(
         contour: SubjectContourProfile,
         customFontAxes: FontVariableAxesInfo?,
         isCustomFont: Boolean,
+        tiltParams: ClockTilt3dParams?,
         applyVariationMethod: Method?,
         paintFirstInVariation: Boolean,
         simplifyPathMethod: Method?,
@@ -1866,7 +2312,9 @@ internal class LockscreenClockCustomHooks(
             }
         }
 
-        val needSimplify = isGlass && (isCustomFont || fontStyle == 23 || fontStyle == 24 || fontStyle == 25)
+        val isEmptyClip = isCanvasEmptyClipped(canvas)
+        val effectiveGlass = isGlass || (isEmptyClip && LockscreenClockLiquidGlassRenderer.enabled)
+        val needSimplify = effectiveGlass && (isCustomFont || tiltParams != null || fontStyle == 23 || fontStyle == 24 || fontStyle == 25)
         if (needSimplify && simplifyPathMethod != null) {
             invokeSimplifyPath(simplifyPathMethod, paintFirstInSimplify, paint, textPath)
             if (splitActive) {
@@ -1875,10 +2323,53 @@ internal class LockscreenClockCustomHooks(
             }
         }
 
+        var tiltBaseRect: RectF? = null
+        var tiltProjectedRect: RectF? = null
+        if (tiltParams != null) {
+            textPath.computeBounds(textBounds, true)
+            val clockRect = resolveClockRectForTilt(parentClock, drawTextX, drawTextY, textBounds, canvasW, canvasH)
+            LockscreenClockTiltRenderer.applyAndPrepareExtrusion(
+                view = view,
+                clockRect = clockRect,
+                canvasW = canvasW,
+                params = tiltParams,
+                drawTextX = drawTextX,
+                drawTextY = drawTextY,
+                fontAlpha = fontAlpha,
+                splitActive = splitActive,
+                colonAlpha = colonAlpha,
+                colonAdvanceWidth = colonAdvanceWidth,
+                textPath = textPath,
+                colonPath = colonPath,
+                minuteOnlyPath = minuteOnlyPath,
+                bodyColor = paint.color,
+                isGlass = effectiveGlass,
+                density = density,
+            )
+            tiltBaseRect = clockRect
+            tiltProjectedRect = LockscreenClockTiltRenderer.computeProjectedClockBounds(clockRect, canvasW, tiltParams, density)
+        }
+
         textPath.computeBounds(textBounds, true)
         findField(timeViewClass, "textTop")?.setInt(view, (textBounds.top + drawTextY).toInt())
 
-        if (isGlass && glassData != null) {
+        if (tiltParams != null && parentClock != null && tiltBaseRect != null && tiltProjectedRect != null) {
+            val inkBounds = RectF(textBounds).apply { offset(drawTextX, drawTextY) }
+            if (!inkBounds.isEmpty && inkBounds.width() > 2f && inkBounds.height() > 2f) {
+                tiltProjectedRect.top = min(tiltProjectedRect.top, inkBounds.top)
+                tiltProjectedRect.bottom = max(tiltProjectedRect.bottom, inkBounds.bottom)
+            }
+            LockscreenClockTiltRenderer.recordTiltedClockBounds(parentClock, tiltProjectedRect)
+            applyDateAndSignatureTiltAvoidance(parentClock, tiltBaseRect, tiltProjectedRect, postToHandler = true)
+        }
+
+        if (isEmptyClip) {
+            return true
+        }
+
+        LockscreenClockLiquidGlassRenderer.ensureSynced(view.context)
+        val useLiquidGlass = LockscreenClockLiquidGlassRenderer.isActiveForView(view, isGlass)
+        if (!useLiquidGlass && isGlass && glassData != null) {
             val clipRect = RectF(textBounds)
             clipRect.offset(drawTextX, drawTextY)
             invokeGlassClip(
@@ -1898,25 +2389,55 @@ internal class LockscreenClockCustomHooks(
             paint.strokeMiter = glassData[20]
         }
 
-        val saveCount = canvas.save()
-        try {
-            if (!splitActive) {
-                paint.alpha = (fontAlpha * 255f).roundToInt().coerceIn(0, 255)
-                canvas.translate(drawTextX, drawTextY)
-                canvas.drawPath(textPath, paint)
-            } else {
-                canvas.translate(drawTextX, drawTextY)
-                if (colonAlpha > 0f) {
-                    paint.alpha = (fontAlpha * colonAlpha * 255f).roundToInt().coerceIn(0, 255)
-                    canvas.drawPath(colonPath, paint)
+        if (useLiquidGlass) {
+            LockscreenClockLiquidGlassRenderer.drawFromCustomDraw(
+                view = view,
+                canvas = canvas,
+                drawTextX = drawTextX,
+                drawTextY = drawTextY,
+                fontAlpha = fontAlpha,
+                splitActive = splitActive,
+                colonAlpha = colonAlpha,
+                colonAdvanceWidth = colonAdvanceWidth,
+                textPath = textPath,
+                colonPath = colonPath,
+                minuteOnlyPath = minuteOnlyPath,
+                glassData = glassData,
+                textKey = text + LockscreenClockTiltRenderer.tiltKeySuffix(view),
+            )
+        } else {
+            val saveCount = canvas.save()
+            try {
+                if (!splitActive) {
+                    paint.alpha = (fontAlpha * 255f).roundToInt().coerceIn(0, 255)
+                    canvas.translate(drawTextX, drawTextY)
+                    canvas.drawPath(textPath, paint)
+                } else {
+                    canvas.translate(drawTextX, drawTextY)
+                    if (colonAlpha > 0f) {
+                        paint.alpha = (fontAlpha * colonAlpha * 255f).roundToInt().coerceIn(0, 255)
+                        canvas.drawPath(colonPath, paint)
+                    }
+                    paint.alpha = (fontAlpha * 255f).roundToInt().coerceIn(0, 255)
+                    canvas.translate(colonAdvanceWidth, 0f)
+                    canvas.drawPath(minuteOnlyPath, paint)
                 }
-                paint.alpha = (fontAlpha * 255f).roundToInt().coerceIn(0, 255)
-                canvas.translate(colonAdvanceWidth, 0f)
-                canvas.drawPath(minuteOnlyPath, paint)
+            } finally {
+                canvas.restoreToCount(saveCount)
             }
-        } finally {
-            canvas.restoreToCount(saveCount)
         }
+        LockscreenClockStrokeRenderer.updateFromCustomDraw(
+            view = view,
+            drawTextX = drawTextX,
+            drawTextY = drawTextY,
+            fontAlpha = fontAlpha,
+            splitActive = splitActive,
+            colonAlpha = colonAlpha,
+            colonAdvanceWidth = colonAdvanceWidth,
+            textPath = textPath,
+            colonPath = colonPath,
+            minuteOnlyPath = minuteOnlyPath,
+        )
         return true
     }
 
@@ -1973,9 +2494,12 @@ internal class LockscreenClockCustomHooks(
                                 findField(interactorClass, "context")?.get(interactor) as? Context
                             }.getOrNull()
                             val result = chain.proceed()
-                            if (readLockscreenClockAvoidanceEnabled(ctx, preferences)) {
+                            if (isClockAvoidanceModuleEnabled(preferences) &&
+                                ctx != null &&
+                                isSystemUiCurrentWallpaperAvoidanceEnabled(ctx)
+                            ) {
                                 suppressSystemUiDepthForeground(interactor)
-                                if (ctx != null) scheduleSystemUiContourReload(ctx, force = false)
+                                scheduleSystemUiContourReload(ctx, force = false)
                             }
                             result
                         }
@@ -2004,9 +2528,12 @@ internal class LockscreenClockCustomHooks(
                                 val ctx = runCatching {
                                     findField(interactor.javaClass, "context")?.get(interactor) as? Context
                                 }.getOrNull()
-                                if (readLockscreenClockAvoidanceEnabled(ctx, preferences)) {
+                                if (isClockAvoidanceModuleEnabled(preferences) &&
+                                    ctx != null &&
+                                    isSystemUiCurrentWallpaperAvoidanceEnabled(ctx)
+                                ) {
                                     suppressSystemUiDepthForeground(interactor)
-                                    if (ctx != null) scheduleSystemUiContourReload(ctx, force = false)
+                                    scheduleSystemUiContourReload(ctx, force = false)
                                 }
                             }
                             result
@@ -2060,12 +2587,15 @@ internal class LockscreenClockCustomHooks(
         if (sysUiObserverRegistered) return
         sysUiObserverRegistered = true
         val appContext = context.applicationContext ?: context
+        sysUiContextRef = WeakReference(appContext)
         runCatching {
             val observer = object : ContentObserver(mainHandler) {
                 override fun onChange(selfChange: Boolean) {
-                    val enabled = readLockscreenClockAvoidanceEnabled(appContext, preferences)
+                    cachedTemplateJson = null
+                    val avoidActive = isClockAvoidanceModuleEnabled(preferences) &&
+                        isSystemUiCurrentWallpaperAvoidanceEnabled(appContext)
                     val interactor = sysUiDepthInteractorRef?.get()
-                    if (enabled) {
+                    if (avoidActive) {
                         interactor?.let(::suppressSystemUiDepthForeground)
                         scheduleSystemUiContourReload(appContext, force = true)
                     } else {
@@ -2075,11 +2605,6 @@ internal class LockscreenClockCustomHooks(
                 }
             }
             val cr = appContext.contentResolver
-            cr.registerContentObserver(
-                Settings.System.getUriFor(KEY_LOCKSCREEN_CLOCK_AVOIDANCE_SYSTEM),
-                false,
-                observer,
-            )
             cr.registerContentObserver(
                 Settings.System.getUriFor(KEY_LOCKSCREEN_CLOCK_HORIZONTAL_ENABLED_SYSTEM),
                 false,
@@ -2178,7 +2703,10 @@ internal class LockscreenClockCustomHooks(
     }
 
     // =========================================================================
-    // 5. AOD Font Tab Switch Injection (Clock Avoidance + Horizontal Move)
+    // 5. AOD & ThemeManager Font Tab Switch Injection
+    //    - Clock Avoidance (gated by module switch, state stored per-wallpaper)
+    //    - 3D Tilted Clock + sliders (gated by module switch, state stored per-wallpaper)
+    //    - Unlock Horizontal Clock Move
     // =========================================================================
 
     private fun installAodFontTabSwitchHooks(
@@ -2201,18 +2729,65 @@ internal class LockscreenClockCustomHooks(
                     val target = chain.getArg(0)?.toString().orEmpty()
                     if (target == "SECONDARY_PART") {
                         filterView.findViewWithTag<View>(INJECTED_AVOID_ROW_TAG)?.visibility = View.GONE
+                        filterView.findViewWithTag<View>(INJECTED_TILT_ROW_TAG)?.visibility = View.GONE
+                        filterView.findViewWithTag<View>(INJECTED_TILT_SLIDERS_TAG)?.visibility = View.GONE
                         filterView.findViewWithTag<View>(INJECTED_HORIZONTAL_ROW_TAG)?.visibility = View.GONE
                         return@intercept result
                     }
-                    injectOrUpdateSwitchRow(
-                        filterView = filterView,
-                        classLoader = classLoader,
-                        rowTag = INJECTED_AVOID_ROW_TAG,
-                        label = localizedClockAvoidanceLabel(),
-                        checked = readLockscreenClockAvoidanceEnabled(filterView.context, preferences),
-                        registry = aodAvoidSwitches,
-                        onToggle = { enabled -> onAodClockAvoidanceToggled(filterView, enabled) },
-                    )
+
+                    val wpExtraFlag = readEditorExtraFlag(filterView)
+                    val avoidModuleOn = isClockAvoidanceModuleEnabled(preferences)
+                    val avoidChecked = LockscreenClockExtraFlags.isAvoidanceEnabled(wpExtraFlag)
+                    val tiltModuleOn = isClockTilt3dModuleEnabled(preferences)
+                    val tiltChecked = LockscreenClockExtraFlags.isTilt3dEnabled(wpExtraFlag)
+                    val tiltParams = LockscreenClockExtraFlags.readTiltParams(wpExtraFlag)
+
+                    val container = findField(filterView.javaClass, "fontFilterContainer")?.get(filterView) as? LinearLayout
+                        ?: return@intercept result
+
+                    // Row 1: Clock Avoidance (only visible when module switch is ON)
+                    if (avoidModuleOn) {
+                        injectOrUpdateSwitchRow(
+                            filterView = filterView,
+                            classLoader = classLoader,
+                            rowTag = INJECTED_AVOID_ROW_TAG,
+                            label = localizedClockAvoidanceLabel(),
+                            checked = avoidChecked,
+                            registry = aodAvoidSwitches,
+                            insertAfterTag = null,
+                            onToggle = { enabled -> onAodClockAvoidanceToggled(filterView, enabled) },
+                        )
+                    } else {
+                        container.findViewWithTag<View>(INJECTED_AVOID_ROW_TAG)?.visibility = View.GONE
+                    }
+
+                    // Row 2: 3D Tilted Clock + collapsible sliders (directly below Clock Avoidance)
+                    if (tiltModuleOn) {
+                        val tiltRow = injectOrUpdateSwitchRow(
+                            filterView = filterView,
+                            classLoader = classLoader,
+                            rowTag = INJECTED_TILT_ROW_TAG,
+                            label = localizedTilt3dLabel(),
+                            checked = tiltChecked,
+                            registry = aodTiltSwitches,
+                            insertAfterTag = INJECTED_AVOID_ROW_TAG,
+                            onToggle = { enabled -> onAodTilt3dToggled(filterView, container, enabled) },
+                        )
+                        if (tiltRow != null) {
+                            injectOrUpdateTiltSliders(
+                                filterView = filterView,
+                                container = container,
+                                anchorRow = tiltRow,
+                                visible = tiltChecked,
+                                params = tiltParams,
+                            )
+                        }
+                    } else {
+                        container.findViewWithTag<View>(INJECTED_TILT_ROW_TAG)?.visibility = View.GONE
+                        container.findViewWithTag<View>(INJECTED_TILT_SLIDERS_TAG)?.visibility = View.GONE
+                    }
+
+                    // Row 3: Unlock Horizontal Clock Move
                     injectOrUpdateSwitchRow(
                         filterView = filterView,
                         classLoader = classLoader,
@@ -2220,10 +2795,12 @@ internal class LockscreenClockCustomHooks(
                         label = localizedHorizontalMoveLabel(),
                         checked = readLockscreenClockHorizontalEnabled(filterView.context, preferences),
                         registry = aodHorizontalSwitches,
+                        insertAfterTag = INJECTED_TILT_SLIDERS_TAG,
                         onToggle = { enabled -> onAodHorizontalMoveToggled(filterView, enabled) },
                     )
-                    // If Clock Avoidance is already active when Font Tab opens, enforce Depth OFF immediately
-                    if (readLockscreenClockAvoidanceEnabled(filterView.context, preferences)) {
+
+                    // If Clock Avoidance is active for this wallpaper, enforce Depth OFF immediately
+                    if (avoidModuleOn && avoidChecked) {
                         disableEditorDepthFromViewModel(filterView)
                     }
                     result
@@ -2240,11 +2817,12 @@ internal class LockscreenClockCustomHooks(
         label: String,
         checked: Boolean,
         registry: MutableMap<View, CompoundButton>,
+        insertAfterTag: String?,
         onToggle: (Boolean) -> Unit,
-    ) {
-        runCatching {
+    ): View? {
+        return runCatching {
             val container = findField(filterView.javaClass, "fontFilterContainer")?.get(filterView) as? LinearLayout
-                ?: return
+                ?: return null
             val existingRow = container.findViewWithTag<View>(rowTag)
             if (existingRow != null) {
                 existingRow.visibility = View.VISIBLE
@@ -2256,7 +2834,7 @@ internal class LockscreenClockCustomHooks(
                         aodSuppressSwitchCallback = false
                     }
                 }
-                return
+                return existingRow
             }
 
             val context = filterView.context
@@ -2334,15 +2912,339 @@ internal class LockscreenClockCustomHooks(
             row.addView(switchWidget)
             row.setOnClickListener { switchWidget.performClick() }
 
-            container.addView(row)
+            val insertIdx = resolveRowInsertIndex(container, rowTag, insertAfterTag)
+            if (insertIdx in 0..container.childCount) {
+                container.addView(row, insertIdx)
+            } else {
+                container.addView(row)
+            }
             registry[row] = switchWidget
+            row
         }.onFailure { err ->
             HookModuleLogger.log(module, Log.WARN, logTag, "Failed injecting switch row ($rowTag)", err)
+        }.getOrNull()
+    }
+
+    private fun resolveRowInsertIndex(
+        container: LinearLayout,
+        rowTag: String,
+        insertAfterTag: String?,
+    ): Int {
+        if (insertAfterTag != null) {
+            container.findViewWithTag<View>(insertAfterTag)?.let { prev ->
+                val idx = container.indexOfChild(prev)
+                if (idx >= 0) return idx + 1
+            }
+        }
+        if (rowTag == INJECTED_AVOID_ROW_TAG) {
+            val next = container.findViewWithTag<View>(INJECTED_TILT_ROW_TAG)
+                ?: container.findViewWithTag<View>(INJECTED_HORIZONTAL_ROW_TAG)
+            if (next != null) {
+                val idx = container.indexOfChild(next)
+                if (idx >= 0) return idx
+            }
+        } else if (rowTag == INJECTED_TILT_ROW_TAG) {
+            container.findViewWithTag<View>(INJECTED_HORIZONTAL_ROW_TAG)?.let { next ->
+                val idx = container.indexOfChild(next)
+                if (idx >= 0) return idx
+            }
+        }
+        return container.childCount
+    }
+
+    private class TiltSliderViews(
+        val slopeTitle: TextView?,
+        val slopeBar: SeekBar,
+        val yawTitle: TextView?,
+        val yawBar: SeekBar,
+        val depthTitle: TextView?,
+        val depthBar: SeekBar,
+    )
+
+    private val tiltSliderViewsMap = Collections.synchronizedMap(WeakHashMap<View, TiltSliderViews>())
+
+    private fun injectOrUpdateTiltSliders(
+        filterView: ViewGroup,
+        container: LinearLayout,
+        anchorRow: View,
+        visible: Boolean,
+        params: ClockTilt3dParams,
+    ) {
+        runCatching {
+            val existing = container.findViewWithTag<View>(INJECTED_TILT_SLIDERS_TAG)
+            val existingViews = existing?.let { tiltSliderViewsMap[it] }
+            if (existing != null && existingViews != null) {
+                existing.visibility = if (visible) View.VISIBLE else View.GONE
+                syncTiltSliderViews(existingViews, params)
+                return
+            }
+            existing?.let { container.removeView(it) }
+
+            val context = filterView.context
+            val transparencySlider = findField(filterView.javaClass, "transparencySlider")?.get(filterView) as? View
+            val transparencySeekBar = findField(filterView.javaClass, "seekBar")?.get(filterView) as? SeekBar
+
+            val group = LinearLayout(context).apply {
+                tag = INJECTED_TILT_SLIDERS_TAG
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                )
+                visibility = if (visible) View.VISIBLE else View.GONE
+            }
+
+            fun makeSlider(
+                maxValue: Int,
+                initialValue: Int,
+                onChanged: (Int) -> Unit,
+            ): Pair<TextView?, SeekBar>? {
+                val cloned = if (transparencySlider != null) {
+                    cloneTransparencySliderFromXml(context, transparencySlider, transparencySeekBar)
+                        ?: buildFallbackTiltSlider(context, transparencySlider, transparencySeekBar)
+                } else {
+                    buildMinimalTiltSlider(context)
+                } ?: return null
+                val (sliderBox, titleView, seekBar) = cloned
+                sliderBox.setOnClickListener {}
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    seekBar.min = 0
+                }
+                seekBar.max = maxValue
+                seekBar.progress = initialValue.coerceIn(0, maxValue)
+                seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                        if (!fromUser) return
+                        onChanged(progress.coerceIn(0, maxValue))
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                })
+                group.addView(sliderBox)
+                return titleView to seekBar
+            }
+
+            val slopePair = makeSlider(ClockTilt3dParams.MAX_SLOPE_INDEX, params.slopeIndex) { progress ->
+                val curFlag = readEditorExtraFlag(filterView)
+                val nextParams = LockscreenClockExtraFlags.readTiltParams(curFlag).copy(slopeIndex = progress).normalized()
+                writeEditorExtraFlag(filterView, LockscreenClockExtraFlags.withTiltParams(curFlag, nextParams))
+                tiltSliderViewsMap[group]?.let { syncTiltSliderViews(it, nextParams) }
+                invalidateTrackedTimeViews(activeAodTimeViews)
+            } ?: return
+
+            val yawPair = makeSlider(ClockTilt3dParams.MAX_YAW_INDEX, params.yawIndex) { progress ->
+                val curFlag = readEditorExtraFlag(filterView)
+                val nextParams = LockscreenClockExtraFlags.readTiltParams(curFlag).copy(yawIndex = progress).normalized()
+                writeEditorExtraFlag(filterView, LockscreenClockExtraFlags.withTiltParams(curFlag, nextParams))
+                tiltSliderViewsMap[group]?.let { syncTiltSliderViews(it, nextParams) }
+                invalidateTrackedTimeViews(activeAodTimeViews)
+            } ?: return
+
+            val depthPair = makeSlider(ClockTilt3dParams.MAX_DEPTH_INDEX, params.depthIndex) { progress ->
+                val curFlag = readEditorExtraFlag(filterView)
+                val nextParams = LockscreenClockExtraFlags.readTiltParams(curFlag).copy(depthIndex = progress).normalized()
+                writeEditorExtraFlag(filterView, LockscreenClockExtraFlags.withTiltParams(curFlag, nextParams))
+                tiltSliderViewsMap[group]?.let { syncTiltSliderViews(it, nextParams) }
+                invalidateTrackedTimeViews(activeAodTimeViews)
+            } ?: return
+
+            val views = TiltSliderViews(
+                slopeTitle = slopePair.first,
+                slopeBar = slopePair.second,
+                yawTitle = yawPair.first,
+                yawBar = yawPair.second,
+                depthTitle = depthPair.first,
+                depthBar = depthPair.second,
+            )
+            syncTiltSliderViews(views, params)
+            tiltSliderViewsMap[group] = views
+
+            val anchorIdx = container.indexOfChild(anchorRow)
+            if (anchorIdx >= 0) {
+                container.addView(group, anchorIdx + 1)
+            } else {
+                container.addView(group)
+            }
+        }.onFailure { err ->
+            HookModuleLogger.log(module, Log.WARN, logTag, "Failed injecting 3D tilt sliders", err)
         }
     }
 
+    private fun syncTiltSliderViews(views: TiltSliderViews, params: ClockTilt3dParams) {
+        val slopeDeg = params.slopeDeg.roundToInt()
+        val slopeSign = if (slopeDeg > 0) "+" else ""
+        val slopeLabel = "${localizedTiltSlopeLabel()}  $slopeSign${slopeDeg}°"
+        views.slopeTitle?.text = slopeLabel
+        views.slopeBar.contentDescription = slopeLabel
+        if (views.slopeBar.progress != params.slopeIndex) {
+            views.slopeBar.progress = params.slopeIndex
+        }
+
+        val yawDeg = params.yawDeg
+        val yawStr = if (abs(yawDeg - yawDeg.roundToInt()) < 0.05f) {
+            val yi = yawDeg.roundToInt()
+            "${if (yi > 0) "+" else ""}${yi}°"
+        } else {
+            String.format(Locale.US, "%+.1f°", yawDeg)
+        }
+        val yawLabel = "${localizedTiltYawLabel()}  $yawStr"
+        views.yawTitle?.text = yawLabel
+        views.yawBar.contentDescription = yawLabel
+        if (views.yawBar.progress != params.yawIndex) {
+            views.yawBar.progress = params.yawIndex
+        }
+
+        val depthLabel = "${localizedTiltDepthLabel()}  ${params.depthPercent}%"
+        views.depthTitle?.text = depthLabel
+        views.depthBar.contentDescription = depthLabel
+        if (views.depthBar.progress != params.depthIndex) {
+            views.depthBar.progress = params.depthIndex
+        }
+    }
+
+    private fun cloneTransparencySliderFromXml(
+        context: Context,
+        transparencySlider: View,
+        transparencySeekBar: SeekBar?,
+    ): Triple<View, TextView?, SeekBar>? = runCatching {
+        if (transparencySlider.id == View.NO_ID) return null
+        val res = context.resources
+        val pkg = res.getResourcePackageName(transparencySlider.id)
+        val layoutId = res.getIdentifier("kg_font_filter_view", "layout", pkg)
+        if (layoutId == 0) return null
+        val tempRoot = FrameLayout(context)
+        LayoutInflater.from(context).inflate(layoutId, tempRoot, true)
+        val clonedContainer = tempRoot.findViewById<ViewGroup>(transparencySlider.id) ?: return null
+        val clonedSeekBar = transparencySeekBar?.id?.takeIf { it != View.NO_ID }
+            ?.let { clonedContainer.findViewById<SeekBar>(it) }
+            ?: findFirstSeekBar(clonedContainer)
+            ?: return null
+        val clonedTitle = findFirstTextView(clonedContainer)
+        (clonedContainer.parent as? ViewGroup)?.removeView(clonedContainer)
+        clonedContainer.id = View.NO_ID
+        clonedTitle?.id = View.NO_ID
+        clonedSeekBar.id = View.NO_ID
+        clonedContainer.visibility = View.VISIBLE
+        Triple(clonedContainer as View, clonedTitle, clonedSeekBar)
+    }.getOrNull()
+
+    private fun buildFallbackTiltSlider(
+        context: Context,
+        transparencySlider: View,
+        transparencySeekBar: SeekBar?,
+    ): Triple<View, TextView?, SeekBar>? = runCatching {
+        val srcContainer = transparencySlider as? ViewGroup
+        val srcTitle = srcContainer?.let(::findFirstTextView)
+        val res = context.resources
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val srcLp = transparencySlider.layoutParams as? LinearLayout.LayoutParams
+            layoutParams = if (srcLp != null) {
+                LinearLayout.LayoutParams(srcLp)
+            } else {
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    topMargin = TypedValue.applyDimension(
+                        TypedValue.COMPLEX_UNIT_DIP, 12f, res.displayMetrics,
+                    ).toInt()
+                }
+            }
+            setPaddingRelative(
+                transparencySlider.paddingStart,
+                transparencySlider.paddingTop,
+                transparencySlider.paddingEnd,
+                transparencySlider.paddingBottom,
+            )
+        }
+        val titleView = TextView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            if (srcTitle != null) {
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, srcTitle.textSize)
+                setTextColor(srcTitle.textColors)
+                typeface = srcTitle.typeface
+                gravity = srcTitle.gravity
+                setPaddingRelative(
+                    srcTitle.paddingStart,
+                    srcTitle.paddingTop,
+                    srcTitle.paddingEnd,
+                    srcTitle.paddingBottom,
+                )
+            }
+        }
+        container.addView(titleView)
+        val seekBar = SeekBar(context).apply {
+            layoutParams = (transparencySeekBar?.layoutParams as? LinearLayout.LayoutParams)
+                ?.let { LinearLayout.LayoutParams(it) }
+                ?: LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                )
+        }
+        container.addView(seekBar)
+        Triple(container as View, titleView, seekBar)
+    }.getOrNull()
+
+    private fun buildMinimalTiltSlider(context: Context): Triple<View, TextView?, SeekBar> {
+        val dm = context.resources.displayMetrics
+        val h = (24f * dm.density).roundToInt()
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = (12f * dm.density).roundToInt()
+                marginStart = h
+                marginEnd = h
+            }
+        }
+        val titleView = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val seekBar = SeekBar(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        container.addView(titleView)
+        container.addView(seekBar)
+        return Triple(container, titleView, seekBar)
+    }
+
+    private fun findFirstSeekBar(view: View): SeekBar? {
+        if (view is SeekBar) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                findFirstSeekBar(view.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun findFirstTextView(view: View): TextView? {
+        if (view is TextView) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                findFirstTextView(view.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+
     private fun onAodClockAvoidanceToggled(filterView: View, enabled: Boolean) {
-        writeLockscreenClockAvoidanceSystem(filterView.context, enabled)
+        val curFlag = readEditorExtraFlag(filterView)
+        val nextFlag = LockscreenClockExtraFlags.withAvoidance(curFlag, enabled)
+        writeEditorExtraFlag(filterView, nextFlag)
         if (enabled) {
             disableEditorDepthFromViewModel(filterView)
             hideEditorHierarchyLayer()
@@ -2350,6 +3252,48 @@ internal class LockscreenClockCustomHooks(
         aodCachedContourKey = 0L
         invalidateTrackedTimeViews(activeAodTimeViews)
     }
+
+    private fun onAodTilt3dToggled(filterView: View, container: LinearLayout, enabled: Boolean) {
+        val curFlag = readEditorExtraFlag(filterView)
+        var nextFlag = LockscreenClockExtraFlags.withTilt3d(curFlag, enabled)
+        if (enabled && !LockscreenClockExtraFlags.hasCustomTiltParams(curFlag)) {
+            val estimatedSlope = estimateInitialSlopeForActiveEditor()
+            val initialParams = if (estimatedSlope != null) {
+                val yawIdx = if (estimatedSlope < -4f) {
+                    ClockTilt3dParams.yawDegToIndex(-20f)
+                } else {
+                    ClockTilt3dParams.DEFAULT_YAW_INDEX
+                }
+                ClockTilt3dParams(
+                    yawIndex = yawIdx,
+                    slopeIndex = ClockTilt3dParams.slopeDegToIndex(estimatedSlope),
+                    depthIndex = ClockTilt3dParams.DEFAULT_DEPTH_INDEX,
+                ).normalized()
+            } else {
+                ClockTilt3dParams()
+            }
+            nextFlag = LockscreenClockExtraFlags.withTiltParams(nextFlag, initialParams)
+        }
+        writeEditorExtraFlag(filterView, nextFlag)
+        val sliderGroup = container.findViewWithTag<View>(INJECTED_TILT_SLIDERS_TAG)
+        if (sliderGroup != null) {
+            sliderGroup.visibility = if (enabled) View.VISIBLE else View.GONE
+            if (enabled) {
+                tiltSliderViewsMap[sliderGroup]?.let {
+                    syncTiltSliderViews(it, LockscreenClockExtraFlags.readTiltParams(nextFlag))
+                }
+            }
+        }
+        invalidateTrackedTimeViews(activeAodTimeViews)
+    }
+
+    private fun estimateInitialSlopeForActiveEditor(): Float? = runCatching {
+        val contour = synchronized(activeAodTimeViews) {
+            activeAodTimeViews.firstOrNull { isInsideEffectsTemplateEditor(it) }
+        }?.let(::resolveEditorContour) ?: aodCachedContour ?: return null
+        if (!contour.hasValidSubject) return null
+        contour.estimateTiltSlopeDeg()
+    }.getOrNull()
 
     private fun onAodHorizontalMoveToggled(filterView: View, enabled: Boolean) {
         writeLockscreenClockHorizontalEnabledSystem(filterView.context, enabled)
@@ -2414,6 +3358,45 @@ internal class LockscreenClockCustomHooks(
     // 6. AOD Depth Conflict Handling & crop_subject Preservation
     // =========================================================================
 
+    private fun installEditorTrackingHooks(
+        classLoader: ClassLoader,
+        preferences: SharedPreferences,
+        scope: String,
+    ) {
+        // Track active EffectsTemplateView in both AOD and ThemeManager editors
+        runCatching {
+            val effectsClass = classLoader.loadClass("com.miui.keyguard.editor.edit.base.EffectsTemplateView")
+            effectsClass.declaredMethods
+                .filter { it.name in setOf("initTemplateBean", "initHierarchyButton", "onLayout") }
+                .forEachIndexed { idx, method ->
+                    method.isAccessible = true
+                    module.hookDeoptimized(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("aod-clock-avoid-effects-track:$scope:${method.name}:$idx")
+                        .intercept { chain ->
+                            val view = chain.thisObject as? View
+                            if (view != null) {
+                                aodActiveEditorRef = WeakReference(view)
+                            }
+                            val result = chain.proceed()
+                            if (method.name == "initHierarchyButton" && view != null &&
+                                isClockAvoidanceModuleEnabled(preferences) &&
+                                LockscreenClockExtraFlags.isAvoidanceEnabled(readEditorExtraFlag(view))
+                            ) {
+                                mainHandler.post {
+                                    disableEditorDepthFromViewModel(view)
+                                    hideEditorHierarchyLayer()
+                                    invalidateTrackedTimeViews(activeAodTimeViews)
+                                }
+                            }
+                            result
+                        }
+                }
+        }.onFailure { err ->
+            HookModuleLogger.log(module, Log.DEBUG, logTag, "EffectsTemplateView tracking hook skipped ($scope)", err)
+        }
+    }
+
     private fun installAodDepthConflictAndApplyHooks(
         classLoader: ClassLoader,
         preferences: SharedPreferences,
@@ -2457,37 +3440,9 @@ internal class LockscreenClockCustomHooks(
             HookModuleLogger.log(module, Log.DEBUG, logTag, "AOD HierarchyImageView hook skipped", err)
         }
 
-        // 2. Track active EffectsTemplateView & enforce Depth OFF on editor open when Clock Avoidance is ON
+        // 2. Enforce Depth OFF when editor updates hierarchy button while Clock Avoidance is ON for this wallpaper
         runCatching {
             val effectsClass = classLoader.loadClass("com.miui.keyguard.editor.edit.base.EffectsTemplateView")
-            effectsClass.declaredMethods
-                .filter { it.name in setOf("initTemplateBean", "initHierarchyButton", "onLayout") }
-                .forEachIndexed { idx, method ->
-                    method.isAccessible = true
-                    module.hookDeoptimized(method)
-                        .setExceptionMode(ExceptionMode.PROTECTIVE)
-                        .setId("aod-clock-avoid-effects-track:${method.name}:$idx")
-                        .intercept { chain ->
-                            val view = chain.thisObject as? View
-                            if (view != null) {
-                                aodActiveEditorRef = WeakReference(view)
-                            }
-                            val result = chain.proceed()
-                            if (method.name == "initHierarchyButton" && view != null &&
-                                readLockscreenClockAvoidanceEnabled(view.context, preferences)
-                            ) {
-                                mainHandler.post {
-                                    disableEditorDepthFromViewModel(view)
-                                    hideEditorHierarchyLayer()
-                                    invalidateTrackedTimeViews(activeAodTimeViews)
-                                }
-                            }
-                            result
-                        }
-                }
-
-            // Intercept updateHierarchyButton(int) so if editor initializes Depth ON while Clock Avoidance is ON,
-            // we turn Depth OFF cleanly (making the blue Depth button turn grey and hiding foreground occlusion!)
             effectsClass.declaredMethods
                 .firstOrNull { it.name == "updateHierarchyButton" && it.parameterCount == 1 && it.parameterTypes[0] == Int::class.javaPrimitiveType }
                 ?.apply { isAccessible = true }
@@ -2501,10 +3456,13 @@ internal class LockscreenClockCustomHooks(
                             val result = chain.proceed()
                             if (!aodAutoDisablingDepth && view != null &&
                                 (status == 1 || status == 3 || status == 5) &&
-                                readLockscreenClockAvoidanceEnabled(view.context, preferences)
+                                isClockAvoidanceModuleEnabled(preferences) &&
+                                LockscreenClockExtraFlags.isAvoidanceEnabled(readEditorExtraFlag(view))
                             ) {
                                 mainHandler.post {
-                                    if (readLockscreenClockAvoidanceEnabled(view.context, preferences)) {
+                                    if (isClockAvoidanceModuleEnabled(preferences) &&
+                                        LockscreenClockExtraFlags.isAvoidanceEnabled(readEditorExtraFlag(view))
+                                    ) {
                                         disableEditorDepthFromViewModel(view)
                                         hideEditorHierarchyLayer()
                                     }
@@ -2514,11 +3472,11 @@ internal class LockscreenClockCustomHooks(
                         }
                 }
         }.onFailure { err ->
-            HookModuleLogger.log(module, Log.DEBUG, logTag, "AOD EffectsTemplateView tracking hook skipped", err)
+            HookModuleLogger.log(module, Log.DEBUG, logTag, "AOD EffectsTemplateView depth enforce hook skipped", err)
         }
 
         // 3. Bidirectional mutual exclusion: when user explicitly taps Depth ON (status 1 or 5, onlySet=false),
-        //    automatically turn Clock Avoidance OFF!
+        //    automatically turn Clock Avoidance OFF for THIS wallpaper only!
         runCatching {
             val vmClass = classLoader.loadClass("com.miui.keyguard.editor.viewmodel.EditFragmentViewModel")
             vmClass.declaredMethods
@@ -2532,11 +3490,14 @@ internal class LockscreenClockCustomHooks(
                             val newStatus = chain.getArg(0) as? Int ?: 0
                             val onlySet = if (chain.args.size >= 2) (chain.getArg(1) as? Boolean ?: false) else false
                             if (!aodAutoDisablingDepth && !onlySet && (newStatus == 1 || newStatus == 5)) {
-                                val ctx = aodActiveEditorRef?.get()?.context
-                                if (ctx != null && readLockscreenClockAvoidanceEnabled(ctx, preferences)) {
-                                    writeLockscreenClockAvoidanceSystem(ctx, false)
-                                    syncAodAvoidSwitches(false)
-                                    invalidateTrackedTimeViews(activeAodTimeViews)
+                                val editor = aodActiveEditorRef?.get()
+                                if (editor != null && isClockAvoidanceModuleEnabled(preferences)) {
+                                    val curFlag = readEditorExtraFlag(editor)
+                                    if (LockscreenClockExtraFlags.isAvoidanceEnabled(curFlag)) {
+                                        writeEditorExtraFlag(editor, LockscreenClockExtraFlags.withAvoidance(curFlag, false))
+                                        syncAodAvoidSwitches(false)
+                                        invalidateTrackedTimeViews(activeAodTimeViews)
+                                    }
                                 }
                             }
                             chain.proceed()
@@ -2546,7 +3507,8 @@ internal class LockscreenClockCustomHooks(
             HookModuleLogger.log(module, Log.DEBUG, logTag, "AOD ViewModel mutual exclusion hook skipped", err)
         }
 
-        // 4. Preserve crop_subject export in TemplateApiImpl when Clock Avoidance is ON (even with Depth OFF / magicType == 0)
+        // 4. Preserve crop_subject export in TemplateApiImpl ONLY when Clock Avoidance module is ON
+        //    AND this specific template has EXTRA_FLAG_AVOIDANCE set.
         runCatching {
             val apiClass = classLoader.loadClass("com.miui.keyguard.editor.data.template.TemplateApiImpl")
             val cropLambda = apiClass.declaredMethods.firstOrNull { method ->
@@ -2566,11 +3528,12 @@ internal class LockscreenClockCustomHooks(
                     .intercept { chain ->
                         val posInfo = chain.getArg(0)
                         val wpInfo = chain.getArg(1)
-                        val api = chain.getArg(2)
                         val bmp = chain.getArg(3) as? Bitmap
+                        val commonConfig = chain.getArg(4)
                         val objectRef = chain.getArg(6)
-                        val ctx = runCatching { findField(api.javaClass, "context")?.get(api) as? Context }.getOrNull()
-                        val avoidOn = readLockscreenClockAvoidanceEnabled(ctx, preferences)
+                        val templateFlag = readExtraFlagFromCommonConfig(commonConfig) ?: 0
+                        val avoidOn = isClockAvoidanceModuleEnabled(preferences) &&
+                            LockscreenClockExtraFlags.isAvoidanceEnabled(templateFlag)
                         if (!avoidOn || posInfo == null || wpInfo == null || bmp == null || bmp.isRecycled) {
                             return@intercept chain.proceed()
                         }
@@ -2876,6 +3839,364 @@ internal class LockscreenClockCustomHooks(
 
     private fun dp(view: View, value: Float): Float = value * view.resources.displayMetrics.density
 
+    private fun isCanvasEmptyClipped(canvas: Canvas): Boolean {
+        val clip = Rect()
+        if (!canvas.getClipBounds(clip)) return true
+        return clip.isEmpty
+    }
+
+    private fun resolveClockRectForTilt(
+        parentClock: View?,
+        drawTextX: Float,
+        drawTextY: Float,
+        textBounds: RectF,
+        canvasW: Float,
+        canvasH: Float,
+    ): RectF {
+        val extraTx = parentClock?.translationX ?: 0f
+        if (parentClock != null) {
+            val rect = runCatching {
+                findField(parentClock.javaClass, "mClockViewRect")?.get(parentClock) as? Rect
+            }.getOrNull()
+            if (rect != null && rect.width() > 20 && rect.height() > 20) {
+                return RectF(
+                    rect.left + extraTx,
+                    rect.top.toFloat(),
+                    rect.right + extraTx,
+                    rect.bottom.toFloat(),
+                )
+            }
+        }
+        if (!textBounds.isEmpty && textBounds.width() > 10f && textBounds.height() > 10f) {
+            return RectF(textBounds).apply { offset(drawTextX + extraTx, drawTextY) }
+        }
+        return RectF(canvasW * 0.1f, canvasH * 0.15f, canvasW * 0.9f, canvasH * 0.45f)
+    }
+
+    // --- Per-wallpaper extraFlag reflection helpers ---
+
+    private fun invokeNoArg(target: Any?, methodName: String): Any? {
+        if (target == null) return null
+        return runCatching {
+            findClockMethod(target.javaClass, methodName)?.invoke(target)
+        }.getOrNull()
+    }
+
+    private fun invokeGetExtraFlag(target: Any?): Int {
+        if (target == null) return 0
+        return runCatching {
+            findClockMethod(target.javaClass, "getExtraFlag")?.invoke(target) as? Int ?: 0
+        }.getOrDefault(0)
+    }
+
+    private fun invokeSetExtraFlag(target: Any?, flag: Int) {
+        if (target == null) return
+        runCatching {
+            findClockMethod(target.javaClass, "setExtraFlag", Int::class.javaPrimitiveType!!)
+                ?.invoke(target, flag)
+        }
+    }
+
+    private fun readExtraFlagFromTemplateConfig(templateConfig: Any?): Int? {
+        val clockInfo = invokeNoArg(templateConfig, "getClockInfo") ?: return null
+        return invokeGetExtraFlag(clockInfo)
+    }
+
+    private fun readExtraFlagFromCommonConfig(commonConfig: Any?): Int? {
+        val lockInfo = invokeNoArg(commonConfig, "getLockscreenInfo") ?: return null
+        return readExtraFlagFromTemplateConfig(lockInfo)
+    }
+
+    private fun applyExtraFlagToClockViewBeans(clockView: Any?, flag: Int) {
+        if (clockView == null) return
+        invokeNoArg(clockView, "getCurrentClockBean")?.let { invokeSetExtraFlag(it, flag) }
+        invokeNoArg(clockView, "getForeClockBean")?.let { invokeSetExtraFlag(it, flag) }
+        invokeNoArg(clockView, "getMiuiClockView")?.let { mv ->
+            invokeNoArg(mv, "getClockStyleInfo")?.let { info ->
+                clockStyleInfoExtraFlags[info] = flag
+            }
+        }
+        invokeNoArg(clockView, "getForeMiuiClockView")?.let { mv ->
+            invokeNoArg(mv, "getClockStyleInfo")?.let { info ->
+                clockStyleInfoExtraFlags[info] = flag
+            }
+        }
+    }
+
+    private fun readEditorExtraFlag(owner: View?): Int {
+        val editor = (owner?.let {
+            if (it.javaClass.name.endsWith("EffectsTemplateView")) it
+            else findAncestorByClassName(it, "com.miui.keyguard.editor.edit.base.EffectsTemplateView")
+        }) ?: aodActiveEditorRef?.get() ?: return 0
+
+        val clockLayer = invokeNoArg(editor, "getClockLayer")
+        val currentBean = invokeNoArg(clockLayer, "getCurrentClockBean")
+        if (currentBean != null) return invokeGetExtraFlag(currentBean)
+
+        val commonCfg = invokeNoArg(editor, "getTemplateConfig")
+        return readExtraFlagFromCommonConfig(commonCfg) ?: 0
+    }
+
+    private fun writeEditorExtraFlag(owner: View?, newFlag: Int) {
+        val editor = (owner?.let {
+            if (it.javaClass.name.endsWith("EffectsTemplateView")) it
+            else findAncestorByClassName(it, "com.miui.keyguard.editor.edit.base.EffectsTemplateView")
+        }) ?: aodActiveEditorRef?.get() ?: return
+
+        val clockLayer = invokeNoArg(editor, "getClockLayer")
+        applyExtraFlagToClockViewBeans(clockLayer, newFlag)
+
+        val commonCfg = invokeNoArg(editor, "getTemplateConfig")
+        val lockInfo = invokeNoArg(commonCfg, "getLockscreenInfo")
+        val clockInfo = invokeNoArg(lockInfo, "getClockInfo")
+        if (clockInfo != null) {
+            invokeSetExtraFlag(clockInfo, newFlag)
+        }
+
+        // Sync cached flag for every tracked TimeView inside this editor instance.
+        val views = synchronized(activeAodTimeViews) { activeAodTimeViews.toList() }
+        for (tv in views) {
+            val tvEditor = findAncestorByClassName(tv, "com.miui.keyguard.editor.edit.base.EffectsTemplateView")
+            if (tvEditor === editor) {
+                val allInOne = findAncestorByClassName(tv, "com.miui.clock.allInOne.AllInOneBase")
+                val info = allInOne?.let {
+                    runCatching { findField(it.javaClass, "mClockStyleInfo")?.get(it) }.getOrNull()
+                }
+                if (info != null) {
+                    clockStyleInfoExtraFlags[info] = newFlag
+                }
+            }
+        }
+
+        // Mark editor dirty so pressing Done/Apply persists ClockInfo.extraFlag.
+        invokeNoArg(editor, "markEdited")
+    }
+
+    private fun resolveTimeViewExtraFlag(view: View, isEditor: Boolean): Int {
+        if (isEditor) {
+            val editor = findAncestorByClassName(view, "com.miui.keyguard.editor.edit.base.EffectsTemplateView")
+            if (editor != null) {
+                return readEditorExtraFlag(editor)
+            }
+        }
+        val parentAllInOne = findAncestorByClassName(view, "com.miui.clock.allInOne.AllInOneBase")
+        val styleInfo = parentAllInOne?.let {
+            runCatching { findField(it.javaClass, "mClockStyleInfo")?.get(it) }.getOrNull()
+        }
+        if (styleInfo != null) {
+            clockStyleInfoExtraFlags[styleInfo]?.let { return it }
+        }
+        if (!isEditor) {
+            return readSystemUiTemplateExtraFlag(view.context)
+        }
+        return 0
+    }
+
+    private fun readSystemUiTemplateExtraFlag(context: Context): Int = runCatching {
+        val raw = Settings.Secure.getString(context.contentResolver, "constant_template_editor_info")
+        if (raw.isNullOrBlank()) return 0
+        if (raw == cachedTemplateJson) return cachedTemplateExtraFlag
+        val root = JSONObject(raw)
+        val lock = root.optJSONObject("lockscreenInfo") ?: root
+        val clockInfo = lock.optJSONObject("clockInfo")
+        val flag = clockInfo?.optInt("extraFlag", 0) ?: 0
+        cachedTemplateJson = raw
+        cachedTemplateExtraFlag = flag
+        flag
+    }.getOrDefault(0)
+
+    private fun isSystemUiCurrentWallpaperAvoidanceEnabled(context: Context): Boolean =
+        LockscreenClockExtraFlags.isAvoidanceEnabled(readSystemUiTemplateExtraFlag(context))
+
+    private fun resolveAllInOneTiltParams(
+        allInOne: View,
+        preferences: SharedPreferences,
+        isEditor: Boolean,
+    ): ClockTilt3dParams? {
+        if (!isClockTilt3dModuleEnabled(preferences)) return null
+        val inNotif = runCatching {
+            findField(allInOne.javaClass, "mInNotificationState")?.getBoolean(allInOne) ?: false
+        }.getOrDefault(false)
+        if (inNotif) return null
+        if (!isEditor) {
+            val styleInfo = runCatching {
+                findField(allInOne.javaClass, "mClockStyleInfo")?.get(allInOne)
+            }.getOrNull()
+            if (styleInfo != null) {
+                val displayType = runCatching {
+                    findField(styleInfo.javaClass, "displayType")?.getInt(styleInfo) ?: 0
+                }.getOrDefault(0)
+                val isAod = runCatching {
+                    val infoClass = allInOne.javaClass.classLoader!!.loadClass("com.miui.clock.module.ClockStyleInfo")
+                    infoClass.getMethod("isAODType", Int::class.javaPrimitiveType).invoke(null, displayType) as? Boolean
+                }.getOrDefault(false) == true
+                if (isAod) return null
+            }
+        }
+        val extraFlag = if (isEditor) {
+            val editor = findAncestorByClassName(allInOne, "com.miui.keyguard.editor.edit.base.EffectsTemplateView")
+            if (editor != null) readEditorExtraFlag(editor)
+            else {
+                val styleInfo = runCatching {
+                    findField(allInOne.javaClass, "mClockStyleInfo")?.get(allInOne)
+                }.getOrNull()
+                styleInfo?.let { clockStyleInfoExtraFlags[it] } ?: 0
+            }
+        } else {
+            val styleInfo = runCatching {
+                findField(allInOne.javaClass, "mClockStyleInfo")?.get(allInOne)
+            }.getOrNull()
+            styleInfo?.let { clockStyleInfoExtraFlags[it] } ?: readSystemUiTemplateExtraFlag(allInOne.context)
+        }
+        return if (LockscreenClockExtraFlags.isTilt3dEnabled(extraFlag)) {
+            LockscreenClockExtraFlags.readTiltParams(extraFlag)
+        } else null
+    }
+
+    private fun captureBaselineDateSigMargins(
+        allInOne: View,
+        rect: Rect,
+        forceContainerHeights: Boolean = false,
+    ) {
+        val dateView = runCatching { findField(allInOne.javaClass, "mTextArea")?.get(allInOne) as? View }.getOrNull()
+        val sigView = runCatching { findField(allInOne.javaClass, "mSignatureTextContainer")?.get(allInOne) as? View }.getOrNull()
+        val blurContainer = runCatching { findField(allInOne.javaClass, "mBlurBlendContainer")?.get(allInOne) as? View }.getOrNull()
+        val animContainer = runCatching { findField(allInOne.javaClass, "mAnimationContainer")?.get(allInOne) as? View }.getOrNull()
+        val dateTop = (dateView?.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin
+        val sigTop = (sigView?.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin
+        val existing = baseDateSigMargins[allInOne]
+        val keepExistingContainers = !forceContainerHeights && existing != null && existing.baseRect == rect
+        val blurH = if (keepExistingContainers) existing.blurContainerHeight else blurContainer?.layoutParams?.height
+        val animH = if (keepExistingContainers) existing.animContainerHeight else animContainer?.layoutParams?.height
+        baseDateSigMargins[allInOne] = BaseDateSigMargins(Rect(rect), dateTop, sigTop, blurH, animH)
+    }
+
+    private fun resolveStatusBarHeightPx(context: Context): Int = runCatching {
+        val res = context.resources
+        val id = res.getIdentifier("status_bar_height", "dimen", "android")
+        if (id != 0) res.getDimensionPixelSize(id) else (36f * res.displayMetrics.density).roundToInt()
+    }.getOrDefault((36f * context.resources.displayMetrics.density).roundToInt())
+
+    private fun applyDateAndSignatureTiltAvoidance(
+        allInOne: View,
+        baseRect: RectF,
+        projectedRect: RectF,
+        postToHandler: Boolean,
+    ) {
+        val baseline = baseDateSigMargins[allInOne] ?: run {
+            val r = Rect(
+                baseRect.left.roundToInt(),
+                baseRect.top.roundToInt(),
+                baseRect.right.roundToInt(),
+                baseRect.bottom.roundToInt(),
+            )
+            captureBaselineDateSigMargins(allInOne, r)
+            baseDateSigMargins[allInOne] ?: return
+        }
+
+        val density = allInOne.resources.displayMetrics.density
+        val deltaTop = (projectedRect.top - baseRect.top).coerceAtMost(0f)
+        val deltaBottom = (projectedRect.bottom - baseRect.bottom).coerceAtLeast(0f)
+        val extraTopPad = if (deltaTop < -1f) 6f * density else 0f
+        val extraBottomPad = if (deltaBottom > 1f) 6f * density else 0f
+        val statusBarH = resolveStatusBarHeightPx(allInOne.context)
+        val minSafeDateTop = (statusBarH + 14f * density).roundToInt()
+        val canvasH = allInOne.height.takeIf { it > 0 } ?: allInOne.resources.displayMetrics.heightPixels
+        val maxSafeSigTop = (canvasH - 110f * density).roundToInt().coerceAtLeast(minSafeDateTop)
+
+        val targetDateTop = baseline.dateTopMargin?.let { orig ->
+            min(orig, (orig + deltaTop - extraTopPad).roundToInt().coerceAtLeast(minSafeDateTop))
+        }
+        val targetSigTop = baseline.sigTopMargin?.let { orig ->
+            max(orig, (orig + deltaBottom + extraBottomPad).roundToInt().coerceAtMost(maxSafeSigTop))
+        }
+
+        val applyBlock = {
+            runCatching {
+                val dateView = findField(allInOne.javaClass, "mTextArea")?.get(allInOne) as? View
+                val dateLp = dateView?.layoutParams as? ViewGroup.MarginLayoutParams
+                if (dateView != null && dateLp != null && targetDateTop != null && abs(dateLp.topMargin - targetDateTop) >= 2) {
+                    dateLp.topMargin = targetDateTop
+                    dateView.requestLayout()
+                }
+                val sigView = findField(allInOne.javaClass, "mSignatureTextContainer")?.get(allInOne) as? View
+                val sigLp = sigView?.layoutParams as? ViewGroup.MarginLayoutParams
+                if (sigView != null && sigLp != null && targetSigTop != null && abs(sigLp.topMargin - targetSigTop) >= 2) {
+                    sigLp.topMargin = targetSigTop
+                    sigView.requestLayout()
+                }
+                val sigHeight = sigView?.height?.takeIf { it > 0 && sigView.visibility == View.VISIBLE } ?: 0
+                val bottomContentY = max(projectedRect.bottom, ((targetSigTop ?: 0) + sigHeight).toFloat())
+                val screenH = allInOne.height.takeIf { it > 0 } ?: allInOne.resources.displayMetrics.heightPixels
+                val neededContainerH = ceil(bottomContentY + 64f * density).toInt().coerceIn(1, screenH)
+                listOf("mBlurBlendContainer", "mAnimationContainer").forEach { fieldName ->
+                    val containerView = findField(allInOne.javaClass, fieldName)?.get(allInOne) as? View
+                    val lp = containerView?.layoutParams
+                    if (containerView != null && lp != null && lp.height > 0 && lp.height < neededContainerH) {
+                        lp.height = neededContainerH
+                        containerView.requestLayout()
+                    }
+                }
+            }
+        }
+
+        if (!postToHandler) {
+            applyBlock()
+        } else if (pendingDateSigUpdates.add(allInOne)) {
+            allInOne.post {
+                pendingDateSigUpdates.remove(allInOne)
+                applyBlock()
+            }
+        }
+    }
+
+    private fun restoreDateAndSignatureTiltAvoidance(allInOne: View) {
+        val baseline = baseDateSigMargins[allInOne] ?: return
+        val dateView = runCatching { findField(allInOne.javaClass, "mTextArea")?.get(allInOne) as? View }.getOrNull()
+        val sigView = runCatching { findField(allInOne.javaClass, "mSignatureTextContainer")?.get(allInOne) as? View }.getOrNull()
+        val blurContainer = runCatching { findField(allInOne.javaClass, "mBlurBlendContainer")?.get(allInOne) as? View }.getOrNull()
+        val animContainer = runCatching { findField(allInOne.javaClass, "mAnimationContainer")?.get(allInOne) as? View }.getOrNull()
+        val dateLp = dateView?.layoutParams as? ViewGroup.MarginLayoutParams
+        val sigLp = sigView?.layoutParams as? ViewGroup.MarginLayoutParams
+        val blurLp = blurContainer?.layoutParams
+        val animLp = animContainer?.layoutParams
+        val baseDateTop = baseline.dateTopMargin
+        val baseSigTop = baseline.sigTopMargin
+        val baseBlurH = baseline.blurContainerHeight
+        val baseAnimH = baseline.animContainerHeight
+        val needDate = dateView != null && dateLp != null && baseDateTop != null &&
+            abs(dateLp.topMargin - baseDateTop) >= 2
+        val needSig = sigView != null && sigLp != null && baseSigTop != null &&
+            abs(sigLp.topMargin - baseSigTop) >= 2
+        val needBlur = blurContainer != null && blurLp != null && baseBlurH != null && baseBlurH > 0 &&
+            blurLp.height > 0 && blurLp.height != baseBlurH
+        val needAnim = animContainer != null && animLp != null && baseAnimH != null && baseAnimH > 0 &&
+            animLp.height > 0 && animLp.height != baseAnimH
+        if (!needDate && !needSig && !needBlur && !needAnim) return
+        if (!pendingDateSigUpdates.add(allInOne)) return
+        allInOne.post {
+            pendingDateSigUpdates.remove(allInOne)
+            runCatching {
+                if (needDate && dateView != null && dateLp != null && baseDateTop != null) {
+                    dateLp.topMargin = baseDateTop
+                    dateView.requestLayout()
+                }
+                if (needSig && sigView != null && sigLp != null && baseSigTop != null) {
+                    sigLp.topMargin = baseSigTop
+                    sigView.requestLayout()
+                }
+                if (needBlur && blurContainer != null && blurLp != null && baseBlurH != null) {
+                    blurLp.height = baseBlurH
+                    blurContainer.requestLayout()
+                }
+                if (needAnim && animContainer != null && animLp != null && baseAnimH != null) {
+                    animLp.height = baseAnimH
+                    animContainer.requestLayout()
+                }
+            }
+        }
+    }
+
     // ThemeManager 11.5.2.0 ships a separately obfuscated copy of the clock and editor.
     private val themeClockFields = mapOf(
         "com.miui.clock.allInOne.AllInOneBase" to mapOf(
@@ -2883,6 +4204,7 @@ internal class LockscreenClockCustomHooks(
             "mHourView" to "bv", "mMinuteView" to "an", "mColonView" to "id",
             "mAllInOneWeight" to "ax", "m24HourFormat" to "bq",
             "mDoubleRow" to "bg", "mColonShow" to "az", "mInNotificationState" to "ba",
+            "mTextArea" to "ad", "mSignatureTextContainer" to "ay",
         ),
         TIME_VIEW_CLASS to mapOf(
             "textPaint" to "u", "mFontStyle" to "v", "mText" to "z", "weight" to "q",
@@ -2897,6 +4219,7 @@ internal class LockscreenClockCustomHooks(
             "selectedFontStyle" to "p", "restoreHollowIndexAfterFontBack" to "o",
         ),
         "com.miui.keyguard.editor.edit.base.FontEditor" to mapOf("adapter" to "l"),
+        "com.miui.keyguard.editor.edit.base.BaseClockView" to mapOf("currentClockBean" to "f51967s"),
         "com.miui.keyguard.editor.edit.view.StyleSelectorAdapter" to mapOf(
             "data" to "k", "selectedIndex" to "n", "selectedItemView" to "q",
         ),
@@ -2959,9 +4282,47 @@ internal class LockscreenClockCustomHooks(
         }
     }
 
+    private fun localizedTilt3dLabel(): String {
+        val lang = Locale.getDefault().language
+        return when {
+            lang.equals("ja", ignoreCase = true) -> "3D 傾斜時計"
+            lang.equals("zh", ignoreCase = true) -> "3D 倾斜时钟"
+            else -> "3D Tilted Clock"
+        }
+    }
+
+    private fun localizedTiltSlopeLabel(): String {
+        val lang = Locale.getDefault().language
+        return when {
+            lang.equals("ja", ignoreCase = true) -> "傾き角度"
+            lang.equals("zh", ignoreCase = true) -> "倾斜角度"
+            else -> "Slope"
+        }
+    }
+
+    private fun localizedTiltYawLabel(): String {
+        val lang = Locale.getDefault().language
+        return when {
+            lang.equals("ja", ignoreCase = true) -> "3D 回転"
+            lang.equals("zh", ignoreCase = true) -> "3D 旋转"
+            else -> "3D Yaw"
+        }
+    }
+
+    private fun localizedTiltDepthLabel(): String {
+        val lang = Locale.getDefault().language
+        return when {
+            lang.equals("ja", ignoreCase = true) -> "立体厚み"
+            lang.equals("zh", ignoreCase = true) -> "立体厚度"
+            else -> "3D Depth"
+        }
+    }
+
     companion object {
         private const val TIME_VIEW_CLASS = "com.miui.clock.allInOne.TimeView"
         private const val INJECTED_AVOID_ROW_TAG = "hyperchanger_clock_avoidance_row"
+        private const val INJECTED_TILT_ROW_TAG = "hyperchanger_clock_tilt_3d_row"
+        private const val INJECTED_TILT_SLIDERS_TAG = "hyperchanger_clock_tilt_3d_sliders"
         private const val INJECTED_HORIZONTAL_ROW_TAG = "hyperchanger_clock_horizontal_row"
     }
 }
@@ -2987,6 +4348,41 @@ internal class SubjectContourProfile private constructor(
         slice.sort()
         val idx = (percentile * (count - 1)).roundToInt().coerceIn(0, count - 1)
         return slice[idx]
+    }
+
+    /**
+     * Estimates a dominant subject edge slope in degrees via linear regression across [0.18..0.82].
+     * Returns null when there are too few valid silhouette columns or the slope is nearly flat.
+     */
+    fun estimateTiltSlopeDeg(): Float? {
+        if (!hasValidSubject || topY.isEmpty()) return null
+        val n = topY.size
+        val i0 = (n * 0.18f).toInt().coerceIn(0, n - 1)
+        val i1 = (n * 0.82f).toInt().coerceIn(i0, n - 1)
+        var count = 0
+        var sumX = 0.0
+        var sumY = 0.0
+        var sumXX = 0.0
+        var sumXY = 0.0
+        for (i in i0..i1) {
+            val y = topY[i]
+            if (y >= 0.98f || y <= 0.05f) continue
+            val x = i.toDouble() / (n - 1).coerceAtLeast(1)
+            // Aspect-approximate Y into screen width units (typical phone ~1:2.2).
+            val yScaled = y.toDouble() * 2.2
+            sumX += x
+            sumY += yScaled
+            sumXX += x * x
+            sumXY += x * yScaled
+            count++
+        }
+        if (count < n / 8) return null
+        val denom = count * sumXX - sumX * sumX
+        if (abs(denom) < 1e-6) return null
+        val slope = (count * sumXY - sumX * sumY) / denom
+        val deg = Math.toDegrees(atan(slope)).toFloat()
+        if (!deg.isFinite() || abs(deg) < 2.5f) return null
+        return deg.coerceIn(-20f, 20f)
     }
 
     companion object {

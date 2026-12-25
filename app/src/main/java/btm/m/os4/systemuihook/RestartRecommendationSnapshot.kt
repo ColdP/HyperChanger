@@ -43,9 +43,6 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     readWidgetSettings(p)
     btm.m.liquidglass.hook.XiaohongshuPublishSettings.load(p)
     btm.m.liquidglass.hook.RedditCreateSettings.load(p)
-    btm.m.liquidglass.hook.WeChatChatSettings.Surface.entries.forEach {
-        btm.m.liquidglass.hook.WeChatChatSettings.enabled(p, it)
-    }
     btm.m.liquidglass.ScopedSettings.apps.forEach {
         btm.m.liquidglass.HyperFloatingAccentSettings.isEnabled(p, it.packageName)
     }
@@ -120,6 +117,7 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     p.getInt(KEY_LOCKSCREEN_NOTIFICATION_BOTTOM_OFFSET, 0)
     readIosNotificationBottomOffset(p)
     readIosNotificationWidget(p)
+    readIosNotificationFollowLockscreenBottomText(p)
     p.getBoolean(KEY_LOCKSCREEN_CLOCK_HORIZONTAL_MOVE, false)
     p.getBoolean(KEY_IOS_NOTIFICATION_CENTER, false)
     p.getInt(KEY_IOS_NOTIFICATION_WALLPAPER, 0)

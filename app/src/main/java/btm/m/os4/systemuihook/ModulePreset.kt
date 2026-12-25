@@ -5,6 +5,7 @@ package btm.m.os4.systemuihook
 import android.content.Context
 import btm.m.os4.systemuihook.newnotificationcenter.completeImmersiveNotificationExtensionsPreset
 import btm.m.os4.systemuihook.newnotificationcenter.completeImmersiveNotificationMotionPreset
+import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationBottomTextPreset
 import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationExpansionPreset
 import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationWidgetPreset
 import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationRefractionPreset
@@ -136,6 +137,7 @@ object ModulePresetCodec {
                 completeRearScreenLyricsPreset(values)
                 completeIosNotificationExpansionPreset(values)
                 completeIosNotificationWidgetPreset(values)
+                completeIosNotificationBottomTextPreset(values)
                 completeIosNotificationRefractionPreset(values)
                 completeImmersiveNotificationMotionPreset(values)
                 completeImmersiveNotificationExtensionsPreset(values)
@@ -167,6 +169,23 @@ object ModulePresetCodec {
                 completeClearFrostPreset(values)
                 completeClassicControlCenterPreset(values)
                 completeLockscreenClockCustomPreset(values)
+                completeLockscreenClockTiltPreset(values)
+                completeLockscreenClockGlassRefractionPreset(values)
+                readLockscreenClockGlassRefractionSystemOrNull(context)?.let { live ->
+                    values.put(KEY_LOCKSCREEN_CLOCK_GLASS_REFRACTION, typed("int", live))
+                }
+                readLockscreenClockGlassHighlightSystemOrNull(context)?.let { live ->
+                    values.put(KEY_LOCKSCREEN_CLOCK_GLASS_HIGHLIGHT, typed("int", live))
+                }
+                readLockscreenClockShadowStrokeSystemOrNull(context)?.let { live ->
+                    values.put(KEY_LOCKSCREEN_CLOCK_SHADOW_STROKE, typed("boolean", live))
+                }
+                readLockscreenClockShadowStrokeStrengthSystemOrNull(context)?.let { live ->
+                    values.put(KEY_LOCKSCREEN_CLOCK_SHADOW_STROKE_STRENGTH, typed("int", live))
+                }
+                readLockscreenClockLiquidGlassSystemOrNull(context)?.let { live ->
+                    values.put(KEY_LOCKSCREEN_CLOCK_LIQUID_GLASS, typed("boolean", live))
+                }
                 completeLockscreenWidgetExtendedPreset(values)
                 completeLockscreenWidgetGlassPreset(values)
                 completeLockscreenWidgetBackgroundShapePreset(values)
@@ -290,6 +309,7 @@ object ModulePresetCodec {
                 completeRearScreenLyricsPreset(values)
                 completeIosNotificationExpansionPreset(values)
                 completeIosNotificationWidgetPreset(values)
+                completeIosNotificationBottomTextPreset(values)
                 completeIosNotificationRefractionPreset(values)
                 completeImmersiveNotificationMotionPreset(values)
                 completeImmersiveNotificationExtensionsPreset(values)
@@ -321,6 +341,8 @@ object ModulePresetCodec {
                 completeClearFrostPreset(values)
                 completeClassicControlCenterPreset(values)
                 completeLockscreenClockCustomPreset(values)
+                completeLockscreenClockTiltPreset(values)
+                completeLockscreenClockGlassRefractionPreset(values)
                 completeLockscreenWidgetExtendedPreset(values)
                 completeLockscreenWidgetGlassPreset(values)
                 completeLockscreenWidgetBackgroundShapePreset(values)
@@ -391,6 +413,7 @@ object ModulePresetCodec {
             service?.getRemotePreferences(group)?.edit()?.clear()?.apply()
         }
         resourceRoots(context).forEach { it.deleteRecursively() }
+        writeLockscreenClockGlassAllSystem(context, LockscreenClockGlassRefractionSettings())
         service?.let { CameraWatermarkRemote.publish(context, it); CameraShutterRemote.publish(context, it); LockscreenClockFontRemote.publish(context, it) }
     }
 
@@ -449,6 +472,7 @@ object ModulePresetCodec {
                 completeRearScreenLyricsPreset(values)
                 completeIosNotificationExpansionPreset(values)
                 completeIosNotificationWidgetPreset(values)
+                completeIosNotificationBottomTextPreset(values)
                 completeIosNotificationRefractionPreset(values)
                 completeImmersiveNotificationMotionPreset(values)
                 completeImmersiveNotificationExtensionsPreset(values)
@@ -480,6 +504,8 @@ object ModulePresetCodec {
                 completeClearFrostPreset(values)
                 completeClassicControlCenterPreset(values)
                 completeLockscreenClockCustomPreset(values)
+                completeLockscreenClockTiltPreset(values)
+                completeLockscreenClockGlassRefractionPreset(values)
                 completeLockscreenWidgetExtendedPreset(values)
                 completeLockscreenWidgetGlassPreset(values)
                 completeLockscreenWidgetBackgroundShapePreset(values)
@@ -503,6 +529,12 @@ object ModulePresetCodec {
             if (groupName == REMOTE_PREFERENCE_GROUP) context.featureVersions.constrainPreset(values)
             applyValues(context.getSharedPreferences(groupName, Context.MODE_PRIVATE), values, replace = true,
                 preserveMissingNavigation = preserveMissingNavigation)
+            if (groupName == REMOTE_PREFERENCE_GROUP) {
+                val restored = readLockscreenClockGlassRefractionSettings(
+                    context.getSharedPreferences(groupName, Context.MODE_PRIVATE),
+                )
+                writeLockscreenClockGlassAllSystem(context, restored)
+            }
             service?.getRemotePreferences(groupName)?.let {
                 applyValues(it, values, replace = true, preserveMissingNavigation = preserveMissingNavigation)
                 if (preserveMissingNavigation) AppNavigationSettingsStore(context).syncPreferences(it)

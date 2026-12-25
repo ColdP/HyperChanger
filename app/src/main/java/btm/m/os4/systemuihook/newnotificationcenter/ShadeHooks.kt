@@ -2,6 +2,8 @@
 // Copyright 2026 btm_m
 package btm.m.os4.systemuihook.newnotificationcenter
 
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import btm.m.os4.systemuihook.hypermusiccover.Xp
@@ -16,6 +18,10 @@ import kotlin.math.abs
  * visibility, and panel ownership with a single unified root touch interceptor.
  */
 object ShadeHooks {
+    private const val DEFERRED_HIDE_TIMEOUT_MS = 600L
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val deferredHideTimeoutRunnable = Runnable { finishDeferredHide() }
+
     private var deferredHideController: Any? = null
     private var notificationExpandController: Any? = null
     private var finishingDeferredHide = false
@@ -29,6 +35,14 @@ object ShadeHooks {
     private var progressAnimatorField: Field? = null
     private var progressField: Field? = null
     private var switchingField: Field? = null
+
+    private var interactionHandlerField: Field? = null
+    private var windowControllerField: Field? = null
+    private var touchActiveField: Field? = null
+    private var trackingBarGestureField: Field? = null
+    private var windowShadeTouchHandlerField: Field? = null
+    private var windowShadeHandlingField: Field? = null
+    private var windowTouchFieldsResolved = false
 
     @JvmStatic
     fun install(loader: ClassLoader) {
@@ -157,8 +171,14 @@ object ShadeHooks {
                 if (ShadePresentation.isCapsuleActive() && MiniPlayerRuntime.isGestureActive()) {
                     return@hookAll chain.proceed()
                 }
-                if (ShadeClearController.dispatchWindowTouch(hostView, event)) return@hookAll true
-                if (ShadeShortcutHost.dispatchWindowTouch(event)) return@hookAll true
+                if (ShadeClearController.dispatchWindowTouch(hostView, event)) {
+                    clearStaleWindowTouchStateIfEnd(hostView, event)
+                    return@hookAll true
+                }
+                if (ShadeShortcutHost.dispatchWindowTouch(event)) {
+                    clearStaleWindowTouchStateIfEnd(hostView, event)
+                    return@hookAll true
+                }
                 trackSwitchGesture(hostView, event)
                 try {
                     chain.proceed()
@@ -243,9 +263,12 @@ object ShadeHooks {
                 val visible = chain.args[0] == true
                 if (!visible && !finishingDeferredHide && ImmersiveShadeController.shouldDeferNotificationHide()) {
                     deferredHideController = chain.thisObject
+                    mainHandler.removeCallbacks(deferredHideTimeoutRunnable)
+                    mainHandler.postDelayed(deferredHideTimeoutRunnable, DEFERRED_HIDE_TIMEOUT_MS)
                     return@hookAll null
                 }
                 deferredHideController = null
+                mainHandler.removeCallbacks(deferredHideTimeoutRunnable)
                 val result = chain.proceed()
                 if (!visible) ImmersiveShadeController.onNotificationHidden()
                 result
@@ -300,6 +323,80 @@ object ShadeHooks {
         } catch (error: Throwable) {
             Xp.log("[ImmersiveShade] panel ownership hooks unavailable: $error")
         }
+
+        // Guard against stale shadeHandling / externalSource flags permanently blocking status-bar pull-downs.
+        try {
+            val touchHandlerClass = Xp.findClass("com.miui.systemui.shade.MiuiShadeTouchHandlerImpl", loader)
+            val startableField = ShadeReflect.findField(touchHandlerClass, "startable")
+            val shadeHandlingField = ShadeReflect.findField(touchHandlerClass, "shadeHandling")
+            val externalSourceField = ShadeReflect.findField(touchHandlerClass, "externalSource")
+            val statusBarHandlingField = ShadeReflect.findField(touchHandlerClass, "statusBarHandling")
+            val statusBarBlockingField = ShadeReflect.findField(touchHandlerClass, "statusBarBlocking")
+            var anyPanelExpandedMethod: Method? = null
+            Xp.hookAll(touchHandlerClass, "handleExternalTouch") { chain ->
+                val event = chain.args.getOrNull(0) as? MotionEvent
+                val source = chain.args.getOrNull(1) as? String
+                val handler = chain.thisObject
+                if (handler != null && event != null && event.actionMasked == MotionEvent.ACTION_DOWN &&
+                    source == "status_bar"
+                ) {
+                    try {
+                        val startable = startableField?.get(handler)
+                        val expandedMethod = anyPanelExpandedMethod ?: startable?.let {
+                            ShadeReflect.findMethod(it.javaClass, "getAnyPanelExpanded")
+                                .also { m -> anyPanelExpandedMethod = m }
+                        }
+                        val anyExpanded = startable != null && expandedMethod?.invoke(startable) == true
+                        if (!anyExpanded) {
+                            if (ShadeReflect.readBool(shadeHandlingField, handler)) {
+                                ShadeReflect.writeBool(shadeHandlingField, handler, false)
+                            }
+                            val activeSource = externalSourceField?.get(handler) as? String
+                            if (activeSource != null && activeSource != "status_bar") {
+                                externalSourceField.set(handler, null)
+                                ShadeReflect.writeBool(statusBarHandlingField, handler, false)
+                                ShadeReflect.writeBool(statusBarBlockingField, handler, false)
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+                chain.proceed()
+            }
+            Xp.log("[ImmersiveShade] status-bar touch stale-flag guard hooked")
+        } catch (error: Throwable) {
+            Xp.log("[ImmersiveShade] status-bar touch stale-flag guard unavailable: $error")
+        }
+    }
+
+    private fun clearStaleWindowTouchStateIfEnd(hostView: View, event: MotionEvent) {
+        val action = event.actionMasked
+        if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) return
+        try {
+            if (!windowTouchFieldsResolved) {
+                windowTouchFieldsResolved = true
+                interactionHandlerField = ShadeReflect.findField(hostView.javaClass, "mInteractionEventHandler")
+            }
+            val interactionHandler = interactionHandlerField?.get(hostView) ?: return
+            val controllerField = windowControllerField ?: ShadeReflect.findField(interactionHandler.javaClass, "this\$0")
+                .also { windowControllerField = it }
+            val controller = controllerField?.get(interactionHandler) ?: return
+            val mTouchActive = touchActiveField ?: ShadeReflect.findField(controller.javaClass, "mTouchActive")
+                .also { touchActiveField = it }
+            val mTrackingBar = trackingBarGestureField ?: ShadeReflect.findField(controller.javaClass, "mIsTrackingBarGesture")
+                .also { trackingBarGestureField = it }
+            val mShadeTouch = windowShadeTouchHandlerField ?: ShadeReflect.findField(controller.javaClass, "mShadeTouchHandler")
+                .also { windowShadeTouchHandlerField = it }
+            ShadeReflect.writeBool(mTouchActive, controller, false)
+            ShadeReflect.writeBool(mTrackingBar, controller, false)
+            val shadeTouch = mShadeTouch?.get(controller)
+            if (shadeTouch != null) {
+                val mShadeHandling = windowShadeHandlingField ?: ShadeReflect.findField(shadeTouch.javaClass, "shadeHandling")
+                    .also { windowShadeHandlingField = it }
+                ShadeReflect.writeBool(mShadeHandling, shadeTouch, false)
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     private fun dispatchKeyguardState(showing: Boolean) {
@@ -321,6 +418,7 @@ object ShadeHooks {
 
     @JvmStatic
     fun finishDeferredHide() {
+        mainHandler.removeCallbacks(deferredHideTimeoutRunnable)
         val controller = deferredHideController
         deferredHideController = null
         if (controller != null) {

@@ -11,6 +11,7 @@ import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationExpansionSett
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationRefractionSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationShortcutsSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationWidgetSettingsStore
+import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationBottomTextSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationBottomOffsetSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettings
@@ -304,6 +305,8 @@ private val LocalLanguageChanged = compositionLocalOf<() -> Unit> { {} }
 val LocalDialogBackdrop = compositionLocalOf<Backdrop?> { null }
 private var activeLanguageStrings by mutableStateOf<Map<String, String>>(emptyMap())
 
+internal fun currentLanguageStrings(): Map<String, String> = activeLanguageStrings
+
 internal fun tr(key: String, fallback: String): String =
     activeLanguageStrings[key] ?: activeLanguageStrings[fallback] ?: fallback
 
@@ -367,7 +370,7 @@ private enum class PageId {
     CAMERA_SHUTTER_SOUNDS,
     CAMERA_LEGENDARY_IMAGE,
     IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_TILE_GROUP, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CONTROL_CENTER_FOCUS_MODE_EDITOR, CLASSIC_CONTROL_CENTER, CLASSIC_CONTROL_CENTER_PRESETS,
-    GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_FOLDER, DESKTOP_DOCK, DESKTOP_ICONS_AND_MATERIAL, DESKTOP_LAUNCH_ANIMATION, DESKTOP_RECENTS, DESKTOP_SHORTCUT_MENU, DESKTOP_COMPATIBILITY, DESKTOP_MATERIAL, DESKTOP_CUSTOM_ICONS, DESKTOP_CUSTOM_ICON_PACKS,
+    GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_FOLDER, DESKTOP_DOCK, DESKTOP_ICONS_AND_MATERIAL, DESKTOP_LAUNCH_ANIMATION, DESKTOP_RECENTS, DESKTOP_SHORTCUT_MENU, DESKTOP_COMPATIBILITY, DESKTOP_SOLIDIFY, DESKTOP_MATERIAL, DESKTOP_CUSTOM_ICONS, DESKTOP_CUSTOM_ICON_PACKS,
     ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, ISLAND_NOTIFICATION, ISLAND_SIMULATION, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD,
     STATUS, STATUS_BAR_SECTION, CONTROL_CENTER_SECTION, STATUS_ADJUSTMENT, STATUS_BAR_LEFT_ICONS, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL,
     LOCK, LOCK_APPEARANCE, LOCK_CLOCK_STATUS, LOCK_NOTIFICATION_ISLAND, LOCK_MEDIA, LOCK_WIDGETS, LOCK_BOTTOM_SHORTCUTS, LOCKSCREEN_MUSIC, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LOCKSCREEN_CURTAIN_UNLOCK, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER,
@@ -438,6 +441,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.DESKTOP_RECENTS,
     PageId.DESKTOP_SHORTCUT_MENU,
     PageId.DESKTOP_COMPATIBILITY,
+    PageId.DESKTOP_SOLIDIFY,
     PageId.DESKTOP_MATERIAL,
     PageId.DESKTOP_CUSTOM_ICONS,
     PageId.DESKTOP_CUSTOM_ICON_PACKS,
@@ -847,6 +851,7 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("多任务", "多任务", PageId.DESKTOP_RECENTS, ScopeApplication.DESKTOP),
         entry("长按快捷菜单", "长按快捷菜单", PageId.DESKTOP_SHORTCUT_MENU, ScopeApplication.DESKTOP),
         entry("homeCompatibilityTitle", "兼容性测试", PageId.DESKTOP_COMPATIBILITY, ScopeApplication.DESKTOP),
+        entry("home_solidify_page_title", "桌面固化", PageId.DESKTOP_SOLIDIFY, ScopeApplication.DESKTOP),
         entry("homeLaunchCurveAdvancedTitle", "动画曲线高级设置", PageId.HOME_LAUNCH_ANIMATION_PARAMETERS, ScopeApplication.DESKTOP),
         entry("homeLaunchCurvePresetLibraryTitle", "动画曲线预设库", PageId.HOME_LAUNCH_ANIMATION_PRESETS, ScopeApplication.DESKTOP),
         entry("clearFrostTitle", "清透磨砂材质参数调整", PageId.CLEAR_FROST_PARAMETERS, ui),
@@ -969,6 +974,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.HOME_LAUNCH_ANIMATION_PRESETS -> "桌面 应用启动动画 返回动效 动画曲线 预设 iOS 倾斜 预测性返回 launcher launch animation curve spring tilt predictive back"
     PageId.DESKTOP_SHORTCUT_MENU -> "桌面 长按 快捷菜单 柔光玻璃 模糊 压暗 launcher shortcut menu glass blur dim"
     PageId.DESKTOP_COMPATIBILITY -> "桌面 兼容性测试 动态适配 launcher compatibility"
+    PageId.DESKTOP_SOLIDIFY -> "桌面 固化 解除固化 恢复 原版 备份 导出 launcher solidify unsolidify restore backup"
     PageId.DESKTOP_RECENTS -> "桌面 多任务 最近任务 清除按钮 卡片圆角 背景模糊 radius blur launcher recents clear button"
     PageId.DESKTOP_MATERIAL -> "桌面 材质 玻璃 模糊 launcher blur glass material"
     PageId.DESKTOP_CUSTOM_ICONS -> "桌面 图标 自定义 图标包 替换 图片 launcher custom icon pack theme"
@@ -1000,6 +1006,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.CLASSIC_CONTROL_CENTER,
     PageId.CLASSIC_CONTROL_CENTER_PRESETS -> "经典控制中心 旧版控制中心 快捷设置 磁贴 模糊 柔光玻璃 清透磨砂 预设 亮度条 音量条 自动亮度 顶栏 classic control center presets qs tiles blur glass frost brightness volume"
     PageId.LOCK -> "锁屏 时钟 壁纸 小组件 keyguard lockscreen clock wallpaper widgets"
+    PageId.LOCK_CLOCK_STATUS -> "锁屏 时钟 状态栏 避让 3D 倾斜 透视 立体 液态玻璃 lockscreen clock status bar avoidance 3d tilt perspective"
     PageId.LOCKSCREEN_MUSIC -> "锁屏 音乐 专辑 封面 歌词 lockscreen music album cover lyrics"
     PageId.LOCKSCREEN_CAPSULE -> "锁屏 胶囊 通知 媒体 lockscreen capsule notification media"
     PageId.LOCKSCREEN_WIDGET_EDITOR -> "锁屏 小组件 编辑 电量 天气 lockscreen widgets editor battery weather"
@@ -1596,6 +1603,7 @@ private fun Root(
                     IosNotificationBottomOffsetSettingsStore(context).syncRemote(it)
                     IosNotificationExpansionSettingsStore(context).syncRemote(it)
                     IosNotificationWidgetSettingsStore(context).syncRemote(it)
+                    IosNotificationBottomTextSettingsStore(context).syncRemote(it)
                     IosNotificationRefractionSettingsStore(context).syncRemote(it)
                     ControlCenterCarrierSettingsStore(context).syncRemote(it)
                     ControlCenterClockSettingsStore(context).syncRemote(it)
@@ -1607,6 +1615,8 @@ private fun Root(
                     LockscreenCurtainUnlockSettingsStore(context).syncRemote(it)
                     LockscreenBottomSettingsStore(context).syncRemote(it)
                     LockscreenClockCustomSettingsStore(context).syncRemote(it)
+                    LockscreenClockTiltSettingsStore(context).syncRemote(it)
+                    LockscreenClockGlassRefractionSettingsStore(context).syncRemote(it)
                     LockscreenWidgetExtendedSettingsStore(context).syncRemote(it)
                     LockscreenWidgetGlassSettingsStore(context).syncRemote(it)
                     LockscreenWidgetBackgroundShapeStore(context).syncRemote(it)
@@ -5075,10 +5085,9 @@ private fun Desktop(
     back: () -> Unit,
 ) = AppPage(tr("桌面", "桌面"), back, restartScopes = setOf(ScopeApplication.DESKTOP)) { padding, scroll ->
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var solidifyBusy by remember { mutableStateOf(false) }
-    var solidifyStatus by remember { mutableStateOf<String?>(null) }
-    val isHomeSolidified = remember(solidifyStatus) { HomeApkSolidifier.isHomeSolidified(context) }
+    val isHomeSolidified by produceState(initialValue = false) {
+        value = withContext(Dispatchers.IO) { HomeApkSolidifier.isHomeSolidified(context) }
+    }
     var showDesktopVersionNotice by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (!isDesktopVersionNoticeDismissed(context)) {
@@ -5121,33 +5130,15 @@ private fun Desktop(
             }
         }
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
-                    title = if (isHomeSolidified) {
-                        tr("home_solidify_reinstall_title", "重新固化并安装桌面")
+                    title = tr("home_solidify_page_title", "桌面固化"),
+                    summary = if (isHomeSolidified) {
+                        tr("home_solidify_entry_active", "已固化 · 查看状态、同步配置、导出或解除固化")
                     } else {
-                        tr("home_solidify_title", "固化并安装桌面")
+                        tr("home_solidify_entry_inactive", "未固化 · 打包固化进桌面 APK、备份与管理")
                     },
-                    summary = solidifyStatus ?: if (isHomeSolidified) {
-                        tr("home_solidify_active_desc", "已检测到桌面完成固化：上方开关直接控制生效，卸载本软件后仍保留功能")
-                    } else {
-                        tr("home_solidify_desc", "将全部桌面功能与当前配置直接打包固化进系统桌面 APK 并覆盖安装（需开启核心破解，卸载本软件后仍可生效）")
-                    },
-                    onClick = {
-                        if (solidifyBusy) return@SharedViewArrowPreference
-                        solidifyBusy = true
-                        solidifyStatus = tr("home_solidify_running", "正在固化修补桌面 APK...")
-                        scope.launch(Dispatchers.IO) {
-                            val result = HomeApkSolidifier.solidifyAndInstall(context) { step ->
-                                scope.launch(Dispatchers.Main) { solidifyStatus = step }
-                            }
-                            withContext(Dispatchers.Main) {
-                                solidifyBusy = false
-                                solidifyStatus = result.message
-                                Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    },
+                    onClick = { openPage(PageId.DESKTOP_SOLIDIFY) },
                 )
             }
         }
@@ -7112,6 +7103,7 @@ private fun Detail(
         PageId.DESKTOP_RECENTS -> DesktopRecentsPage(homeRecentsSettings, updateHomeRecents, back)
         PageId.DESKTOP_SHORTCUT_MENU -> HomeShortcutMenuPage(back, LocalDesktopSettingsChanged.current)
         PageId.DESKTOP_COMPATIBILITY -> HomeCompatibilityPage(back)
+        PageId.DESKTOP_SOLIDIFY -> HomeSolidifyPage(back)
         PageId.DESKTOP_MATERIAL -> HomeMaterialPage(back)
         PageId.DESKTOP_CUSTOM_ICONS -> HomeCustomIconsPage(
             onDesktopChanged = LocalDesktopSettingsChanged.current,
@@ -8107,6 +8099,8 @@ private fun IosNotificationCenterPage(
     var shortcutOffsetDp by remember { mutableIntStateOf(shortcutStore.bottomOffsetDp) }
     val widgetStore = remember(context) { IosNotificationWidgetSettingsStore(context) }
     var showLockscreenWidget by remember { mutableStateOf(widgetStore.enabled) }
+    val bottomTextStore = remember(context) { IosNotificationBottomTextSettingsStore(context) }
+    var followLockscreenBottomText by remember { mutableStateOf(bottomTextStore.enabled) }
     val layoutStore = remember(context) { IosNotificationLayoutSettingsStore(context) }
     var headerGapDp by remember { mutableIntStateOf(layoutStore.headerGapDp) }
     LaunchedEffect(service) {
@@ -8117,6 +8111,7 @@ private fun IosNotificationCenterPage(
         service?.let(offsetStore::syncRemote)
         service?.let(shortcutStore::syncRemote)
         service?.let(widgetStore::syncRemote)
+        service?.let(bottomTextStore::syncRemote)
         service?.let(layoutStore::syncRemote)
         iosSettings = iosStore.settings
         stagedExpansion = expansionStore.enabled
@@ -8126,6 +8121,7 @@ private fun IosNotificationCenterPage(
         showLockscreenShortcuts = shortcutStore.enabled
         shortcutOffsetDp = shortcutStore.bottomOffsetDp
         showLockscreenWidget = widgetStore.enabled
+        followLockscreenBottomText = bottomTextStore.enabled
         headerGapDp = layoutStore.headerGapDp
     }
     AppPage(tr("iosNotificationCenter", "iOS 风格通知中心"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER)) { p, scroll ->
@@ -8167,6 +8163,15 @@ private fun IosNotificationCenterPage(
                             onCheckedChange = { enabled ->
                                 widgetStore.update(service, enabled)
                                 showLockscreenWidget = widgetStore.enabled
+                            },
+                        )
+                        SwitchPreference(
+                            title = tr("iosNotificationFollowLockscreenBottomText", "跟随锁屏底部文本"),
+                            summary = tr("iosNotificationFollowLockscreenBottomTextSummary", "在 iOS 风格通知中心底部显示与锁屏一致的自定义底部文本"),
+                            checked = followLockscreenBottomText,
+                            onCheckedChange = { enabled ->
+                                bottomTextStore.update(service, enabled)
+                                followLockscreenBottomText = bottomTextStore.enabled
                             },
                         )
                         OverlayDropdownPreference(
@@ -12251,6 +12256,18 @@ private fun LockSectionPage(
     val clockCustomStore = remember(context) {
         LockscreenClockCustomSettingsStore(context)
     }
+    val clockTiltStore = remember(context) {
+        LockscreenClockTiltSettingsStore(context)
+    }
+    var clockTiltSettings by remember {
+        mutableStateOf(clockTiltStore.settings)
+    }
+    val clockGlassRefractionStore = remember(context) {
+        LockscreenClockGlassRefractionSettingsStore(context)
+    }
+    var clockGlassRefractionSettings by remember {
+        mutableStateOf(clockGlassRefractionStore.settings)
+    }
     val clockFontLibrary = remember(context) {
         LockscreenClockFontLibrary(context)
     }
@@ -12300,6 +12317,10 @@ private fun LockSectionPage(
             curtainUnlockSettings = curtainUnlockStore.settings
             clockCustomStore.syncRemote(it)
             clockCustomSettings = clockCustomStore.settings
+            clockTiltStore.syncRemote(it)
+            clockTiltSettings = clockTiltStore.settings
+            clockGlassRefractionStore.syncRemote(it)
+            clockGlassRefractionSettings = clockGlassRefractionStore.settings
             clockFontCount = clockFontLibrary.list().size
             dynWpStore.syncRemote(it)
             dynWpSettings = dynWpStore.settings
@@ -12493,13 +12514,44 @@ private fun LockSectionPage(
                 )
                 SwitchPreference(
                     title = tr("lockscreen_clock_avoidance", "时钟避让"),
-                    summary = tr("lockscreen_clock_avoidance_summary", "使锁屏大时钟数字贴合壁纸主体轮廓自适应拉伸，开启时自动处理景深冲突；也可在锁屏时钟编辑的字体页直接开关"),
+                    summary = tr(
+                        "lockscreen_clock_avoidance_summary",
+                        "开启后启用时钟避让 Hook，并在系统锁屏时钟编辑的字体页注入时钟避让开关；仅控制功能启用，不影响单个壁纸的开关状态",
+                    ),
                     checked = clockCustomSettings.avoidanceEnabled,
                     onCheckedChange = { value ->
                         clockCustomStore.update(clockHorizontalService) {
                             it.copy(avoidanceEnabled = value)
                         }
                         clockCustomSettings = clockCustomStore.settings
+                    },
+                )
+                SwitchPreference(
+                    title = tr("lockscreen_clock_tilt_3d", "3D 倾斜时钟"),
+                    summary = tr(
+                        "lockscreen_clock_tilt_3d_summary",
+                        "开启后启用 3D 倾斜时钟 Hook，并在系统锁屏时钟编辑的字体页注入 3D 倾斜时钟开关与角度调节；仅控制功能启用，不影响单个壁纸的开关状态",
+                    ),
+                    checked = clockTiltSettings.enabled,
+                    onCheckedChange = { value ->
+                        clockTiltStore.update(clockHorizontalService) {
+                            it.copy(enabled = value)
+                        }
+                        clockTiltSettings = clockTiltStore.settings
+                    },
+                )
+                SwitchPreference(
+                    title = tr("lockscreen_clock_liquid_glass", "液态玻璃时钟"),
+                    summary = tr(
+                        "lockscreen_clock_liquid_glass_summary",
+                        "开启后，在锁屏时钟编辑的“效果”中新增“液态玻璃”材质选项（保留原版“玻璃”材质），支持调节透明度、折射强度与高光强度",
+                    ),
+                    checked = clockGlassRefractionSettings.liquidGlass,
+                    onCheckedChange = { value ->
+                        clockGlassRefractionStore.update(clockHorizontalService) {
+                            it.copy(liquidGlass = value)
+                        }
+                        clockGlassRefractionSettings = clockGlassRefractionStore.settings
                     },
                 )
                 SwitchPreference(
@@ -14268,11 +14320,13 @@ private fun LockscreenWidgetEditor(
             ) == PackageManager.PERMISSION_GRANTED
         if (!granted) requestCalendarPermission.launch(Manifest.permission.READ_CALENDAR)
     }
-    val allItems = lockscreenWidgetEditorItems()
-    val selectedItems = remember(settings.lockscreenWidgetItems, settings.lockscreenWidgetOrder, extSettings) {
-        lockscreenWidgetItemsInOrder(settings.lockscreenWidgetItems, settings.lockscreenWidgetOrder, extSettings)
+    val allItems = remember(activeLanguageStrings) { lockscreenWidgetEditorItems() }
+    val selectedItems = remember(settings.lockscreenWidgetItems, settings.lockscreenWidgetOrder, extSettings, allItems) {
+        val byId = allItems.associateBy(LockscreenWidgetEditorItem::id)
+        extSettings.resolveSelectedIds(settings.lockscreenWidgetItems, settings.lockscreenWidgetOrder).mapNotNull(byId::get)
     }
     val selectedIds = remember(selectedItems) { selectedItems.map(LockscreenWidgetEditorItem::id) }
+    val selectedIdSet = remember(selectedIds) { selectedIds.toSet() }
     val selectedGrid = remember(selectedIds) { checkNotNull(packLockscreenWidgets(selectedIds)) }
     val usedSlots = remember(selectedIds) { selectedIds.sumOf(LockscreenWidgetIds::slotCost) }
     val customPreview by produceState<Bitmap?>(
@@ -14282,9 +14336,20 @@ private fun LockscreenWidgetEditor(
         value = withContext(Dispatchers.IO) {
             lockscreenWidgetPreviewFile(context)
                 .takeIf(File::exists)
-                ?.let { BitmapFactory.decodeFile(it.absolutePath) }
+                ?.let { file ->
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(file.absolutePath, bounds)
+                    val maxEdge = maxOf(bounds.outWidth, bounds.outHeight)
+                    var sample = 1
+                    while (maxEdge / sample > 1080) sample *= 2
+                    BitmapFactory.decodeFile(
+                        file.absolutePath,
+                        BitmapFactory.Options().apply { inSampleSize = sample },
+                    )
+                }
         }
     }
+    val customPreviewImage = remember(customPreview) { customPreview?.asImageBitmap() }
     val previewTint by produceState(
         initialValue = ComposeColor(0xFF5F8FC5),
         key1 = customPreview,
@@ -14294,6 +14359,7 @@ private fun LockscreenWidgetEditor(
             val bitmap = customPreview ?: BitmapFactory.decodeResource(
                 context.resources,
                 R.drawable.lockscreen_widget_preview_background,
+                BitmapFactory.Options().apply { inSampleSize = 4 },
             )
             ComposeColor(lockscreenWidgetPreviewTint(bitmap))
         }
@@ -14301,8 +14367,6 @@ private fun LockscreenWidgetEditor(
     // Only the background image is recorded. The tiles below consume this backdrop as siblings,
     // which avoids the self-sampling RenderNode cycle seen when entering this editor previously.
     val previewBackdrop = rememberLayerBackdrop()
-    // The library has its own recorder for the same reason: tiles only consume a sibling layer.
-    val libraryBackdrop = rememberLayerBackdrop()
     val pickPreviewBackground = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         runCatching {
@@ -14334,7 +14398,7 @@ private fun LockscreenWidgetEditor(
     }
     fun commitSelection(nextIds: List<String>) {
         val normalized = normalizeLockscreenWidgetSelection(nextIds)
-        if (normalized.isEmpty()) return
+        if (normalized.isEmpty() || normalized == selectedIds) return
         updateExt {
             it.copy(
                 extActive = true,
@@ -14343,11 +14407,12 @@ private fun LockscreenWidgetEditor(
         }
         val legacyFlags = normalized.mapNotNull(LockscreenWidgetIds.ID_TO_LEGACY_FLAG::get)
         val legacyMask = legacyFlags.fold(0) { acc, f -> acc or f }
-        if (legacyMask != 0) {
+        val legacyOrderStr = legacyFlags.joinToString(",")
+        if (legacyMask != 0 && (legacyMask != settings.lockscreenWidgetItems || legacyOrderStr != settings.lockscreenWidgetOrder)) {
             update {
                 it.copy(
                     lockscreenWidgetItems = legacyMask,
-                    lockscreenWidgetOrder = legacyFlags.joinToString(","),
+                    lockscreenWidgetOrder = legacyOrderStr,
                 )
             }
         }
@@ -14406,9 +14471,9 @@ private fun LockscreenWidgetEditor(
                         .background(ComposeColor(0xFF54A9F4))
                         .layerBackdrop(previewBackdrop),
                 ) {
-                    if (customPreview != null) {
+                    if (customPreviewImage != null) {
                         Image(
-                            bitmap = customPreview!!.asImageBitmap(),
+                            bitmap = customPreviewImage,
                             contentDescription = null,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,
@@ -14467,6 +14532,7 @@ private fun LockscreenWidgetEditor(
                                                 signatureColor = settings.lockscreenWidgetSignatureColor,
                                                 signatureScale = settings.lockscreenWidgetSignatureScale,
                                                 signatureBackground = settings.lockscreenWidgetSignatureBackground,
+                                                signatureVersion = settings.lockscreenWidgetSignatureVersion,
                                                 extSettings = extSettings,
                                                 backgroundShape = backgroundShape,
                                                 tileSize = DpSize(
@@ -14504,32 +14570,26 @@ private fun LockscreenWidgetEditor(
                         horizontalArrangement = Arrangement.spacedBy(if (selectedItems.size >= 4) 8.dp else 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        (selectedItems + allItems.filter { item -> item.id !in selectedIds })
-                            .forEach { item ->
-                                key(item.id) {
-                                    AnimatedVisibility(
-                                        visible = item.id in selectedIds,
-                                        enter = slideInVertically(tween(240)) { it } + fadeIn(tween(180)),
-                                        exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(150)),
-                                    ) {
-                                        LockscreenWidgetPreviewTile(
-                                            item = item,
-                                            removable = true,
-                                            onRemove = { setItem(item, false) },
-                                            onMove = { steps -> moveItem(item, steps) },
-                                            compact = selectedItems.size >= 4,
-                                            backdrop = previewBackdrop,
-                                            glassTint = previewTint,
-                                            signatureType = settings.lockscreenWidgetSignatureType,
-                                            signatureColor = settings.lockscreenWidgetSignatureColor,
-                                            signatureScale = settings.lockscreenWidgetSignatureScale,
-                                            signatureBackground = settings.lockscreenWidgetSignatureBackground,
-                                            extSettings = extSettings,
-                                            backgroundShape = backgroundShape,
-                                        )
-                                    }
-                                }
+                        selectedItems.forEach { item ->
+                            key(item.id) {
+                                LockscreenWidgetPreviewTile(
+                                    item = item,
+                                    removable = true,
+                                    onRemove = { setItem(item, false) },
+                                    onMove = { steps -> moveItem(item, steps) },
+                                    compact = selectedItems.size >= 4,
+                                    backdrop = previewBackdrop,
+                                    glassTint = previewTint,
+                                    signatureType = settings.lockscreenWidgetSignatureType,
+                                    signatureColor = settings.lockscreenWidgetSignatureColor,
+                                    signatureScale = settings.lockscreenWidgetSignatureScale,
+                                    signatureBackground = settings.lockscreenWidgetSignatureBackground,
+                                    signatureVersion = settings.lockscreenWidgetSignatureVersion,
+                                    extSettings = extSettings,
+                                    backgroundShape = backgroundShape,
+                                )
                             }
+                        }
                     }
                 }
             }
@@ -14557,61 +14617,53 @@ private fun LockscreenWidgetEditor(
                         selectedCategory = selectedCategory,
                         onSelect = { selectedCategory = it },
                     )
-                    Box(Modifier.fillMaxWidth()) {
-                        Box(
-                            Modifier
-                                .matchParentSize()
-                                // CardDefaults uses surfaceContainer; record the same default color.
-                                .background(MiuixTheme.colorScheme.surfaceContainer)
-                                .layerBackdrop(libraryBackdrop),
-                        )
-                        val filteredItems = if (selectedCategory == LockscreenWidgetCategory.ALL) {
-                            allItems
-                        } else {
-                            allItems.filter { it.category == selectedCategory }
+                    val visibleLibraryItems = remember(allItems, selectedCategory, selectedIdSet) {
+                        allItems.filter { item ->
+                            (selectedCategory == LockscreenWidgetCategory.ALL || item.category == selectedCategory) &&
+                                item.id !in selectedIdSet
                         }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            filteredItems.forEach { item ->
-                                key(item.id) {
-                                    AnimatedVisibility(
-                                        visible = item.id !in selectedIds,
-                                        enter = slideInVertically(tween(240)) { -it } + fadeIn(tween(180)),
-                                        exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(150)),
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(5.dp),
-                                        ) {
-                                            LockscreenWidgetPreviewTile(
-                                                item = item,
-                                                removable = false,
-                                                onAdd = { setItem(item, true) },
-                                                backdrop = libraryBackdrop,
-                                                glassTint = MiuixTheme.colorScheme.onSurface.let { foreground ->
-                                                    if (foreground.luminance() < .5f) ComposeColor(0xFF4E545D) else MiuixTheme.colorScheme.surface
-                                                }.copy(alpha = .46f),
-                                                contentColor = MiuixTheme.colorScheme.onSurface,
-                                                signatureType = settings.lockscreenWidgetSignatureType,
-                                                signatureColor = settings.lockscreenWidgetSignatureColor,
-                                                signatureScale = settings.lockscreenWidgetSignatureScale,
-                                                signatureBackground = settings.lockscreenWidgetSignatureBackground,
-                                                extSettings = extSettings,
-                                                backgroundShape = backgroundShape,
-                                            )
-                                            Text(
-                                                text = item.title,
-                                                style = MiuixTheme.textStyles.footnote1,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.widthIn(max = if (item.wide) 142.dp else 68.dp),
-                                                textAlign = TextAlign.Center,
-                                            )
-                                        }
-                                    }
+                    }
+                    val libraryOnSurface = MiuixTheme.colorScheme.onSurface
+                    val libraryTileTint = remember(libraryOnSurface) {
+                        val isDark = libraryOnSurface.luminance() >= .5f
+                        if (isDark) ComposeColor.White.copy(alpha = 0.14f)
+                        else ComposeColor(0xFF4E545D).copy(alpha = 0.24f)
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        visibleLibraryItems.forEach { item ->
+                            key(item.id) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    LockscreenWidgetPreviewTile(
+                                        item = item,
+                                        removable = false,
+                                        onAdd = { setItem(item, true) },
+                                        backdrop = null,
+                                        glassTint = libraryTileTint,
+                                        contentColor = libraryOnSurface,
+                                        signatureType = settings.lockscreenWidgetSignatureType,
+                                        signatureColor = settings.lockscreenWidgetSignatureColor,
+                                        signatureScale = settings.lockscreenWidgetSignatureScale,
+                                        signatureBackground = settings.lockscreenWidgetSignatureBackground,
+                                        signatureVersion = settings.lockscreenWidgetSignatureVersion,
+                                        extSettings = extSettings,
+                                        backgroundShape = backgroundShape,
+                                    )
+                                    Text(
+                                        text = item.title,
+                                        style = MiuixTheme.textStyles.footnote1,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = if (item.wide) 142.dp else 68.dp),
+                                        textAlign = TextAlign.Center,
+                                    )
                                 }
                             }
                         }
@@ -14716,12 +14768,99 @@ private fun LockscreenWidgetPreviewTile(
     signatureColor: Int = 0xFFFFFFFF.toInt(),
     signatureScale: Int = 100,
     signatureBackground: Boolean = true,
+    signatureVersion: Long = 0L,
     extSettings: LockscreenWidgetExtendedSettings = LockscreenWidgetExtendedSettings(),
     backgroundShape: LockscreenWidgetBackgroundShape = LockscreenWidgetBackgroundShape.CAPSULE,
     tileSize: DpSize? = null,
     onGridMove: ((Float, Float) -> Unit)? = null,
     gridPitch: Dp = 72.dp,
 ) {
+    val circleSize = if (compact) 56.dp else 64.dp
+    val tall = LockscreenTallWidget.find(item.id)
+    val width = tileSize?.width ?: when {
+        item.kind == LockscreenWidgetEditorKind.DETAIL_WEATHER ||
+            item.kind == LockscreenWidgetEditorKind.DETAIL_BATTERY -> if (removable) 151.dp else 142.dp
+        item.wide -> 142.dp
+        else -> circleSize
+    }
+    val height = tileSize?.height ?: when {
+        tall != null -> 136.dp
+        item.wide -> 64.dp
+        else -> circleSize
+    }
+    val shape = when {
+        !item.surface && (item.kind == LockscreenWidgetEditorKind.DETAIL_WEATHER ||
+            item.kind == LockscreenWidgetEditorKind.DETAIL_BATTERY) -> RoundedCornerShape(18.dp)
+        else -> backgroundShape.previewShape()
+    }
+    val showSurface = item.surface &&
+        (item.kind != LockscreenWidgetEditorKind.SIGNATURE || signatureBackground)
+    val isCircularRing = item.kind == LockscreenWidgetEditorKind.UV_INDEX ||
+        item.kind == LockscreenWidgetEditorKind.PRESSURE ||
+        item.kind == LockscreenWidgetEditorKind.BATTERY_RING
+    val contentModifier = if (isCircularRing) {
+        Modifier
+            .fillMaxSize()
+            .padding((if (showSurface) backgroundShape.contentInsetDp(false) else 0).dp)
+    } else {
+        Modifier
+            .fillMaxSize()
+            .padding(
+                horizontal = ((if (item.wide) 6 else 2) +
+                    if (showSurface) backgroundShape.contentInsetDp(item.wide) else 0).dp,
+            )
+            .then(
+                if (item.surface &&
+                    (item.kind == LockscreenWidgetEditorKind.DETAIL_WEATHER ||
+                        item.kind == LockscreenWidgetEditorKind.DETAIL_BATTERY)
+                ) {
+                    Modifier.graphicsLayer {
+                        scaleX = .88f
+                        scaleY = .88f
+                    }
+                } else {
+                    Modifier
+                },
+            )
+    }
+    val interactive = onMove != null || onGridMove != null || backdrop != null
+    if (!interactive) {
+        Box(
+            modifier = Modifier
+                .size(width, height)
+                .then(
+                    if (showSurface) {
+                        Modifier
+                            .clip(shape)
+                            .background(glassTint)
+                            .border(0.5.dp, contentColor.copy(alpha = 0.10f), shape)
+                    } else {
+                        Modifier
+                    },
+                )
+                .clickable { onAdd?.invoke() },
+        ) {
+            if (tall != null) {
+                LockscreenTallWidgetPreview(
+                    tall,
+                    contentColor,
+                    Modifier.matchParentSize().padding(horizontal = backgroundShape.contentInsetDp(item.wide).dp),
+                )
+            } else {
+                LockscreenWidgetPreviewContent(
+                    item = item,
+                    modifier = contentModifier,
+                    signatureType = signatureType,
+                    signatureColor = signatureColor,
+                    signatureScale = signatureScale,
+                    signatureVersion = signatureVersion,
+                    contentColor = contentColor,
+                    extSettings = extSettings,
+                )
+            }
+        }
+        return
+    }
     var dragOffset by remember(item.id) { mutableFloatStateOf(0f) }
     var dragOffsetY by remember(item.id) { mutableFloatStateOf(0f) }
     val latestMove by rememberUpdatedState(onMove)
@@ -14750,26 +14889,6 @@ private fun LockscreenWidgetPreviewTile(
             )
         }
     }
-    val circleSize = if (compact) 56.dp else 64.dp
-    val tall = LockscreenTallWidget.find(item.id)
-    val width = tileSize?.width ?: when {
-        item.kind == LockscreenWidgetEditorKind.DETAIL_WEATHER ||
-            item.kind == LockscreenWidgetEditorKind.DETAIL_BATTERY -> if (removable) 151.dp else 142.dp
-        item.wide -> 142.dp
-        else -> circleSize
-    }
-    val height = tileSize?.height ?: when {
-        tall != null -> 136.dp
-        item.wide -> 64.dp
-        else -> circleSize
-    }
-    val shape = when {
-        !item.surface && (item.kind == LockscreenWidgetEditorKind.DETAIL_WEATHER ||
-            item.kind == LockscreenWidgetEditorKind.DETAIL_BATTERY) -> RoundedCornerShape(18.dp)
-        else -> backgroundShape.previewShape()
-    }
-    val showSurface = item.surface &&
-        (item.kind != LockscreenWidgetEditorKind.SIGNATURE || signatureBackground)
     val interactionModifier = if (onMove == null && onGridMove == null) {
         Modifier.clickable { onAdd?.invoke() }
     } else {
@@ -14795,6 +14914,30 @@ private fun LockscreenWidgetPreviewTile(
             )
         }
     }
+    val shapeProvider = remember(shape) { { shape } }
+    val effectsBlock: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(dragFeedback) {
+        {
+            vibrancy()
+            blur(3.dp.toPx())
+            lens(
+                8.dp.toPx() + dragFeedback.pressProgress * 10.dp.toPx(),
+                16.dp.toPx() + dragFeedback.pressProgress * 12.dp.toPx(),
+                chromaticAberration = true,
+            )
+        }
+    }
+    val highlightProvider: () -> Highlight? = remember(dragFeedback) {
+        { Highlight.Default.copy(alpha = .62f + dragFeedback.pressProgress * .3f) }
+    }
+    val layerBlock: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = remember(dragFeedback) {
+        {
+            scaleX = dragFeedback.scaleX
+            scaleY = dragFeedback.scaleY
+        }
+    }
+    val onDrawSurfaceBlock: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember(glassTint) {
+        { drawRect(glassTint.copy(alpha = 0.38f)) }
+    }
     Box(Modifier.graphicsLayer { translationX = dragOffset; translationY = dragOffsetY }) {
         Box(
             modifier = Modifier
@@ -14807,112 +14950,47 @@ private fun LockscreenWidgetPreviewTile(
                     if (showSurface && backdrop != null) {
                         Modifier.drawAppGlassBackdrop(
                             backdrop = backdrop,
-                            shape = { shape },
-                            effects = {
-                                vibrancy()
-                                blur(3.dp.toPx())
-                                lens(
-                                    8.dp.toPx() + dragFeedback.pressProgress * 10.dp.toPx(),
-                                    16.dp.toPx() + dragFeedback.pressProgress * 12.dp.toPx(),
-                                    chromaticAberration = true,
-                                )
-                            },
-                            highlight = { Highlight.Default.copy(alpha = .62f + dragFeedback.pressProgress * .3f) },
-                            layerBlock = {
-                                scaleX = dragFeedback.scaleX
-                                scaleY = dragFeedback.scaleY
-                            },
-                            onDrawSurface = { drawRect(glassTint.copy(alpha = 0.38f)) },
+                            shape = shapeProvider,
+                            effects = effectsBlock,
+                            highlight = highlightProvider,
+                            layerBlock = layerBlock,
+                            onDrawSurface = onDrawSurfaceBlock,
                         ).then(highlight.modifier)
                     } else if (showSurface) {
                         Modifier.background(ComposeColor(0xFFB7B7B7))
                     } else {
                         Modifier
-                    }
+                    },
                 ),
         ) {
             if (tall != null) {
-                LockscreenTallWidgetPreview(tall, contentColor, Modifier.matchParentSize()
-                    .padding(horizontal = backgroundShape.contentInsetDp(item.wide).dp))
-            } else LockscreenWidgetPreviewContent(
-                item = item,
-                modifier = Modifier
-                    .matchParentSize()
-                    .padding(horizontal = ((if (item.wide) 6 else 2) +
-                        if (showSurface) backgroundShape.contentInsetDp(item.wide) else 0).dp)
-                    .then(
-                        if (item.surface &&
-                            (item.kind == LockscreenWidgetEditorKind.DETAIL_WEATHER ||
-                                item.kind == LockscreenWidgetEditorKind.DETAIL_BATTERY)
-                        ) {
-                            Modifier.graphicsLayer {
-                                scaleX = .88f
-                                scaleY = .88f
-                            }
-                        } else {
-                            Modifier
-                        },
-                    ),
-                signatureType = signatureType,
-                signatureColor = signatureColor,
-                signatureScale = signatureScale,
-                contentColor = contentColor,
-                extSettings = extSettings,
-            )
-        }
-        if (removable) {
-            val removeDrag = remember(animationScope) {
-                DampedDragAnimation(
-                    animationScope = animationScope,
-                    initialValue = 0f,
-                    valueRange = -1f..1f,
-                    visibilityThreshold = .001f,
-                    initialScale = 1f,
-                    pressedScale = 1.08f,
-                    onDragStopped = { animateToValue(0f) },
-                    onDrag = { size, amount ->
-                        updateValue((targetValue + amount.x / size.width.coerceAtLeast(1)).coerceIn(-1f, 1f))
-                    },
+                LockscreenTallWidgetPreview(
+                    tall,
+                    contentColor,
+                    Modifier.matchParentSize().padding(horizontal = backgroundShape.contentInsetDp(item.wide).dp),
+                )
+            } else {
+                LockscreenWidgetPreviewContent(
+                    item = item,
+                    modifier = contentModifier,
+                    signatureType = signatureType,
+                    signatureColor = signatureColor,
+                    signatureScale = signatureScale,
+                    signatureVersion = signatureVersion,
+                    contentColor = contentColor,
+                    extSettings = extSettings,
                 )
             }
-            val removeHighlight = remember(animationScope) {
-                InteractiveHighlight(animationScope) { size, offset ->
-                    androidx.compose.ui.geometry.Offset(offset.x.coerceIn(0f, size.width), offset.y.coerceIn(0f, size.height))
-                }
-            }
+        }
+        if (removable) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .offset(6.dp, (-6).dp)
                     .size(24.dp)
                     .clip(CircleShape)
-                    .then(removeHighlight.gestureModifier)
-                    .then(removeDrag.modifier)
-                    .then(
-                        if (backdrop != null) {
-                            Modifier.drawAppGlassBackdrop(
-                                backdrop = backdrop,
-                                shape = { CircleShape },
-                                effects = {
-                                    vibrancy()
-                                    blur(3.dp.toPx())
-                                    lens(
-                                        6.dp.toPx() + removeDrag.pressProgress * 7.dp.toPx(),
-                                        12.dp.toPx() + removeDrag.pressProgress * 8.dp.toPx(),
-                                        chromaticAberration = true,
-                                    )
-                                },
-                                highlight = { Highlight.Default.copy(alpha = .65f + removeDrag.pressProgress * .3f) },
-                                layerBlock = {
-                                    scaleX = removeDrag.scaleX
-                                    scaleY = removeDrag.scaleY
-                                },
-                                onDrawSurface = { drawCircle(ComposeColor.White.copy(alpha = 0.38f)) },
-                            ).then(removeHighlight.modifier)
-                        } else {
-                            Modifier.background(ComposeColor(0xBDE5E5E5))
-                        }
-                    )
+                    .background(ComposeColor.White.copy(alpha = 0.86f))
+                    .border(0.5.dp, ComposeColor.White, CircleShape)
                     .clickable { onRemove?.invoke() },
                 contentAlignment = Alignment.Center,
             ) {
@@ -14957,6 +15035,7 @@ private fun LockscreenWidgetPreviewContent(
     signatureType: Int = LOCKSCREEN_WIDGET_SIGNATURE_NONE,
     signatureColor: Int = 0xFFFFFFFF.toInt(),
     signatureScale: Int = 100,
+    signatureVersion: Long = 0L,
     contentColor: ComposeColor = ComposeColor.White,
     extSettings: LockscreenWidgetExtendedSettings = LockscreenWidgetExtendedSettings(),
 ) {
@@ -15025,6 +15104,7 @@ private fun LockscreenWidgetPreviewContent(
             type = signatureType,
             color = signatureColor,
             scale = signatureScale,
+            signatureVersion = signatureVersion,
             modifier = modifier,
             fallbackColor = textColor,
         )
@@ -15050,8 +15130,32 @@ private fun StepsWideWidgetPreview(modifier: Modifier, textColor: ComposeColor) 
         Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
             androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
                 val stroke = 5.dp.toPx()
-                drawArc(textColor.copy(alpha = .28f), -50f, 280f, false, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
-                drawArc(textColor, -50f, 280f * (7256f / 10000f), false, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                val diameter = (minOf(size.width, size.height) - stroke).coerceAtLeast(1f)
+                val left = (size.width - diameter) / 2f
+                val top = (size.height - diameter) / 2f
+                val arcSize = androidx.compose.ui.geometry.Size(diameter, diameter)
+                val arcStyle = androidx.compose.ui.graphics.drawscope.Stroke(
+                    width = stroke,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                )
+                drawArc(
+                    textColor.copy(alpha = .28f),
+                    -50f,
+                    280f,
+                    false,
+                    topLeft = androidx.compose.ui.geometry.Offset(left, top),
+                    size = arcSize,
+                    style = arcStyle,
+                )
+                drawArc(
+                    textColor,
+                    -50f,
+                    280f * (7256f / 10000f),
+                    false,
+                    topLeft = androidx.compose.ui.geometry.Offset(left, top),
+                    size = arcSize,
+                    style = arcStyle,
+                )
             }
             Image(
                 painter = painterResource(R.drawable.ic_widget_steps),
@@ -15090,6 +15194,7 @@ private fun LockscreenWidgetSignaturePreview(
     type: Int,
     color: Int,
     scale: Int,
+    signatureVersion: Long = 0L,
     modifier: Modifier = Modifier,
     fallbackColor: ComposeColor = ComposeColor.White,
 ) {
@@ -15100,16 +15205,21 @@ private fun LockscreenWidgetSignaturePreview(
         }
         return
     }
+    val drawable by produceState<Drawable?>(null, type, color, signatureVersion) {
+        value = withContext(Dispatchers.IO) {
+            LogoDrawableLoader.loadFile(context, lockscreenWidgetSignatureFile(context))?.mutate()?.apply {
+                if (type == LOCKSCREEN_WIDGET_SIGNATURE_VECTOR) {
+                    setColorFilter(color, PorterDuff.Mode.SRC_IN)
+                }
+            }
+        }
+    }
     AndroidView(
         factory = { viewContext ->
             ImageView(viewContext).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
         },
         update = { image ->
-            image.setImageDrawable(LogoDrawableLoader.loadFile(context, lockscreenWidgetSignatureFile(context))?.apply {
-                if (type == LOCKSCREEN_WIDGET_SIGNATURE_VECTOR) {
-                    setColorFilter(color, PorterDuff.Mode.SRC_IN)
-                }
-            })
+            image.setImageDrawable(drawable)
             image.imageTintList = null
             val factor = scale.coerceIn(25, 200) / 100f
             image.scaleX = factor

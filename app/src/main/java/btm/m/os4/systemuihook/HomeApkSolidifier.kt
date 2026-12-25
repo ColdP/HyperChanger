@@ -2,7 +2,10 @@
 package btm.m.os4.systemuihook
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.view.WindowManager
 import com.android.apksig.ApkSigner
 import com.android.tools.smali.dexlib2.AccessFlags
@@ -46,6 +49,7 @@ import java.security.cert.X509Certificate
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.Properties
 import java.util.TimeZone
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
@@ -65,6 +69,8 @@ internal object HomeApkSolidifier {
     private const val CONFIG_FILES_ASSET = "assets/hc_home/config_files.list"
     private val NON_HOME_NATIVE_LIBS = setOf("libhyperchanger_gallery.so", "libhyperchanger_clockfont.so")
     private const val KEYSTORE_NAME = "home_solidifier.p12"
+    private const val BACKUP_DIR_NAME = "home_solidifier_backup"
+    private const val BACKUP_META_NAME = "backup_meta.properties"
     private const val KEY_ALIAS = "hc_solidifier"
     private val KEYSTORE_PASS = "hyperchanger".toCharArray()
     private const val PAGE_ALIGN = 16384
@@ -76,12 +82,35 @@ internal object HomeApkSolidifier {
         "lib/arm64-v8a/libnative_widget_sdk.so",
     )
 
+    enum class LauncherArchType {
+        RUST_NATIVE,
+        DEX,
+        UNKNOWN,
+    }
+
+    data class SolidifyStatus(
+        val installed: Boolean,
+        val versionName: String? = null,
+        val versionCode: Long = 0L,
+        val solidified: Boolean = false,
+        val archType: LauncherArchType = LauncherArchType.UNKNOWN,
+        val isUpdatedSystemApp: Boolean = false,
+        val splitCount: Int = 0,
+        val bakedLibCount: Int = 0,
+        val bakedConfigCount: Int = 0,
+        val hasOriginalBackup: Boolean = false,
+        val backupVersionName: String? = null,
+        val backupTimestampMs: Long? = null,
+        val backupSizeBytes: Long = 0L,
+    )
+
     fun isHomeSolidified(context: Context): Boolean = runCatching {
         val info = context.packageManager.getApplicationInfo(
             HOME_PACKAGE,
             PackageManager.ApplicationInfoFlags.of(0),
         )
-        isHomeSolidified(info.sourceDir)
+        isHomeSolidified(info.sourceDir) ||
+            info.splitSourceDirs?.any { isHomeSolidified(it) } == true
     }.getOrDefault(false)
 
     fun isHomeSolidified(sourceApkPath: String?): Boolean {
@@ -94,23 +123,178 @@ internal object HomeApkSolidifier {
         }.getOrDefault(false)
     }
 
+    fun inspect(context: Context): SolidifyStatus {
+        val pm = context.packageManager
+        val backupDir = File(context.filesDir, BACKUP_DIR_NAME)
+        val backupBase = File(backupDir, "base.apk")
+        val hasBackup = backupBase.isFile && backupBase.length() > 0L
+        var backupVersionName: String? = null
+        var backupTimestampMs: Long? = null
+        var backupSizeBytes = 0L
+        if (hasBackup) {
+            val metaFile = File(backupDir, BACKUP_META_NAME)
+            if (metaFile.isFile) {
+                runCatching {
+                    val props = Properties()
+                    metaFile.inputStream().use { props.load(it) }
+                    backupVersionName = props.getProperty("versionName")?.takeIf { it.isNotBlank() }
+                    backupTimestampMs = props.getProperty("timestamp")?.toLongOrNull()
+                }
+            }
+            backupSizeBytes = backupDir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".apk") }
+                ?.sumOf { it.length() }
+                ?: 0L
+        }
+
+        val pkgInfo = runCatching {
+            pm.getPackageInfo(HOME_PACKAGE, PackageManager.PackageInfoFlags.of(0))
+        }.getOrNull()
+        val homeInfo = pkgInfo?.applicationInfo
+            ?: return SolidifyStatus(
+                installed = false,
+                hasOriginalBackup = hasBackup,
+                backupVersionName = backupVersionName,
+                backupTimestampMs = backupTimestampMs,
+                backupSizeBytes = backupSizeBytes,
+            )
+
+        val splitPaths = homeInfo.splitSourceDirs?.filter { File(it).isFile }.orEmpty()
+        val allApks = buildList {
+            if (!homeInfo.sourceDir.isNullOrBlank()) add(homeInfo.sourceDir)
+            addAll(splitPaths)
+        }
+        val solidified = allApks.any { isHomeSolidified(it) }
+        val isUpdated = (homeInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+
+        var hasDex = false
+        var hasArm64So = false
+        val bakedLibs = hashSetOf<String>()
+        var bakedConfigCount = 0
+
+        for (apkPath in allApks) {
+            runCatching {
+                ZipFile(apkPath).use { zip ->
+                    if (!hasDex && zip.entries().asSequence().any { it.name.matches(Regex("classes\\d*\\.dex")) }) {
+                        hasDex = true
+                    }
+                    if (!hasArm64So && zip.entries().asSequence().any {
+                            it.name.startsWith("lib/arm64-v8a/") && it.name.endsWith(".so")
+                        }
+                    ) {
+                        hasArm64So = true
+                    }
+                    if (solidified) {
+                        zip.entries().asSequence()
+                            .map { it.name }
+                            .filter {
+                                it.startsWith("lib/arm64-v8a/") &&
+                                    it.endsWith(".so") &&
+                                    (it.startsWith("lib/arm64-v8a/libhyperchanger_") ||
+                                        it == "lib/arm64-v8a/$HYPERPATCH_LIB_NAME" ||
+                                        it == "lib/arm64-v8a/$SHADOWHOOK_LIB_NAME")
+                            }
+                            .forEach(bakedLibs::add)
+                        val cfgEntry = zip.getEntry(CONFIG_FILES_ASSET)
+                        if (cfgEntry != null && bakedConfigCount == 0) {
+                            bakedConfigCount = zip.getInputStream(cfgEntry).bufferedReader().useLines { lines ->
+                                lines.count { it.isNotBlank() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val archType = when {
+            hasDex -> LauncherArchType.DEX
+            hasArm64So -> LauncherArchType.RUST_NATIVE
+            else -> LauncherArchType.UNKNOWN
+        }
+
+        return SolidifyStatus(
+            installed = true,
+            versionName = pkgInfo.versionName,
+            versionCode = pkgInfo.longVersionCode,
+            solidified = solidified,
+            archType = archType,
+            isUpdatedSystemApp = isUpdated,
+            splitCount = splitPaths.size,
+            bakedLibCount = bakedLibs.size,
+            bakedConfigCount = bakedConfigCount,
+            hasOriginalBackup = hasBackup,
+            backupVersionName = backupVersionName,
+            backupTimestampMs = backupTimestampMs,
+            backupSizeBytes = backupSizeBytes,
+        )
+    }
+
+    fun deleteOriginalBackup(context: Context): Boolean = runCatching {
+        val backupDir = File(context.filesDir, BACKUP_DIR_NAME)
+        val tempDir = File(context.filesDir, "${BACKUP_DIR_NAME}.tmp")
+        tempDir.deleteRecursively()
+        if (backupDir.exists()) backupDir.deleteRecursively() else true
+    }.getOrDefault(false)
+
     data class Result(
         val success: Boolean,
         val message: String,
     )
 
-    fun solidifyAndInstall(context: Context, onProgress: (String) -> Unit = {}): Result = runCatching {
+    private fun backupOriginalIfClean(
+        context: Context,
+        homeInfo: ApplicationInfo,
+        pkgInfo: PackageInfo,
+        onProgress: (String) -> Unit,
+    ) {
+        val sourceApk = File(homeInfo.sourceDir)
+        val splitPaths = homeInfo.splitSourceDirs?.filter { File(it).isFile }.orEmpty()
+        val alreadySolidified = isHomeSolidified(sourceApk.absolutePath) ||
+            splitPaths.any { isHomeSolidified(it) }
+        if (alreadySolidified) return
+
+        onProgress(tr("home_solidify_backing_up", "正在备份原版桌面 APK..."))
+        val tempDir = File(context.filesDir, "${BACKUP_DIR_NAME}.tmp").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val backupDir = File(context.filesDir, BACKUP_DIR_NAME)
+        try {
+            sourceApk.inputStream().use { input ->
+                FileOutputStream(File(tempDir, "base.apk")).use { output -> input.copyTo(output) }
+            }
+            splitPaths.forEachIndexed { idx, path ->
+                File(path).inputStream().use { input ->
+                    FileOutputStream(File(tempDir, "split_$idx.apk")).use { output -> input.copyTo(output) }
+                }
+            }
+            val props = Properties().apply {
+                setProperty("versionName", pkgInfo.versionName ?: "")
+                setProperty("versionCode", pkgInfo.longVersionCode.toString())
+                setProperty("timestamp", System.currentTimeMillis().toString())
+            }
+            FileOutputStream(File(tempDir, BACKUP_META_NAME)).use { out ->
+                props.store(out, "HyperChanger Original Launcher Backup")
+            }
+            if (backupDir.exists()) backupDir.deleteRecursively()
+            check(tempDir.renameTo(backupDir)) { "Failed to finalize original launcher backup" }
+        } catch (t: Throwable) {
+            tempDir.deleteRecursively()
+            throw t
+        }
+    }
+
+    private fun buildSignedPatchedApks(
+        context: Context,
+        workDir: File,
+        onProgress: (String) -> Unit,
+    ): Pair<File, List<File>> {
         val pm = context.packageManager
         val homeInfo = pm.getApplicationInfo(HOME_PACKAGE, PackageManager.ApplicationInfoFlags.of(0))
         val sourceApk = File(homeInfo.sourceDir)
         check(sourceApk.isFile) { "Cannot read $HOME_PACKAGE base APK: ${homeInfo.sourceDir}" }
 
-        val workDir = File(context.cacheDir, "home_solidifier").apply {
-            deleteRecursively()
-            mkdirs()
-        }
-
-        onProgress("正在读取配置与原生库...")
+        onProgress(tr("home_solidify_step_prepare", "正在读取配置与原生库..."))
         val bakedAssets = buildBakedAssets(context)
         val nativeLibs = loadRequiredNativeLibs(context)
 
@@ -120,10 +304,10 @@ internal object HomeApkSolidifier {
 
         val unsignedBase = File(workDir, "unsigned_base.apk")
         val signedBase = File(workDir, "signed_base.apk")
-        val signedSplits = mutableListOf<File>()
+        val unsignedSplits = mutableListOf<File>()
 
         if (hasBaseDex) {
-            onProgress("正在提取引导类并修补桌面 DEX...")
+            onProgress(tr("home_solidify_step_dex", "正在提取引导类并修补桌面 DEX..."))
             val appClassName = homeInfo.className?.takeIf { it.isNotBlank() }
                 ?: "com.miui.home.launcher.Application"
             val appDescriptor = "L${appClassName.replace('.', '/')};"
@@ -150,15 +334,15 @@ internal object HomeApkSolidifier {
                     nativeLibs = nativeLibs,
                     bakedAssets = bakedAssets,
                     onProgress = onProgress,
-                    outUnsignedSplits = signedSplits,
+                    outUnsignedSplits = unsignedSplits,
                 )
             } else {
                 splitPaths.forEachIndexed { idx, path ->
-                    signedSplits += copyStripMetaInf(File(path), File(workDir, "unsigned_split_$idx.apk"))
+                    unsignedSplits += copyStripMetaInf(File(path), File(workDir, "unsigned_split_$idx.apk"))
                 }
             }
         } else {
-            onProgress("检测到 Rust 原生桌面，正在注入原生入口...")
+            onProgress(tr("home_solidify_step_native", "检测到 Rust 原生桌面，正在注入原生入口..."))
             patchNativeBaseOrSplits(
                 sourceApk = sourceApk,
                 splitPaths = splitPaths,
@@ -167,11 +351,11 @@ internal object HomeApkSolidifier {
                 nativeLibs = nativeLibs,
                 bakedAssets = bakedAssets,
                 onProgress = onProgress,
-                outUnsignedSplits = signedSplits,
+                outUnsignedSplits = unsignedSplits,
             )
         }
 
-        onProgress("正在签名 APK...")
+        onProgress(tr("home_solidify_step_sign", "正在签名 APK..."))
         var (privateKey, cert) = loadOrCreateSigningIdentity(context)
         try {
             signApk(unsignedBase, signedBase, privateKey, cert)
@@ -182,26 +366,200 @@ internal object HomeApkSolidifier {
             cert = fresh.second
             signApk(unsignedBase, signedBase, privateKey, cert)
         }
-        val finalSignedSplits = signedSplits.mapIndexed { idx, unsignedSplit ->
+        val finalSignedSplits = unsignedSplits.mapIndexed { idx, unsignedSplit ->
             val signedSplit = File(workDir, "signed_split_$idx.apk")
             signApk(unsignedSplit, signedSplit, privateKey, cert)
             signedSplit
         }
+        return signedBase to finalSignedSplits
+    }
 
-        onProgress("正在写入桌面配置文件...")
-        val prefs = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
-        stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(prefs))
+    fun solidifyAndInstall(context: Context, onProgress: (String) -> Unit = {}): Result = runCatching {
+        val pm = context.packageManager
+        val pkgInfo = pm.getPackageInfo(HOME_PACKAGE, PackageManager.PackageInfoFlags.of(0))
+        val homeInfo = pkgInfo.applicationInfo
+            ?: error("Cannot read $HOME_PACKAGE application info")
 
-        onProgress("正在通过 Root 安装覆盖桌面...")
-        installPatchedApk(signedBase, finalSignedSplits)
+        backupOriginalIfClean(context, homeInfo, pkgInfo, onProgress)
 
-        stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(prefs))
-        runRoot("am force-stop $HOME_PACKAGE")
+        val workDir = File(context.cacheDir, "home_solidifier").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            val (signedBase, finalSignedSplits) = buildSignedPatchedApks(context, workDir, onProgress)
 
-        workDir.deleteRecursively()
+            onProgress(tr("home_solidify_step_config", "正在写入桌面配置文件..."))
+            val prefs = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
+            stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(prefs))
+
+            onProgress(tr("home_solidify_step_install", "正在通过 Root 安装覆盖桌面..."))
+            installPatchedApk(signedBase, finalSignedSplits)
+
+            stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(prefs))
+            runRoot("am force-stop $HOME_PACKAGE")
+        } finally {
+            workDir.deleteRecursively()
+        }
+
         Result(
             success = true,
-            message = "桌面固化并安装成功！之后即使卸载 HyperChanger，桌面仍会保留已固化的全部功能（配置文件位于 /data/user/0/com.miui.home/files/）。",
+            message = tr(
+                "home_solidify_success_msg",
+                "桌面固化并安装成功！之后即使卸载 HyperChanger，桌面仍会保留已固化的全部功能（配置文件位于 /data/user/0/com.miui.home/files/）。",
+            ),
+        )
+    }.getOrElse { error ->
+        Result(
+            success = false,
+            message = error.message ?: error.javaClass.simpleName,
+        )
+    }
+
+    fun exportSolidifiedApk(
+        context: Context,
+        outputUri: Uri,
+        onProgress: (String) -> Unit = {},
+    ): Result = runCatching {
+        val workDir = File(context.cacheDir, "home_solidifier_export").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val exportedSplitCount: Int
+        try {
+            val (signedBase, signedSplits) = buildSignedPatchedApks(context, workDir, onProgress)
+            exportedSplitCount = signedSplits.size
+            onProgress(tr("home_solidify_step_export", "正在导出安装包..."))
+            val outStream = context.contentResolver.openOutputStream(outputUri)
+                ?: error("Cannot open destination URI for writing")
+            outStream.use { dest ->
+                if (signedSplits.isEmpty()) {
+                    signedBase.inputStream().use { it.copyTo(dest) }
+                } else {
+                    ZipOutputStream(dest).use { zos ->
+                        val baseEntry = ZipEntry("base.apk")
+                        zos.putNextEntry(baseEntry)
+                        signedBase.inputStream().use { it.copyTo(zos) }
+                        zos.closeEntry()
+                        signedSplits.forEachIndexed { idx, split ->
+                            val entry = ZipEntry("split_$idx.apk")
+                            zos.putNextEntry(entry)
+                            split.inputStream().use { it.copyTo(zos) }
+                            zos.closeEntry()
+                        }
+                    }
+                }
+            }
+        } finally {
+            workDir.deleteRecursively()
+        }
+        val msg = if (exportedSplitCount == 0) {
+            tr("home_solidify_export_apk_success", "已导出固化版桌面 APK")
+        } else {
+            tr("home_solidify_export_zip_success", "已导出固化版桌面分包 ZIP（包含 base.apk 与 split APK）")
+        }
+        Result(success = true, message = msg)
+    }.getOrElse { error ->
+        Result(
+            success = false,
+            message = error.message ?: error.javaClass.simpleName,
+        )
+    }
+
+    fun syncConfigOnly(context: Context, onProgress: (String) -> Unit = {}): Result = runCatching {
+        onProgress(tr("home_solidify_step_config", "正在写入桌面配置文件..."))
+        val prefs = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
+        val ok = stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(prefs))
+        check(ok) { tr("home_solidify_sync_failed", "写入桌面配置失败，请确认 Root 权限已授予。") }
+        runRoot("am force-stop $HOME_PACKAGE")
+        Result(
+            success = true,
+            message = tr("home_solidify_sync_success", "当前配置已同步至桌面并重启生效。"),
+        )
+    }.getOrElse { error ->
+        Result(
+            success = false,
+            message = error.message ?: error.javaClass.simpleName,
+        )
+    }
+
+    fun cleanupStagedLauncherConfigs(context: Context) {
+        val launcherDataDir = runCatching {
+            context.packageManager.getApplicationInfo(
+                HOME_PACKAGE,
+                PackageManager.ApplicationInfoFlags.of(0),
+            ).dataDir
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "/data/user/0/$HOME_PACKAGE"
+        val filesDir = "$launcherDataDir/files"
+        val targets = listOf(
+            "$filesDir/hyperpatch.bin",
+            "$filesDir/hyperchanger-safety",
+            "$filesDir/hyperdock-reveal-duration",
+            "$filesDir/hyperchanger-launch-tilt",
+            "$filesDir/$HOME_ICON_NO_CLIP_FLAG_NAME",
+            "/data/adb/hyperpatch.bin",
+        ).joinToString(" ") { shellQuote(it) }
+        runRoot("rm -f $targets")
+    }
+
+    fun restoreOriginalBackup(
+        context: Context,
+        cleanConfig: Boolean,
+        onProgress: (String) -> Unit = {},
+    ): Result = runCatching {
+        val backupDir = File(context.filesDir, BACKUP_DIR_NAME)
+        val backupBase = File(backupDir, "base.apk")
+        check(backupBase.isFile && backupBase.length() > 0L) {
+            tr("home_solidify_backup_missing", "未找到本地原版桌面备份。")
+        }
+        val backupSplits = backupDir.listFiles()
+            ?.filter { it.isFile && it.name.matches(Regex("split_\\d+\\.apk")) }
+            ?.sortedBy { it.name.removePrefix("split_").removeSuffix(".apk").toIntOrNull() ?: 0 }
+            .orEmpty()
+
+        onProgress(tr("home_solidify_step_restore_backup", "正在恢复原版桌面备份..."))
+        try {
+            installPatchedApk(backupBase, backupSplits)
+        } catch (t: Throwable) {
+            val detail = t.message ?: t.javaClass.simpleName
+            val hint = tr(
+                "home_solidify_restore_corepatch_hint",
+                "若提示签名不一致，请确认已开启核心破解（CorePatch）后重试，或选择回退系统内置版。",
+            )
+            throw IllegalStateException("$detail\n$hint", t)
+        }
+
+        if (cleanConfig) {
+            onProgress(tr("home_solidify_step_clean_config", "正在清理固化配置文件..."))
+            runCatching { cleanupStagedLauncherConfigs(context) }
+        }
+        runRoot("am force-stop $HOME_PACKAGE")
+        Result(
+            success = true,
+            message = tr("home_solidify_restore_backup_success", "已恢复原版桌面备份并重启桌面。"),
+        )
+    }.getOrElse { error ->
+        Result(
+            success = false,
+            message = error.message ?: error.javaClass.simpleName,
+        )
+    }
+
+    fun uninstallSystemUpdates(
+        context: Context,
+        cleanConfig: Boolean,
+        onProgress: (String) -> Unit = {},
+    ): Result = runCatching {
+        onProgress(tr("home_solidify_step_uninstall_updates", "正在卸载桌面更新并回退系统内置版..."))
+        runRoot("pm uninstall-system-updates $HOME_PACKAGE")
+        if (cleanConfig) {
+            onProgress(tr("home_solidify_step_clean_config", "正在清理固化配置文件..."))
+            runCatching { cleanupStagedLauncherConfigs(context) }
+        }
+        runRoot("am force-stop $HOME_PACKAGE")
+        Result(
+            success = true,
+            message = tr("home_solidify_uninstall_updates_success", "已卸载桌面更新并回退至系统内置版本。"),
         )
     }.getOrElse { error ->
         Result(

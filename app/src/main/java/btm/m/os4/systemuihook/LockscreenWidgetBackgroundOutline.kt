@@ -15,9 +15,14 @@ import androidx.compose.ui.unit.dp
 import com.kyant.shapes.RoundedCornerStyle
 import com.kyant.shapes.RoundedRectangle
 
+private val CAPSULE_PREVIEW_SHAPE = CircleShape
+private val SMALL_RADIUS_PREVIEW_SHAPE = RoundedRectangle(LockscreenWidgetBackgroundShape.SMALL_RADIUS.radiusDp.dp, RoundedCornerStyle.Continuous)
+private val LARGE_RADIUS_PREVIEW_SHAPE = RoundedRectangle(LockscreenWidgetBackgroundShape.LARGE_RADIUS.radiusDp.dp, RoundedCornerStyle.Continuous)
+
 internal fun LockscreenWidgetBackgroundShape.previewShape() = when (this) {
-    LockscreenWidgetBackgroundShape.CAPSULE -> CircleShape
-    else -> RoundedRectangle(radiusDp.dp, RoundedCornerStyle.Continuous)
+    LockscreenWidgetBackgroundShape.CAPSULE -> CAPSULE_PREVIEW_SHAPE
+    LockscreenWidgetBackgroundShape.SMALL_RADIUS -> SMALL_RADIUS_PREVIEW_SHAPE
+    LockscreenWidgetBackgroundShape.LARGE_RADIUS -> LARGE_RADIUS_PREVIEW_SHAPE
 }
 
 internal fun LockscreenWidgetBackgroundShape.contentInsetDp(wide: Boolean): Int = when (this) {

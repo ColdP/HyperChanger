@@ -64,6 +64,7 @@ private data class StackedMobileSubscription(
     val dataConnected: Boolean?,
     val isDefault: Boolean?,
     val signalLevel: Int,
+    val inService: Boolean = true,
 )
 
 private class StackedMobilePresentation(
@@ -80,10 +81,16 @@ private class StackedMobilePresentation(
     var systemMobileType: ImageView? = null
     var savedSystemMobileTypeEndToStart: Int? = null
     var savedSystemMobileTypeTopToTop: Int? = null
-    var savedSystemMobileTypeEndMargin: Int? = null
-    var savedSystemMobileTypeTopMargin: Int? = null
+    var systemMobileInOut: ImageView? = null
+    var savedSystemMobileInOutEndToStart: Int? = null
+    var savedSystemMobileInOutTopToTop: Int? = null
+    var savedSystemMobileInOutBottomToBottom: Int? = null
+    var mobileSatelliteView: ImageView? = null
     var networkTypeSource: Any? = null
     var signalColorSource: Any? = null
+    var miuiViewModel: Any? = null
+    var originIconInteractor: Any? = null
+    var mobileBinding: Any? = null
     var nativeTextColor: Int? = null
     var dualContainer: FrameLayout? = null
     var dualSignal: ImageView? = null
@@ -2296,12 +2303,22 @@ internal class StatusBarHooks(
         if (!stackedMobilePreferenceListenerRegistered) {
             val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
                 when (key) {
+                    KEY_STACKED_MOBILE_SIGNAL_ENABLED,
+                    KEY_MOBILE_SIGNAL_HIDE_MODE,
+                    KEY_STACKED_MOBILE_SIGNAL_SCALE,
+                    KEY_STACKED_MOBILE_SIGNAL_VERTICAL_OFFSET,
+                    KEY_STACKED_MOBILE_SIGNAL_LEFT_MARGIN,
+                    KEY_STACKED_MOBILE_SIGNAL_RIGHT_MARGIN,
                     mobileNetworkTypeModeKey,
                     KEY_MOBILE_NETWORK_TYPE_POSITION,
                     KEY_MOBILE_NETWORK_TYPE_DISPLAY_LOGIC,
                     KEY_MOBILE_NETWORK_TYPE_CUSTOM_TEXT,
                     KEY_MOBILE_NETWORK_TYPE_SHRINK_5GA_A,
                     KEY_MOBILE_NETWORK_TYPE_BOLD,
+                    KEY_MOBILE_NETWORK_TYPE_SCALE,
+                    KEY_MOBILE_NETWORK_TYPE_VERTICAL_OFFSET,
+                    KEY_MOBILE_NETWORK_TYPE_LEFT_MARGIN,
+                    KEY_MOBILE_NETWORK_TYPE_RIGHT_MARGIN,
                     KEY_STACKED_MOBILE_CORNER_ENABLED,
                     KEY_STACKED_MOBILE_CORNER_RADIUS,
                     KEY_OS4100_STACKED_SIGNAL_IMPL,
@@ -2396,8 +2413,14 @@ internal class StatusBarHooks(
                             registerStackedMobilePresentation(root, enabled)
                             captureMobileNetworkTypeSource(root, chain.getArg(2))
                             synchronized(stackedMobileSignalLock) {
-                                stackedMobilePresentations[root]?.signalColorSource =
-                                    readInheritedField(result, "\$tintLightColorFlow")
+                                stackedMobilePresentations[root]?.let { presentation ->
+                                    val vm = chain.getArg(2)
+                                    presentation.miuiViewModel = vm
+                                    presentation.originIconInteractor = invokeNoArg(vm, "getOriginIconInteractor")
+                                    presentation.mobileBinding = result
+                                    presentation.signalColorSource =
+                                        readInheritedField(result, "\$tintLightColorFlow")
+                                }
                             }
                             refreshStackedMobilePresentations(enabled)
                         }
@@ -2405,6 +2428,42 @@ internal class StatusBarHooks(
                     result
                 }
             hookCount++
+
+            binderClass.methods.firstOrNull { method ->
+                method.name == "updateMobileTypeLayoutParams" &&
+                    method.parameterCount == 3 &&
+                    ImageView::class.java.isAssignableFrom(method.parameterTypes[2])
+            }?.let { updateTypeLayoutMethod ->
+                hookDeoptimized(updateTypeLayoutMethod)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("status-bar:stacked-mobile-type-layout")
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        if (stackedMobileApplying.get() == true) return@intercept result
+                        val imageView = chain.getArg(2) as? ImageView ?: return@intercept result
+                        val presentation = synchronized(stackedMobileSignalLock) {
+                            stackedMobilePresentations.values.firstOrNull {
+                                it.systemMobileType === imageView
+                            }
+                        } ?: return@intercept result
+                        val container = presentation.dualContainer
+                        val networkTypeMode = stackedMobilePreferences
+                            ?.getInt(mobileNetworkTypeModeKey, 0)
+                            ?.coerceIn(0, 2) ?: 0
+                        if (container != null && container.visibility == View.VISIBLE && networkTypeMode == 0) {
+                            val systemMode =
+                                stackedMobilePreferences?.let(::isSystemStackedSignalSelected) == true
+                            stackedMobileApplying.set(true)
+                            try {
+                                anchorSystemMobileTypeToDualSignal(presentation, systemMode)
+                            } finally {
+                                stackedMobileApplying.remove()
+                            }
+                        }
+                        result
+                    }
+                hookCount++
+            }
         }.onFailure { error ->
             btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.WARN, logTag, "Stacked mobile binder hook unavailable", error)
         }
@@ -2718,6 +2777,7 @@ internal class StatusBarHooks(
             ?.toInt()
             ?.coerceIn(0, 4)
             ?: 0
+        val inService = (readInheritedField(currentState, "connected") as? Boolean) ?: true
         synchronized(stackedMobileSignalLock) {
             stackedMobileSubscriptions[subscriptionId] = StackedMobileSubscription(
                 slot = slotIndex,
@@ -2725,6 +2785,7 @@ internal class StatusBarHooks(
                 dataConnected = dataConnected,
                 isDefault = isDefault,
                 signalLevel = signalLevel,
+                inService = inService,
             )
             stackedMobileActiveSubscriptionIds += subscriptionId
         }
@@ -2748,6 +2809,7 @@ internal class StatusBarHooks(
                 dataConnected = previous?.dataConnected,
                 isDefault = previous?.isDefault,
                 signalLevel = previous?.signalLevel ?: 0,
+                inService = previous?.inService ?: true,
             )
         }
         synchronized(stackedMobileSignalLock) {
@@ -2783,6 +2845,10 @@ internal class StatusBarHooks(
             findViewByEntryName(presentation.root, "mobile_signal_container") as? ViewGroup
         presentation.systemMobileType =
             findViewByEntryName(presentation.root, "mobile_type") as? ImageView
+        presentation.systemMobileInOut =
+            findViewByEntryName(presentation.root, "mobile_left_mobile_inout") as? ImageView
+        presentation.mobileSatelliteView =
+            findViewByEntryName(presentation.root, "mobile_satellite") as? ImageView
         presentation.networkTypeView =
             findViewByEntryName(presentation.root, "mobile_type_single") as? TextView
     }
@@ -3077,58 +3143,262 @@ internal class StatusBarHooks(
         return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
     }
 
-    private fun anchorSystemMobileTypeToDualSignal(presentation: StackedMobilePresentation) {
+    private fun resolveSystemUiDimenPx(resources: Resources, name: String, fallbackPx: Int): Int {
+        val id = runCatching { resources.getIdentifier(name, "dimen", systemUiPackageName) }.getOrDefault(0)
+        return if (id != 0) {
+            runCatching { resources.getDimensionPixelSize(id) }.getOrDefault(fallbackPx)
+        } else {
+            fallbackPx
+        }
+    }
+
+    private fun updateMobileTypeDrawableSize(drawable: Drawable, targetSizePx: Int): Boolean {
+        val currentSize = (readInheritedField(drawable, "mMobileTypeSize") as? Number)?.toInt() ?: return false
+        if (currentSize == targetSizePx) return false
+        val textPaint = readInheritedField(drawable, "mMobileTypeTextPaint") as? Paint ?: return false
+        val plusPaint = readInheritedField(drawable, "mMobileTypePlusPaint") as? Paint ?: return false
+        val measureMethod = runCatching { drawable.javaClass.getMethod("measure") }.getOrNull() ?: return false
+        val sizeField = runCatching {
+            drawable.javaClass.getDeclaredField("mMobileTypeSize").apply { isAccessible = true }
+        }.getOrNull() ?: return false
+        // MobileTypeDrawable.measure() rewrites "5G++" to "5G" and sets mShowMobileTypeDoublePlus = true.
+        // Calling measure() again clears that flag unless we restore "5G++" first.
+        val isDoublePlus = readInheritedField(drawable, "mShowMobileTypeDoublePlus") == true
+        val mobileType = readInheritedField(drawable, "mMobileType") as? String
+        if (isDoublePlus && mobileType == "5G") {
+            runCatching {
+                drawable.javaClass.getDeclaredField("mMobileType").apply { isAccessible = true }
+                    .set(drawable, "5G++")
+            }
+        }
+        return runCatching {
+            sizeField.setInt(drawable, targetSizePx)
+            textPaint.textSize = targetSizePx.toFloat()
+            plusPaint.textSize = targetSizePx * 0.83f
+            measureMethod.invoke(drawable)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun anchorSystemMobileTypeToDualSignal(
+        presentation: StackedMobilePresentation,
+        systemMode: Boolean,
+    ) {
         val mobileType = presentation.systemMobileType ?: return
         val dualContainer = presentation.dualContainer ?: return
         val params = mobileType.layoutParams ?: return
         val marginParams = params as? ViewGroup.MarginLayoutParams
+        var changed = false
         if (presentation.savedSystemMobileTypeEndToStart == null) {
             presentation.savedSystemMobileTypeEndToStart = getLayoutParamInt(params, "endToStart")
             presentation.savedSystemMobileTypeTopToTop = getLayoutParamInt(params, "topToTop")
-            presentation.savedSystemMobileTypeEndMargin = marginParams?.marginEnd
-            presentation.savedSystemMobileTypeTopMargin = marginParams?.topMargin
         }
-        setLayoutParamInt(params, "endToStart", dualContainer.id)
-        setLayoutParamInt(params, "topToTop", dualContainer.id)
-        val gapPx = (mobileType.resources.displayMetrics.density * 0.5f).roundToInt()
-        val dualWidth = dualContainer.width.takeIf { it > 0 }
-            ?: resolveDualMobileSignalWidth(presentation.signal)
-        val rightShiftPx = (dualWidth * 0.4f).roundToInt()
-        marginParams?.let { margins ->
-            presentation.savedSystemMobileTypeEndMargin?.let {
-                // Reducing the end margin moves the type toward the signal by 40% of its width.
-                margins.setMarginEnd(it + gapPx - rightShiftPx)
+        if (getLayoutParamInt(params, "endToStart") != dualContainer.id) {
+            setLayoutParamInt(params, "endToStart", dualContainer.id)
+            changed = true
+        }
+        if (getLayoutParamInt(params, "topToTop") != dualContainer.id) {
+            setLayoutParamInt(params, "topToTop", dualContainer.id)
+            changed = true
+        }
+        val drawable = mobileType.drawable
+        if (drawable != null) {
+            val res = mobileType.context.applicationContext?.resources ?: mobileType.resources
+            val density = res.displayMetrics.density
+            val targetTextSize = if (systemMode) {
+                resolveSystemUiDimenPx(res, "stacked_mobile_type_size", (6f * density).roundToInt())
+            } else {
+                resolveSystemUiDimenPx(res, "statusbar_signal_size", (7.16f * density).roundToInt())
             }
-            presentation.savedSystemMobileTypeTopMargin?.let {
-                margins.topMargin = it - gapPx
+            if (updateMobileTypeDrawableSize(drawable, targetTextSize)) {
+                changed = true
+            }
+            val intrinsicWidth = drawable.intrinsicWidth
+            val height = (readInheritedField(drawable, "mHeight") as? Number)?.toInt()
+                ?: drawable.intrinsicHeight
+            if (intrinsicWidth > 0 && height > 0) {
+                val halfToTop = resolveSystemUiDimenPx(
+                    res,
+                    "status_bar_mobile_type_half_to_top_distance",
+                    (4.8f * density).roundToInt(),
+                )
+                val topMargin = halfToTop - (height / 2)
+                val marginEnd = if (systemMode) {
+                    val endOffset = resolveSystemUiDimenPx(
+                        res,
+                        "stacked_mobile_type_end_offset",
+                        (1f * density).roundToInt(),
+                    )
+                    (-intrinsicWidth / 2) - endOffset
+                } else {
+                    val halfMarginEndOffset = resolveSystemUiDimenPx(
+                        res,
+                        "status_bar_mobile_type_half_margin_end_offset",
+                        (-1.8f * density).roundToInt(),
+                    )
+                    val availableHalfOffset = resolveSystemUiDimenPx(
+                        res,
+                        "status_bar_mobile_type_available_half_offset",
+                        (-10.7f * density).roundToInt(),
+                    )
+                    maxOf(-(intrinsicWidth / 2) + halfMarginEndOffset, availableHalfOffset)
+                }
+                if (params.width != intrinsicWidth) {
+                    params.width = intrinsicWidth
+                    changed = true
+                }
+                if (params.height != height) {
+                    params.height = height
+                    changed = true
+                }
+                if (marginParams != null) {
+                    if (marginParams.topMargin != topMargin) {
+                        marginParams.topMargin = topMargin
+                        changed = true
+                    }
+                    if (marginParams.marginEnd != marginEnd) {
+                        marginParams.setMarginEnd(marginEnd)
+                        changed = true
+                    }
+                }
             }
         }
-        mobileType.layoutParams = params
+        if (changed) {
+            mobileType.layoutParams = params
+        }
     }
 
     private fun restoreSystemMobileType(presentation: StackedMobilePresentation) {
         val mobileType = presentation.systemMobileType
         val params = mobileType?.layoutParams
         if (mobileType != null && params != null) {
-            presentation.savedSystemMobileTypeEndToStart?.let {
-                setLayoutParamInt(params, "endToStart", it)
-            }
-            presentation.savedSystemMobileTypeTopToTop?.let {
-                setLayoutParamInt(params, "topToTop", it)
-            }
             val marginParams = params as? ViewGroup.MarginLayoutParams
-            presentation.savedSystemMobileTypeEndMargin?.let {
-                marginParams?.setMarginEnd(it)
+            var changed = false
+            val targetEndToStart = presentation.savedSystemMobileTypeEndToStart ?: presentation.signal.id
+            val targetTopToTop = presentation.savedSystemMobileTypeTopToTop ?: presentation.signal.id
+            if (getLayoutParamInt(params, "endToStart") != targetEndToStart) {
+                setLayoutParamInt(params, "endToStart", targetEndToStart)
+                changed = true
             }
-            presentation.savedSystemMobileTypeTopMargin?.let {
-                marginParams?.topMargin = it
+            if (getLayoutParamInt(params, "topToTop") != targetTopToTop) {
+                setLayoutParamInt(params, "topToTop", targetTopToTop)
+                changed = true
             }
-            mobileType.layoutParams = params
+            val drawable = mobileType.drawable
+            if (drawable != null) {
+                val res = mobileType.context.applicationContext?.resources ?: mobileType.resources
+                val density = res.displayMetrics.density
+                val stockTextSize = resolveSystemUiDimenPx(
+                    res,
+                    "statusbar_signal_size",
+                    (7.16f * density).roundToInt(),
+                )
+                if (updateMobileTypeDrawableSize(drawable, stockTextSize)) {
+                    changed = true
+                }
+                val intrinsicWidth = drawable.intrinsicWidth
+                val height = (readInheritedField(drawable, "mHeight") as? Number)?.toInt()
+                    ?: drawable.intrinsicHeight
+                if (intrinsicWidth > 0 && height > 0) {
+                    val halfToTop = resolveSystemUiDimenPx(
+                        res,
+                        "status_bar_mobile_type_half_to_top_distance",
+                        (4.8f * density).roundToInt(),
+                    )
+                    val halfMarginEndOffset = resolveSystemUiDimenPx(
+                        res,
+                        "status_bar_mobile_type_half_margin_end_offset",
+                        (-1.8f * density).roundToInt(),
+                    )
+                    val availableHalfOffset = resolveSystemUiDimenPx(
+                        res,
+                        "status_bar_mobile_type_available_half_offset",
+                        (-10.7f * density).roundToInt(),
+                    )
+                    val topMargin = halfToTop - (height / 2)
+                    val marginEnd = maxOf(-(intrinsicWidth / 2) + halfMarginEndOffset, availableHalfOffset)
+                    if (params.width != intrinsicWidth) {
+                        params.width = intrinsicWidth
+                        changed = true
+                    }
+                    if (params.height != height) {
+                        params.height = height
+                        changed = true
+                    }
+                    if (marginParams != null) {
+                        if (marginParams.topMargin != topMargin) {
+                            marginParams.topMargin = topMargin
+                            changed = true
+                        }
+                        if (marginParams.marginEnd != marginEnd) {
+                            marginParams.setMarginEnd(marginEnd)
+                            changed = true
+                        }
+                    }
+                }
+            }
+            if (changed) {
+                mobileType.layoutParams = params
+            }
         }
         presentation.savedSystemMobileTypeEndToStart = null
         presentation.savedSystemMobileTypeTopToTop = null
-        presentation.savedSystemMobileTypeEndMargin = null
-        presentation.savedSystemMobileTypeTopMargin = null
+    }
+
+    private fun anchorSystemMobileInOutToDualSignal(presentation: StackedMobilePresentation) {
+        val inOut = presentation.systemMobileInOut ?: return
+        val dualContainer = presentation.dualContainer ?: return
+        val params = inOut.layoutParams ?: return
+        if (presentation.savedSystemMobileInOutEndToStart == null) {
+            presentation.savedSystemMobileInOutEndToStart = getLayoutParamInt(params, "endToStart")
+            presentation.savedSystemMobileInOutTopToTop = getLayoutParamInt(params, "topToTop")
+            presentation.savedSystemMobileInOutBottomToBottom = getLayoutParamInt(params, "bottomToBottom")
+        }
+        var changed = false
+        if (getLayoutParamInt(params, "endToStart") != dualContainer.id) {
+            setLayoutParamInt(params, "endToStart", dualContainer.id)
+            changed = true
+        }
+        if (getLayoutParamInt(params, "topToTop") != dualContainer.id) {
+            setLayoutParamInt(params, "topToTop", dualContainer.id)
+            changed = true
+        }
+        if (getLayoutParamInt(params, "bottomToBottom") != dualContainer.id) {
+            setLayoutParamInt(params, "bottomToBottom", dualContainer.id)
+            changed = true
+        }
+        if (changed) {
+            inOut.layoutParams = params
+        }
+    }
+
+    private fun restoreSystemMobileInOut(presentation: StackedMobilePresentation) {
+        val inOut = presentation.systemMobileInOut
+        val params = inOut?.layoutParams
+        if (inOut != null && params != null) {
+            var changed = false
+            val targetEndToStart = presentation.savedSystemMobileInOutEndToStart ?: presentation.signal.id
+            val targetTopToTop = presentation.savedSystemMobileInOutTopToTop ?: presentation.signal.id
+            val targetBottomToBottom = presentation.savedSystemMobileInOutBottomToBottom ?: presentation.signal.id
+            if (getLayoutParamInt(params, "endToStart") != targetEndToStart) {
+                setLayoutParamInt(params, "endToStart", targetEndToStart)
+                changed = true
+            }
+            if (getLayoutParamInt(params, "topToTop") != targetTopToTop) {
+                setLayoutParamInt(params, "topToTop", targetTopToTop)
+                changed = true
+            }
+            if (getLayoutParamInt(params, "bottomToBottom") != targetBottomToBottom) {
+                setLayoutParamInt(params, "bottomToBottom", targetBottomToBottom)
+                changed = true
+            }
+            if (changed) {
+                inOut.layoutParams = params
+            }
+        }
+        presentation.savedSystemMobileInOutEndToStart = null
+        presentation.savedSystemMobileInOutTopToTop = null
+        presentation.savedSystemMobileInOutBottomToBottom = null
     }
 
     private fun readCurrentFlowValue(flow: Any?): Any? = flow?.let {
@@ -3235,6 +3505,23 @@ internal class StatusBarHooks(
     }
 
     fun shouldHideSystemMobileSignal(view: View?, configuredMode: Int): Boolean {
+        if (view != null) {
+            val hostPresentation = synchronized(stackedMobileSignalLock) {
+                stackedMobilePresentations.values.firstOrNull { presentation ->
+                    presentation.dualContainer != null &&
+                        presentation.dualContainer?.visibility == View.VISIBLE &&
+                        (presentation.signal === view || presentation.mobileSignalContainer === view)
+                }
+            }
+            if (hostPresentation != null) {
+                if (view === hostPresentation.signal && isDualMobileSignalReady(hostPresentation)) {
+                    return true
+                }
+                if (view === hostPresentation.mobileSignalContainer) {
+                    return false
+                }
+            }
+        }
         if (view != null &&
             stackedMobilePreferences?.let(::isSystemStackedSignalSelected) == true &&
             !isSystemStackedStyleActive(view.context)
@@ -3333,8 +3620,9 @@ internal class StatusBarHooks(
         }
         // SystemUI binds the stock type drawable to its own subscription. Keep that
         // entire root for the upper row so the binder also owns subsequent type changes.
-        val rows = if (enabled && systemStyleActive && isStackedMobileDualSim()) {
-            stackedMobileRenderOrder(presentation.root)
+        val rows = if (enabled && systemStyleActive) {
+            val siblingRows = stackedMobileRenderOrder(presentation.root)
+            if (siblingRows.size >= 2) siblingRows else emptyList()
         } else emptyList()
         val useStacked = rows.size >= 2
         val isHost = useStacked && rows.first().first == presentation.subscriptionId
@@ -3343,6 +3631,9 @@ internal class StatusBarHooks(
             ?.coerceIn(0, 2) ?: 0
         if (!useStacked || mobileNetworkTypeMode != 0) {
             restoreSystemMobileType(presentation)
+        }
+        if (!useStacked || !isHost) {
+            restoreSystemMobileInOut(presentation)
         }
         applyIndependentMobileType(presentation, !useStacked || isHost)
         if (!useStacked) {
@@ -3417,13 +3708,14 @@ internal class StatusBarHooks(
             SystemOs4100StackedSignalDrawable(
                 primaryLevel = upperSubscription.signalLevel,
                 secondaryLevel = lowerSubscription.signalLevel,
-                primaryInService = upperSubscription.signalLevel >= 0,
+                primaryInService = upperSubscription.inService,
+                secondaryInService = lowerSubscription.inService,
             )
         } else {
             val cornerSettings = stackedMobilePreferences?.let(::readStackedMobileCornerSettings)
             StackedMobileDrawable(
-                upperSubscription.signalLevel,
-                lowerSubscription.signalLevel,
+                if (upperSubscription.inService) upperSubscription.signalLevel else 0,
+                if (lowerSubscription.inService) lowerSubscription.signalLevel else 0,
                 cornerSettings?.takeIf { it.enabled }?.radiusDp?.times(density),
             )
         }
@@ -3438,28 +3730,88 @@ internal class StatusBarHooks(
         if (mobileNetworkTypeMode == 0) {
             // SystemUI anchors mobile_type to mobile_signal.  The latter is GONE while the
             // merged glyph is active, so keep the stock network type anchored to its replacement.
-            anchorSystemMobileTypeToDualSignal(presentation)
+            stackedMobileApplying.set(true)
+            try {
+                anchorSystemMobileTypeToDualSignal(presentation, systemMode)
+            } finally {
+                stackedMobileApplying.remove()
+            }
         }
+        anchorSystemMobileInOutToDualSignal(presentation)
         setDualMobileSignalVisibility(presentation, true)
     }
 
-    private fun isStackedMobileDualSim(): Boolean = synchronized(stackedMobileSignalLock) {
-        val controllerCount = stackedMobileNetworkController?.let { networkController ->
-            val controllers = readInstanceField(networkController, "mMobileSignalControllers")
-            (controllers as? android.util.SparseArray<*>)?.size() ?: 0
-        } ?: 0
-        stackedMobileActiveSubscriptionIds.size >= 2 || controllerCount >= 2
+    private fun isSystemUiMobileRootVisible(presentation: StackedMobilePresentation): Boolean {
+        val binding = presentation.mobileBinding
+        if (binding != null) {
+            val shouldBeVisible = runCatching {
+                binding.javaClass.getMethod("getShouldIconBeVisible").invoke(binding) as? Boolean
+            }.getOrNull()
+            if (shouldBeVisible != null) return shouldBeVisible
+        }
+        val vm = presentation.miuiViewModel
+        if (vm != null) {
+            val visibleFlow = invokeNoArg(vm, "isVisible")
+            val value = readCurrentFlowValue(visibleFlow)
+            val first = readInheritedField(value, "first") as? Boolean
+            if (first != null) return first
+        }
+        return presentation.rootHiddenByStacked || presentation.root.visibility == View.VISIBLE
+    }
+
+    private fun resolveLiveMobileSubscription(
+        presentation: StackedMobilePresentation,
+        cached: StackedMobileSubscription?,
+    ): StackedMobileSubscription? {
+        val interactor = presentation.originIconInteractor
+        val liveInService = interactor?.let {
+            readCurrentFlowValue(invokeNoArg(it, "isInService")) as? Boolean
+        }
+        val liveLevel = interactor?.let {
+            val signalModel = readCurrentFlowValue(invokeNoArg(it, "getSignalLevelIcon"))
+            val fromModel = (invokeNoArg(signalModel, "getLevel") as? Number)?.toInt()
+                ?: (readInheritedField(signalModel, "level") as? Number)?.toInt()
+            fromModel ?: (readCurrentFlowValue(readInheritedField(it, "cellularShownLevel")) as? Number)?.toInt()
+        }?.coerceIn(0, 4)
+        val liveDataConnected = interactor?.let {
+            readCurrentFlowValue(invokeNoArg(it, "isDataConnected")) as? Boolean
+        }
+        val liveIsDefault = interactor?.let {
+            readCurrentFlowValue(invokeNoArg(it, "getMobileIsDefault")) as? Boolean
+        }
+        if (cached == null && liveInService == null && liveLevel == null) {
+            return null
+        }
+        val slot = cached?.slot ?: SubscriptionManager.getSlotIndex(presentation.subscriptionId).coerceAtLeast(0)
+        val dataSim = resolveDataSim(presentation.subscriptionId, cached?.dataSim)
+        return StackedMobileSubscription(
+            slot = slot,
+            dataSim = dataSim,
+            dataConnected = liveDataConnected ?: cached?.dataConnected,
+            isDefault = liveIsDefault ?: cached?.isDefault,
+            signalLevel = liveLevel ?: cached?.signalLevel ?: 0,
+            inService = liveInService ?: cached?.inService ?: true,
+        )
     }
 
     private fun stackedMobileRenderOrder(root: ViewGroup): List<Pair<Int, StackedMobileSubscription>> {
         // Only merge siblings. A lockscreen or another display's root cannot host this icon.
-        val rows = synchronized(stackedMobileSignalLock) {
+        val siblings = synchronized(stackedMobileSignalLock) {
             stackedMobilePresentations.values
                 .filter { it.root.isAttachedToWindow && it.root.parent === root.parent }
-                .map { it.subscriptionId }
-                .distinct()
-                .mapNotNull { id -> stackedMobileSubscriptions[id]?.let { id to it } }
         }
+        if (siblings.any { it.mobileSatelliteView?.visibility == View.VISIBLE }) {
+            return emptyList()
+        }
+        val rows = siblings
+            .filter(::isSystemUiMobileRootVisible)
+            .distinctBy { it.subscriptionId }
+            .mapNotNull { presentation ->
+                val cached = synchronized(stackedMobileSignalLock) {
+                    stackedMobileSubscriptions[presentation.subscriptionId]
+                }
+                resolveLiveMobileSubscription(presentation, cached)?.let { presentation.subscriptionId to it }
+            }
         if (rows.size < 2) return emptyList()
 
         // Controller callbacks for the two SIMs arrive separately. Prefer the live ID
@@ -3488,13 +3840,14 @@ internal class StatusBarHooks(
             // The ROM's ConstraintLayout.LayoutParams copy constructor aliases mWidget.
             // Give addView plain margins so it creates a separate widget for the overlay.
             val source = presentation.signal.layoutParams
+            val size = resolveDualMobileSignalSize(presentation.signal)
             layoutParams = when (source) {
-                is ViewGroup.MarginLayoutParams -> ViewGroup.MarginLayoutParams(source)
-                null -> ViewGroup.LayoutParams(
-                    resolveDualMobileSignalWidth(presentation.signal),
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                )
-                else -> ViewGroup.LayoutParams(source)
+                is ViewGroup.MarginLayoutParams -> ViewGroup.MarginLayoutParams(source).apply {
+                    width = size
+                    height = size
+                }
+                null -> ViewGroup.LayoutParams(size, size)
+                else -> ViewGroup.LayoutParams(size, size)
             }
             addView(
                 ImageView(context).apply {
@@ -3506,7 +3859,11 @@ internal class StatusBarHooks(
                     )
                 },
             )
-        }.also { signalContainer.addView(it) }
+        }.also { container ->
+            // Insert at mobile_signal's index so mobile_type, inout arrows, roaming, and special 5G draw above it.
+            val insertIndex = signalContainer.indexOfChild(presentation.signal).let { if (it >= 0) it else 0 }
+            signalContainer.addView(container, insertIndex)
+        }
 
         presentation.dualContainer = dualContainer
         presentation.dualSignal = dualContainer.getChildAt(0) as? ImageView ?: return
@@ -3535,23 +3892,29 @@ internal class StatusBarHooks(
         }
     }
 
-    private fun resolveDualMobileSignalWidth(signal: ImageView): Int {
-        val density = signal.resources.displayMetrics.density
-        val measured = signal.width
-        if (measured > 0) return measured
+    private fun resolveDualMobileSignalSize(signal: ImageView): Int {
+        val res = signal.context.applicationContext?.resources ?: signal.resources
+        val density = res.displayMetrics.density
+        val dimenSize = resolveSystemUiDimenPx(res, "status_bar_icon_height", 0)
+        if (dimenSize > 0) return dimenSize
+        val layoutHeight = signal.layoutParams?.height ?: 0
+        if (layoutHeight > 0) return layoutHeight
         val layoutWidth = signal.layoutParams?.width ?: 0
         if (layoutWidth > 0) return layoutWidth
+        val measured = signal.width
+        if (measured > 0) return measured
         if (signal.minimumWidth > 0) return signal.minimumWidth
-        return (18f * density).roundToInt()
+        return (20f * density).roundToInt()
     }
 
     private fun updateDualMobileSignalLayout(presentation: StackedMobilePresentation) {
         val dualContainer = presentation.dualContainer ?: return
         val dualSignal = presentation.dualSignal ?: return
-        val width = resolveDualMobileSignalWidth(presentation.signal)
+        val size = resolveDualMobileSignalSize(presentation.signal)
         dualContainer.layoutParams?.let { params ->
-            if (params.width != width) {
-                params.width = width
+            if (params.width != size || params.height != size) {
+                params.width = size
+                params.height = size
                 dualContainer.layoutParams = params
             }
         }
@@ -3605,13 +3968,17 @@ internal class StatusBarHooks(
         }
     }
 
-    private fun setDualMobileSignalVisibility(presentation: StackedMobilePresentation, visible: Boolean) {
-        val dualContainer = presentation.dualContainer
-        val replacementReady = dualContainer != null &&
-            presentation.dualSignal?.drawable != null &&
+    private fun isDualMobileSignalReady(presentation: StackedMobilePresentation): Boolean {
+        val dualContainer = presentation.dualContainer ?: return false
+        return presentation.dualSignal?.drawable != null &&
             dualContainer.parent === presentation.mobileSignalContainer &&
             dualContainer.isAttachedToWindow &&
             dualContainer.width > 0 && dualContainer.height > 0
+    }
+
+    private fun setDualMobileSignalVisibility(presentation: StackedMobilePresentation, visible: Boolean) {
+        val dualContainer = presentation.dualContainer
+        val replacementReady = isDualMobileSignalReady(presentation)
         dualContainer?.visibility = if (visible) View.VISIBLE else View.GONE
         // Do not trade a known-good system glyph for an unmeasured replacement.  This is also
         // important while SystemUI is rebuilding its status-bar hierarchy after configuration
@@ -3622,6 +3989,7 @@ internal class StatusBarHooks(
 
     private fun restoreDualMobileSignal(presentation: StackedMobilePresentation) {
         restoreSystemMobileType(presentation)
+        restoreSystemMobileInOut(presentation)
         presentation.dualContainer?.let { container ->
             (container.parent as? ViewGroup)?.removeView(container)
         }
@@ -3666,7 +4034,16 @@ internal class StatusBarHooks(
         }
         presentation.signal.visibility = View.VISIBLE
         presentation.mobileSignalContainer?.visibility = View.VISIBLE
-        if (presentation.root.visibility == View.VISIBLE) restoreModernMobileVisibleState(presentation.root)
+        if (presentation.root.visibility == View.VISIBLE) {
+            runCatching {
+                presentation.root.javaClass.methods.firstOrNull {
+                    it.name == "setRemove" &&
+                        it.parameterCount == 1 &&
+                        it.parameterTypes[0] == Boolean::class.javaPrimitiveType
+                }?.invoke(presentation.root, false)
+            }
+            restoreModernMobileVisibleState(presentation.root)
+        }
         presentation.signal.requestLayout()
         presentation.mobileSignalContainer?.requestLayout()
         presentation.root.requestLayout()
@@ -3703,6 +4080,13 @@ internal class StatusBarHooks(
 
     private fun setStackedMobileViewVisibility(view: View, visibility: Int) {
         view.visibility = visibility
+    }
+
+    private fun invokeNoArg(target: Any?, methodName: String): Any? = target?.let {
+        runCatching {
+            it.javaClass.methods.firstOrNull { method -> method.name == methodName && method.parameterCount == 0 }
+                ?.invoke(it)
+        }.getOrNull()
     }
 
     private fun invokeInt(target: Any, methodName: String): Int? = runCatching {
@@ -3843,20 +4227,31 @@ private const val KEY_MOBILE_NETWORK_TYPE_DISPLAY_LOGIC = "mobile_network_type_d
                     refreshStackedMobilePresentations(enabled)
                 }
             }
-            cr.registerContentObserver(
+            val registerForUser = runCatching {
+                cr.javaClass.getMethod(
+                    "registerContentObserver",
+                    Uri::class.java,
+                    Boolean::class.javaPrimitiveType,
+                    android.database.ContentObserver::class.java,
+                    Int::class.javaPrimitiveType,
+                )
+            }.getOrNull()
+            fun registerObserver(uri: Uri) {
+                if (registerForUser != null) {
+                    runCatching { registerForUser.invoke(cr, uri, false, observer, -1) }
+                        .onFailure { cr.registerContentObserver(uri, false, observer) }
+                } else {
+                    cr.registerContentObserver(uri, false, observer)
+                }
+            }
+            registerObserver(
                 android.provider.Settings.System.getUriFor(Os4100StackedSignalSettingsHook.SYSTEM_STACKED_STYLE_KEY),
-                false,
-                observer,
             )
-            cr.registerContentObserver(
+            registerObserver(
                 android.provider.Settings.System.getUriFor("beidou_satellite_state"),
-                false,
-                observer,
             )
-            cr.registerContentObserver(
+            registerObserver(
                 android.provider.Settings.System.getUriFor("satellite_state"),
-                false,
-                observer,
             )
         }
     }
@@ -3889,6 +4284,7 @@ private const val KEY_MOBILE_NETWORK_TYPE_DISPLAY_LOGIC = "mobile_network_type_d
         private val primaryLevel: Int,
         private val secondaryLevel: Int,
         private val primaryInService: Boolean,
+        private val secondaryInService: Boolean,
     ) : Drawable() {
         private val activePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.FILL
@@ -3909,7 +4305,8 @@ private const val KEY_MOBILE_NETWORK_TYPE_DISPLAY_LOGIC = "mobile_network_type_d
                 ?: android.graphics.Color.WHITE
             val baseAlpha = (android.graphics.Color.alpha(baseColor) * drawableAlpha) / 255
             activePaint.color = (baseColor and 0x00FFFFFF) or (baseAlpha shl 24)
-            inactivePaint.color = (baseColor and 0x00FFFFFF) or (((baseAlpha * 97) / 255) shl 24)
+            // Exact OS 4.100 40% inactive alpha (#66FFFFFF / #4C000000).
+            inactivePaint.color = (baseColor and 0x00FFFFFF) or (((baseAlpha * 102) / 255) shl 24)
 
             val side = minOf(b.width(), b.height()).toFloat()
             val scale = side / 20f
@@ -3925,7 +4322,7 @@ private const val KEY_MOBILE_NETWORK_TYPE_DISPLAY_LOGIC = "mobile_network_type_d
             val pTops = floatArrayOf(9.916f, 8.475f, 6.176f, 3.876f)
             val pW = 2.48f
             val pBottom = 12.319f
-            val r = 0.75f
+            val r = 0.85f
             val pLevel = if (primaryInService) primaryLevel.coerceIn(0, 4) else 0
             for (i in 0..3) {
                 rect.set(pXs[i], pTops[i], pXs[i] + pW, pBottom)
@@ -3948,7 +4345,7 @@ private const val KEY_MOBILE_NETWORK_TYPE_DISPLAY_LOGIC = "mobile_network_type_d
             val sW = 2.48f
             val sTop = 13.723f
             val sBottom = 16.119f
-            val sLevel = secondaryLevel.coerceIn(0, 4)
+            val sLevel = if (secondaryInService) secondaryLevel.coerceIn(0, 4) else 0
             for (i in 0..3) {
                 rect.set(sXs[i], sTop, sXs[i] + sW, sBottom)
                 canvas.drawRoundRect(rect, r, r, if (i < sLevel) activePaint else inactivePaint)

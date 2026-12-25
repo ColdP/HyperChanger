@@ -2,6 +2,8 @@
 // Copyright 2026 btm_m
 package btm.m.os4.systemuihook.newnotificationcenter
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.SharedPreferences
 import android.graphics.Color
@@ -14,8 +16,10 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
+import btm.m.os4.systemuihook.KEY_LOCKSCREEN_BOTTOM_CUSTOM_TEXT
 import btm.m.os4.systemuihook.WallpaperClockDepth
 import btm.m.os4.systemuihook.hypermusiccover.Xp
+import btm.m.os4.systemuihook.readLockscreenBottomSettings
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -101,6 +105,8 @@ object ImmersiveShadeController {
             key == KEY_IOS_NOTIFICATION_HEADER_ICON_TEXT_SPACING ||
             key == KEY_IOS_NOTIFICATION_SHORTCUTS ||
             key == KEY_IOS_NOTIFICATION_SHORTCUTS_BOTTOM_OFFSET ||
+            key == KEY_IOS_NOTIFICATION_FOLLOW_LOCKSCREEN_BOTTOM_TEXT ||
+            key == KEY_LOCKSCREEN_BOTTOM_CUSTOM_TEXT ||
             key == KEY_IOS_NOTIFICATION_BOTTOM_OFFSET ||
             key == KEY_IOS_NOTIFICATION_HEADER_GAP ||
             key == KEY_IMMERSIVE_NOTIFICATION_BLUR_INTENSITY ||
@@ -219,8 +225,15 @@ object ImmersiveShadeController {
         enabled && keyguardShowing != true && !state.controlCenter && !state.switching && host?.effectActive() == true
 
     @JvmStatic
-    fun shouldDeferNotificationHide(): Boolean =
-        isNotificationPanelEnabled() && !state.switching && state.progress > 0f
+    fun shouldDeferNotificationHide(): Boolean {
+        val anim = settleAnimator
+        return isNotificationPanelEnabled() &&
+            !state.switching &&
+            state.progress > 0f &&
+            anim != null &&
+            anim.isRunning &&
+            settleTarget <= 0f
+    }
 
     @JvmStatic
     fun onRawControllerAvailable() {
@@ -271,6 +284,16 @@ object ImmersiveShadeController {
                 state.move(anim.animatedValue as Float)
                 applyProgress()
             }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (settleAnimator !== animation) return
+                    settleAnimator = null
+                    if (settleTarget <= 0f) {
+                        state.move(0f)
+                        hideLayer()
+                    }
+                }
+            })
         }
         settleAnimator = settle
         settleTarget = target
@@ -348,9 +371,18 @@ object ImmersiveShadeController {
 
     @JvmStatic
     fun applyProgress() {
-        if (keyguardShowing == true) return
-        val h = host ?: return
-        val frame = h.frame() ?: return
+        if (keyguardShowing == true) {
+            ShadeHooks.finishDeferredHide()
+            return
+        }
+        val h = host ?: run {
+            ShadeHooks.finishDeferredHide()
+            return
+        }
+        val frame = h.frame() ?: run {
+            ShadeHooks.finishDeferredHide()
+            return
+        }
         if (state.controlCenter || state.progress <= 0f || state.switchFraction <= 0f || !h.effectActive()) {
             hideLayer()
             return
@@ -517,6 +549,11 @@ object ImmersiveShadeController {
 
         val extensions = readImmersiveNotificationExtensions(prefs)
         ShadePresentation.setCapsuleEnabled(extensions.showCapsule)
+        ShadePresentation.setFollowLockscreenBottomText(
+            readIosNotificationFollowLockscreenBottomText(prefs),
+            readLockscreenBottomSettings(prefs).customText,
+            motion.wallpaperDim,
+        )
 
         val staged = readIosNotificationStagedExpansion(prefs)
         val expansionChanged = stagedExpansion != staged

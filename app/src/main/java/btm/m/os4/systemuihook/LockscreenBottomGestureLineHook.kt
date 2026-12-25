@@ -3,14 +3,19 @@
 package btm.m.os4.systemuihook
 
 import android.content.SharedPreferences
-import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.Editable
+import android.text.TextUtils
+import android.text.TextWatcher
+import android.util.TypedValue
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.MotionEvent
@@ -56,6 +61,9 @@ internal class LockscreenBottomGestureLineHook(
     private var darkStyle: Boolean = false
 
     @Volatile
+    private var darkStyleInitialized: Boolean = false
+
+    @Volatile
     private var dozing: Boolean = false
 
     @Volatile
@@ -63,6 +71,9 @@ internal class LockscreenBottomGestureLineHook(
 
     @Volatile
     private var bouncerShowing: Boolean = false
+
+    @Volatile
+    private var editorButtonShowing: Boolean = false
 
     @Volatile
     private var screenInteractive: Boolean = true
@@ -98,147 +109,170 @@ internal class LockscreenBottomGestureLineHook(
     private fun refreshAllFromPreferences() {
         val prefs = preferencesRef ?: return
         val settings = readLockscreenBottomSettings(prefs)
+        if (activeController == null) {
+            bottomAreaInjectorRef?.get()?.let { attachFromBottomAreaInjector(it, prefs) }
+                ?: panelViewControllerRef?.get()?.let { ensureAttachedFromPanel(it, prefs) }
+        }
         activeController?.applySettings(settings, forceMaterialReapply = true)
-        indicationControllerRef?.get()?.let { controller ->
+    }
+
+    private fun updateDarkStyleState(isDark: Boolean) {
+        val changed = !darkStyleInitialized || darkStyle != isDark || latestDarkStyle != isDark
+        darkStyle = isDark
+        latestDarkStyle = isDark
+        darkStyleInitialized = true
+        if (changed) {
+            activeController?.onDarkStyleChanged(isDark)
             runCatching {
-                controller.javaClass
-                    .getMethod("updateDeviceEntryIndication", Boolean::class.javaPrimitiveType)
-                    .invoke(controller, false)
+                btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.onLockscreenBottomDarkStyleChanged()
             }
         }
     }
 
     private fun installIndicationControllerHooks(
         classLoader: ClassLoader,
-        preferences: SharedPreferences,
+        @Suppress("UNUSED_PARAMETER") preferences: SharedPreferences,
     ) {
+        val controllerClass = runCatching {
+            classLoader.loadClass(KEYGUARD_INDICATION_CONTROLLER_CLASS)
+        }.onFailure { error ->
+            HookModuleLogger.log(
+                module,
+                Log.ERROR,
+                logTag,
+                "Could not load KeyguardIndicationController",
+                error,
+            )
+        }.getOrNull() ?: return
+
+        val darkStyleField = runCatching {
+            controllerClass.getDeclaredField("mDarkStyle").apply { isAccessible = true }
+        }.getOrNull()
+        val visibleField = runCatching {
+            controllerClass.getDeclaredField("mVisible").apply { isAccessible = true }
+        }.getOrNull()
+        val dozingField = runCatching {
+            controllerClass.getDeclaredField("mDozing").apply { isAccessible = true }
+        }.getOrNull()
+
         runCatching {
-            val controllerClass = classLoader.loadClass(KEYGUARD_INDICATION_CONTROLLER_CLASS)
-            val indicationClass = classLoader.loadClass(KEYGUARD_INDICATION_CLASS)
-            val rotateField = controllerClass.getDeclaredField("mRotateTextViewController")
-                .apply { isAccessible = true }
-            val initialColorField = controllerClass.getDeclaredField("mInitialTextColorState")
-                .apply { isAccessible = true }
-            val darkStyleField = controllerClass.getDeclaredField("mDarkStyle")
-                .apply { isAccessible = true }
-            val visibleField = controllerClass.getDeclaredField("mVisible")
-                .apply { isAccessible = true }
-            val dozingField = controllerClass.getDeclaredField("mDozing")
-                .apply { isAccessible = true }
-
-            val msgField = indicationClass.getDeclaredField("mMessage").apply { isAccessible = true }
-            val colorField = indicationClass.getDeclaredField("mTextColor").apply { isAccessible = true }
-            val clickField = indicationClass.getDeclaredField("mOnClickListener").apply { isAccessible = true }
-            val bgField = indicationClass.getDeclaredField("mBackground").apply { isAccessible = true }
-            val minVisField = indicationClass.getDeclaredField("mMinVisibilityMillis").apply { isAccessible = true }
-            val liveField = indicationClass.getDeclaredField("mForceAccessibilityLiveRegionAssertive")
-                .apply { isAccessible = true }
-            val noArgCtor = runCatching {
-                indicationClass.getDeclaredConstructor().apply { isAccessible = true }
-            }.getOrNull()
-
-            fun buildIndication(message: String, colorStateList: ColorStateList): Any? {
-                val instance = noArgCtor?.newInstance() ?: return null
-                msgField.set(instance, message)
-                colorField.set(instance, colorStateList)
-                clickField.set(instance, null)
-                bgField.set(instance, null)
-                minVisField.set(instance, null)
-                liveField.setBoolean(instance, false)
-                return instance
-            }
-
-            module.hook(controllerClass.getMethod("updateDeviceEntryIndication", Boolean::class.javaPrimitiveType))
+            module.hookDeoptimized(controllerClass.getMethod("updateDeviceEntryIndication", Boolean::class.javaPrimitiveType))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("lockscreen-bottom-custom-text:update")
                 .intercept { chain ->
                     val result = chain.proceed()
                     val controller = chain.thisObject
                     indicationControllerRef = WeakReference(controller)
-                    runCatching {
-                        val isDark = darkStyleField.getBoolean(controller)
-                        val isVisible = visibleField.getBoolean(controller)
-                        val isDozing = dozingField.getBoolean(controller)
-                        darkStyle = isDark
-                        indicationVisible = isVisible
-                        val wasDozing = dozing
-                        dozing = isDozing
-                        activeController?.onDarkStyleChanged(isDark)
-                        if (wasDozing != isDozing) {
-                            activeController?.onDozingChanged(isDozing)
-                        }
-
-                        val rotateController = rotateField.get(controller) ?: return@runCatching
-                        val settings = readLockscreenBottomSettings(preferences)
-                        if (!isVisible || isDozing) return@runCatching
-
-                        if (settings.customText.isEmpty()) {
-                            rotateController.javaClass
-                                .getMethod("hideIndication", Int::class.javaPrimitiveType)
-                                .invoke(rotateController, INDICATION_TYPE_OWNER_INFO)
-                        } else {
-                            val colorState = (initialColorField.get(controller) as? ColorStateList)
-                                ?: ColorStateList.valueOf(
-                                    if (isDark) 0xCC000000.toInt() else 0xCCFFFFFF.toInt(),
-                                )
-                            val indication = buildIndication(settings.customText, colorState)
-                            if (indication != null) {
-                                rotateController.javaClass.getMethod(
-                                    "updateIndication",
-                                    Int::class.javaPrimitiveType,
-                                    indicationClass,
-                                    Boolean::class.javaPrimitiveType,
-                                ).invoke(rotateController, INDICATION_TYPE_OWNER_INFO, indication, false)
+                    darkStyleField?.let { field ->
+                        runCatching { field.getBoolean(controller) }.onSuccess(::updateDarkStyleState)
+                    }
+                    visibleField?.let { field ->
+                        runCatching { field.getBoolean(controller) }.onSuccess { indicationVisible = it }
+                    }
+                    dozingField?.let { field ->
+                        runCatching { field.getBoolean(controller) }.onSuccess { isDozing ->
+                            val wasDozing = dozing
+                            dozing = isDozing
+                            if (wasDozing != isDozing) {
+                                activeController?.onDozingChanged(isDozing)
                             }
                         }
-                    }.onFailure { error ->
-                        HookModuleLogger.log(
-                            module,
-                            Log.WARN,
-                            logTag,
-                            "Could not update lockscreen custom bottom text",
-                            error,
-                        )
                     }
+                    activeController?.syncCustomBottomText()
                     result
                 }
-
-            runCatching {
-                module.hook(controllerClass.getMethod("setDarkStyle", Boolean::class.javaPrimitiveType))
-                    .setExceptionMode(ExceptionMode.PROTECTIVE)
-                    .setId("lockscreen-gesture-line:dark-style")
-                    .intercept { chain ->
-                        val result = chain.proceed()
-                        val isDark = chain.getArg(0) as? Boolean ?: false
-                        darkStyle = isDark
-                        activeController?.onDarkStyleChanged(isDark)
-                        result
-                    }
-            }
-
-            runCatching {
-                module.hook(controllerClass.getMethod("setVisible", Boolean::class.javaPrimitiveType))
-                    .setExceptionMode(ExceptionMode.PROTECTIVE)
-                    .setId("lockscreen-gesture-line:indication-visible")
-                    .intercept { chain ->
-                        val result = chain.proceed()
-                        val visible = chain.getArg(0) as? Boolean ?: false
-                        indicationVisible = visible
-                        activeController?.onLockscreenVisibilityChanged()
-                        result
-                    }
-            }
-
-            HookModuleLogger.log(module, Log.INFO, logTag, "Installed lockscreen custom bottom text & dark-style hooks")
         }.onFailure { error ->
             HookModuleLogger.log(
                 module,
-                Log.ERROR,
+                Log.WARN,
                 logTag,
-                "Could not install lockscreen indication hooks",
+                "Could not hook updateDeviceEntryIndication",
                 error,
             )
         }
+
+        runCatching {
+            module.hookDeoptimized(controllerClass.getMethod("setDarkStyle", Boolean::class.javaPrimitiveType))
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("lockscreen-gesture-line:dark-style")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    indicationControllerRef = WeakReference(chain.thisObject)
+                    val isDark = chain.getArg(0) as? Boolean ?: false
+                    updateDarkStyleState(isDark)
+                    result
+                }
+        }.onFailure { error ->
+            HookModuleLogger.log(
+                module,
+                Log.WARN,
+                logTag,
+                "Could not hook setDarkStyle",
+                error,
+            )
+        }
+
+        runCatching {
+            module.hookDeoptimized(controllerClass.getMethod("setVisible", Boolean::class.javaPrimitiveType))
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("lockscreen-gesture-line:indication-visible")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    indicationControllerRef = WeakReference(chain.thisObject)
+                    val visible = chain.getArg(0) as? Boolean ?: false
+                    indicationVisible = visible
+                    activeController?.onLockscreenVisibilityChanged()
+                    result
+                }
+        }.onFailure { error ->
+            HookModuleLogger.log(
+                module,
+                Log.WARN,
+                logTag,
+                "Could not hook setVisible",
+                error,
+            )
+        }
+
+        HookModuleLogger.log(module, Log.INFO, logTag, "Installed lockscreen indication state hooks")
+    }
+
+    private fun attachFromBottomAreaInjector(injector: Any, preferences: SharedPreferences) {
+        bottomAreaInjectorRef = WeakReference(injector)
+        val bottomArea = runCatching {
+            injector.javaClass.getDeclaredField("mKeyguardBottomAreaView")
+                .apply { isAccessible = true }
+                .get(injector) as? FrameLayout
+        }.getOrNull() ?: return
+        val indicationText = runCatching {
+            injector.javaClass.getDeclaredField("mIndicationTextBottom")
+                .apply { isAccessible = true }
+                .get(injector) as? TextView
+        }.getOrNull()
+        val customButton = runCatching {
+            injector.javaClass.getDeclaredField("mCustomLockscreenButton")
+                .apply { isAccessible = true }
+                .get(injector) as? View
+        }.getOrNull()
+        if (!darkStyleInitialized) {
+            runCatching {
+                injector.javaClass.getDeclaredField("mBottomIconRectIsDeep")
+                    .apply { isAccessible = true }
+                    .getBoolean(injector)
+            }.onSuccess(::updateDarkStyleState)
+        }
+        attachController(bottomArea, indicationText, customButton, preferences)
+    }
+
+    private fun ensureAttachedFromPanel(panel: Any, preferences: SharedPreferences) {
+        val current = activeController
+        if (current != null && current.host.isAttachedToWindow) return
+        val injector = runCatching {
+            panel.javaClass.getDeclaredField("keyguardBottomAreaInjector")
+                .apply { isAccessible = true }
+                .get(panel)
+        }.getOrNull() ?: return
+        attachFromBottomAreaInjector(injector, preferences)
     }
 
     private fun installBottomAreaInjectorHooks(
@@ -249,9 +283,6 @@ internal class LockscreenBottomGestureLineHook(
             val injectorClass = classLoader.loadClass(KEYGUARD_BOTTOM_AREA_INJECTOR_CLASS)
             val bottomAreaViewClass = classLoader.loadClass(KEYGUARD_BOTTOM_AREA_VIEW_CLASS)
             val setViewMethod = injectorClass.getMethod("setView", bottomAreaViewClass)
-            val indicationTextBottomField = runCatching {
-                injectorClass.getDeclaredField("mIndicationTextBottom").apply { isAccessible = true }
-            }.getOrNull()
 
             module.hookDeoptimized(setViewMethod)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
@@ -265,21 +296,32 @@ internal class LockscreenBottomGestureLineHook(
                         activeController?.detach()
                         activeController = null
                     } else {
-                        val indicationText = runCatching {
-                            indicationTextBottomField?.get(injector) as? TextView
-                        }.getOrNull()
-                        attachController(bottomArea, indicationText, preferences)
+                        attachFromBottomAreaInjector(injector, preferences)
                     }
                     result
                 }
 
-            HookModuleLogger.log(module, Log.INFO, logTag, "Installed lockscreen bottom-area gesture line hook")
+            runCatching {
+                module.hookDeoptimized(
+                    injectorClass.getMethod("handleBottomButtonClickedAnimation", Boolean::class.javaPrimitiveType),
+                )
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("lockscreen-bottom-custom-text:editor-button")
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        editorButtonShowing = (chain.getArg(0) as? Boolean) == true
+                        activeController?.syncCustomBottomText()
+                        result
+                    }
+            }
+
+            HookModuleLogger.log(module, Log.INFO, logTag, "Installed lockscreen bottom-area hooks")
         }.onFailure { error ->
             HookModuleLogger.log(
                 module,
                 Log.ERROR,
                 logTag,
-                "Could not install lockscreen bottom-area gesture line hook",
+                "Could not install lockscreen bottom-area hooks",
                 error,
             )
         }
@@ -288,11 +330,12 @@ internal class LockscreenBottomGestureLineHook(
     private fun attachController(
         bottomArea: FrameLayout,
         indicationText: TextView?,
+        customLockscreenButton: View?,
         preferences: SharedPreferences,
     ) {
         val existing = activeController
         if (existing != null && existing.host === bottomArea) {
-            existing.updateIndicationTextRef(indicationText)
+            existing.updateViewRefs(indicationText, customLockscreenButton)
             existing.applySettings(readLockscreenBottomSettings(preferences), forceMaterialReapply = true)
             return
         }
@@ -300,9 +343,13 @@ internal class LockscreenBottomGestureLineHook(
         val controller = GestureLineController(
             host = bottomArea,
             indicationText = indicationText,
+            customLockscreenButton = customLockscreenButton,
             isLockscreenActive = ::isLockscreenEligibleForInteraction,
             currentDarkStyle = { darkStyle },
             currentExpansionFraction = { expansionFraction },
+            isDozingState = { dozing },
+            isBouncerState = { bouncerShowing },
+            isEditorButtonShowingState = { editorButtonShowing },
         )
         activeController = controller
         controller.attach()
@@ -331,11 +378,14 @@ internal class LockscreenBottomGestureLineHook(
                     .setId("lockscreen-gesture-line:bottom-visible")
                     .intercept { chain ->
                         val result = chain.proceed()
-                        panelViewControllerRef = WeakReference(chain.thisObject)
+                        val panel = chain.thisObject
+                        panelViewControllerRef = WeakReference(panel)
+                        ensureAttachedFromPanel(panel, preferences)
                         val ctrl = activeController
                         if (ctrl != null) {
                             ctrl.applySettings(readLockscreenBottomSettings(preferences), forceMaterialReapply = false)
                             ctrl.onLockscreenVisibilityChanged()
+                            ctrl.syncCustomBottomText()
                         }
                         result
                     }
@@ -351,6 +401,7 @@ internal class LockscreenBottomGestureLineHook(
                         val result = chain.proceed()
                         val panel = chain.thisObject
                         panelViewControllerRef = WeakReference(panel)
+                        ensureAttachedFromPanel(panel, preferences)
                         val fraction = (chain.getArg(0) as? Float) ?: 1f
                         expansionFraction = fraction
                         val isBouncer = runCatching { bouncerField?.getBoolean(panel) == true }.getOrDefault(false)
@@ -376,6 +427,7 @@ internal class LockscreenBottomGestureLineHook(
                     .intercept { chain ->
                         val result = chain.proceed()
                         screenInteractive = true
+                        ensureAttachedFromPanel(chain.thisObject, preferences)
                         activeController?.onWakeupSettled()
                         result
                     }
@@ -389,6 +441,7 @@ internal class LockscreenBottomGestureLineHook(
                     .intercept { chain ->
                         val result = chain.proceed()
                         screenInteractive = true
+                        dozing = false
                         activeController?.onStartedWakingUp()
                         result
                     }
@@ -488,9 +541,13 @@ internal class LockscreenBottomGestureLineHook(
     private class GestureLineController(
         val host: FrameLayout,
         private var indicationText: TextView?,
+        private var customLockscreenButton: View?,
         private val isLockscreenActive: () -> Boolean,
         private val currentDarkStyle: () -> Boolean,
         private val currentExpansionFraction: () -> Float,
+        private val isDozingState: () -> Boolean,
+        private val isBouncerState: () -> Boolean,
+        private val isEditorButtonShowingState: () -> Boolean,
     ) : Choreographer.FrameCallback {
 
         private enum class TouchMode {
@@ -589,6 +646,45 @@ internal class LockscreenBottomGestureLineHook(
         private var lastBottomMarginPx = 0
         private var stockIndicationBottomMargin: Int? = null
         private var stockIndicationOwner: TextView? = null
+        private var observedIndicationText: TextView? = null
+        private var onKeyguardState: Boolean = true
+        private var lastCustomTextColor = Int.MIN_VALUE
+        private var lastCustomTextBottomMargin = -1
+        private var lastCustomTextHorizontalMargin = -1
+        private val dimenIds = HashMap<String, Int>()
+
+        private val customTextView: TextView = TextView(host.context).apply {
+            tag = CUSTOM_BOTTOM_TEXT_VIEW_TAG
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.MARQUEE
+            marqueeRepeatLimit = -1
+            isSelected = true
+            gravity = Gravity.CENTER_HORIZONTAL
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            val density = host.resources.displayMetrics.density
+            val textSizePx = resolveDimenPx(
+                host.resources,
+                "miui_default_lock_screen_unlock_hint_text_size",
+                13f * density,
+            )
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, textSizePx)
+            typeface = Typeface.create(Typeface.DEFAULT, 500, false)
+            visibility = View.GONE
+        }
+
+        private val indicationTextWatcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                syncCustomBottomText()
+            }
+        }
+
+        private val indicationLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            syncCustomBottomText()
+        }
 
         val isEnabled: Boolean
             get() = settings.gestureLineEnabled
@@ -662,10 +758,29 @@ internal class LockscreenBottomGestureLineHook(
             ensureFrameLoop()
         }
 
-        fun updateIndicationTextRef(textView: TextView?) {
+        fun updateViewRefs(textView: TextView?, customButton: View?) {
             if (textView != null) {
                 indicationText = textView
+                bindIndicationListeners(textView)
                 syncIndicationBottomMargin()
+            }
+            if (customButton != null) {
+                customLockscreenButton = customButton
+            }
+            syncCustomBottomText()
+        }
+
+        private fun bindIndicationListeners(textView: TextView?) {
+            val previous = observedIndicationText
+            if (previous === textView) return
+            if (previous != null) {
+                previous.removeTextChangedListener(indicationTextWatcher)
+                previous.removeOnLayoutChangeListener(indicationLayoutListener)
+            }
+            observedIndicationText = textView
+            if (textView != null) {
+                textView.addTextChangedListener(indicationTextWatcher)
+                textView.addOnLayoutChangeListener(indicationLayoutListener)
             }
         }
 
@@ -675,6 +790,19 @@ internal class LockscreenBottomGestureLineHook(
             val existing = host.findViewWithTag<View>(GESTURE_LINE_VIEW_TAG)
             if (existing != null && existing !== pillView) {
                 host.removeView(existing)
+            }
+            val existingText = host.findViewWithTag<View>(CUSTOM_BOTTOM_TEXT_VIEW_TAG)
+            if (existingText != null && existingText !== customTextView) {
+                host.removeView(existingText)
+            }
+            if (customTextView.parent !== host) {
+                (customTextView.parent as? ViewGroup)?.removeView(customTextView)
+                val lp = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+                )
+                host.addView(customTextView, lp)
             }
             if (pillView.parent !== host) {
                 (pillView.parent as? ViewGroup)?.removeView(pillView)
@@ -687,22 +815,27 @@ internal class LockscreenBottomGestureLineHook(
             }
             host.removeOnLayoutChangeListener(hostLayoutListener)
             host.addOnLayoutChangeListener(hostLayoutListener)
+            bindIndicationListeners(indicationText)
             updateGeometry()
             applyMaterial(force = true)
+            syncCustomBottomText()
         }
 
         fun detach() {
             stopAllAnimationsAndTimers()
             recycleVelocityTracker()
+            bindIndicationListeners(null)
             host.removeOnLayoutChangeListener(hostLayoutListener)
             runCatching { HyperOsBackdropMaterial.clear(pillView) }
             (pillView.parent as? ViewGroup)?.removeView(pillView)
+            (customTextView.parent as? ViewGroup)?.removeView(customTextView)
             restoreIndicationBottomMargin()
         }
 
         fun applySettings(newSettings: LockscreenBottomSettings, forceMaterialReapply: Boolean) {
             val previous = settings
             settings = newSettings.normalized()
+            syncCustomBottomText()
             if (!settings.gestureLineEnabled) {
                 stopAllAnimationsAndTimers()
                 resetVisualStateImmediate()
@@ -710,6 +843,7 @@ internal class LockscreenBottomGestureLineHook(
                 runCatching { HyperOsBackdropMaterial.clear(pillView) }
                 lastAppliedMaterial = -1
                 restoreIndicationBottomMargin()
+                syncCustomBottomText()
                 return
             }
 
@@ -722,6 +856,7 @@ internal class LockscreenBottomGestureLineHook(
                     !previous.gestureLineEnabled,
             )
             syncIndicationBottomMargin()
+            syncCustomBottomText()
 
             if (!settings.gestureLineUnlockHintAnim) {
                 cancelBounceTimers()
@@ -735,12 +870,14 @@ internal class LockscreenBottomGestureLineHook(
         }
 
         fun onDarkStyleChanged(isDark: Boolean) {
+            syncCustomBottomText()
             if (!settings.gestureLineEnabled) return
             if (lastAppliedDarkStyle == isDark) return
             applyMaterial(force = true)
         }
 
         fun onDozingChanged(isDozing: Boolean) {
+            syncCustomBottomText()
             if (isDozing) {
                 stopAllAnimationsAndTimers()
                 resetVisualStateImmediate()
@@ -751,6 +888,7 @@ internal class LockscreenBottomGestureLineHook(
         }
 
         fun onStartedWakingUp() {
+            syncCustomBottomText()
             if (!settings.gestureLineEnabled) return
             cancelBounceTimers()
             springAlpha.snapTo(1f)
@@ -759,6 +897,7 @@ internal class LockscreenBottomGestureLineHook(
         }
 
         fun onWakeupSettled() {
+            syncCustomBottomText()
             if (!settings.gestureLineEnabled) return
             if (!isBounceRunning && touchMode == TouchMode.NONE) {
                 scheduleNextBounceIfEligible(WAKE_SETTLED_BOUNCE_DELAY_MS)
@@ -766,6 +905,7 @@ internal class LockscreenBottomGestureLineHook(
         }
 
         fun onGoingToSleep() {
+            syncCustomBottomText()
             stopAllAnimationsAndTimers()
             recycleVelocityTracker()
             touchMode = TouchMode.NONE
@@ -774,6 +914,7 @@ internal class LockscreenBottomGestureLineHook(
         }
 
         fun onLockscreenVisibilityChanged() {
+            syncCustomBottomText()
             if (!settings.gestureLineEnabled) return
             if (isLockscreenActive()) {
                 pillView.visibility = View.VISIBLE
@@ -795,6 +936,8 @@ internal class LockscreenBottomGestureLineHook(
             bouncerChanged: Boolean,
             onKeyguard: Boolean,
         ) {
+            onKeyguardState = onKeyguard
+            syncCustomBottomText()
             if (!settings.gestureLineEnabled) return
             val density = host.resources.displayMetrics.density
             if (!onKeyguard || bouncer) {
@@ -1184,6 +1327,88 @@ internal class LockscreenBottomGestureLineHook(
             pillView.invalidateOutline()
             applyMaterial(force = true)
             syncIndicationBottomMargin()
+            syncCustomBottomText()
+        }
+
+        fun syncCustomBottomText() {
+            val text = settings.customText
+            val stockShowing = indicationText?.let { tv ->
+                tv.visibility == View.VISIBLE && tv.alpha > 0.05f && !tv.text.isNullOrBlank()
+            } == true
+            val editorShowing = isEditorButtonShowingState() ||
+                (customLockscreenButton?.let { it.visibility == View.VISIBLE && it.alpha > 0.05f } == true)
+            val shouldShow = text.isNotEmpty() &&
+                onKeyguardState &&
+                !isDozingState() &&
+                !isBouncerState() &&
+                !stockShowing &&
+                !editorShowing
+            if (!shouldShow) {
+                if (customTextView.visibility != View.GONE) {
+                    customTextView.visibility = View.GONE
+                }
+                return
+            }
+            if (customTextView.text?.toString() != text) {
+                customTextView.text = text
+            }
+            val density = host.resources.displayMetrics.density
+            val isDark = currentDarkStyle()
+            val color = if (isDark) 0xCC000000.toInt() else 0xCCFFFFFF.toInt()
+            if (color != lastCustomTextColor) {
+                lastCustomTextColor = color
+                customTextView.setTextColor(color)
+                if (isDark) {
+                    customTextView.setShadowLayer(0f, 0f, 0f, 0)
+                } else {
+                    customTextView.setShadowLayer(2f * density, 0f, 1f * density, 0x44000000)
+                }
+            }
+            val baseBottom = resolveDimenPx(
+                host.resources,
+                "keyguard_bottom_indication_text_margin_bottom",
+                12f * density,
+            ).roundToInt()
+            val bottomMargin = if (settings.gestureLineEnabled) {
+                (lastBottomMarginPx + lastPillHeightPx + (8f * density).roundToInt())
+                    .coerceIn(baseBottom, baseBottom + (36f * density).roundToInt())
+            } else {
+                baseBottom
+            }
+            val horizontalMargin = resolveDimenPx(
+                host.resources,
+                "keyguard_affordance_fixed_width",
+                84f * density,
+            ).roundToInt()
+            if (bottomMargin != lastCustomTextBottomMargin ||
+                horizontalMargin != lastCustomTextHorizontalMargin
+            ) {
+                lastCustomTextBottomMargin = bottomMargin
+                lastCustomTextHorizontalMargin = horizontalMargin
+                val lp = customTextView.layoutParams as? FrameLayout.LayoutParams
+                if (lp != null) {
+                    lp.bottomMargin = bottomMargin
+                    lp.leftMargin = horizontalMargin
+                    lp.rightMargin = horizontalMargin
+                    customTextView.layoutParams = lp
+                }
+            }
+            if (customTextView.visibility != View.VISIBLE) {
+                customTextView.visibility = View.VISIBLE
+            }
+            val topChild = host.getChildAt(host.childCount - 1)
+            if (topChild !== customTextView && (!settings.gestureLineEnabled || topChild !== pillView)) {
+                customTextView.bringToFront()
+            }
+        }
+
+        private fun resolveDimenPx(resources: Resources, name: String, fallbackPx: Float): Float {
+            val cached = dimenIds[name]
+            val id = cached ?: resources.getIdentifier(name, "dimen", "com.android.systemui")
+            if (cached == null && id != 0) {
+                dimenIds[name] = id
+            }
+            return if (id != 0) resources.getDimension(id) else fallbackPx
         }
 
         private fun applyMaterial(force: Boolean) {
@@ -1278,8 +1503,6 @@ internal class LockscreenBottomGestureLineHook(
     companion object {
         private const val KEYGUARD_INDICATION_CONTROLLER_CLASS =
             "com.android.systemui.statusbar.KeyguardIndicationController"
-        private const val KEYGUARD_INDICATION_CLASS =
-            "com.android.systemui.keyguard.KeyguardIndication"
         private const val KEYGUARD_BOTTOM_AREA_INJECTOR_CLASS =
             "com.android.keyguard.injector.KeyguardBottomAreaInjector"
         private const val KEYGUARD_BOTTOM_AREA_VIEW_CLASS =
@@ -1291,8 +1514,12 @@ internal class LockscreenBottomGestureLineHook(
         private const val NOTIFICATION_PANEL_VIEW_CLASS =
             "com.android.systemui.shade.NotificationPanelView"
 
-        private const val INDICATION_TYPE_OWNER_INFO = 0
         private const val GESTURE_LINE_VIEW_TAG = "hc_lockscreen_gesture_line"
+        private const val CUSTOM_BOTTOM_TEXT_VIEW_TAG = "hc_lockscreen_custom_bottom_text"
+
+        @Volatile
+        internal var latestDarkStyle: Boolean = false
+            private set
 
         // Spring tuning constants crafted for silky iOS-grade lockscreen feel.
         private const val TRACKING_STIFFNESS = 1450f

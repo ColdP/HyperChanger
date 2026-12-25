@@ -240,7 +240,10 @@ internal class CircularGaugeRingView(context: Context) : View(context) {
         if (minDim <= 0f) return
         val stroke = (minDim * 0.085f).coerceAtLeast(dp(3.4f))
         val inset = stroke / 2f + dp(3.5f)
-        arcBounds.set(inset, inset, width - inset, height - inset)
+        val cx = width / 2f
+        val cy = height / 2f
+        val halfSpan = (minDim / 2f - inset).coerceAtLeast(1f)
+        arcBounds.set(cx - halfSpan, cy - halfSpan, cx + halfSpan, cy + halfSpan)
         ringPaint.strokeWidth = stroke
         ringPaint.color = Color.argb(
             74,
@@ -258,8 +261,6 @@ internal class CircularGaugeRingView(context: Context) : View(context) {
             canvas.drawArc(arcBounds, startAngle, sweep, false, ringPaint)
         }
 
-        val cx = width / 2f
-        val cy = height / 2f
         val drawable = icon
         if (drawable != null) {
             val iconSize = (minDim * 0.27f).roundToInt()
@@ -291,7 +292,7 @@ internal class CircularGaugeRingView(context: Context) : View(context) {
                 )
                 labelPaint.textSize = minDim * 0.165f
                 val lfm = labelPaint.fontMetrics
-                val labelY = height - inset - dp(1f) - (lfm.ascent + lfm.descent) / 2f
+                val labelY = cy + halfSpan - dp(1f) - (lfm.ascent + lfm.descent) / 2f
                 canvas.drawText(label, cx, labelY, labelPaint)
             }
         }
@@ -327,10 +328,12 @@ internal class ActivityRingsView(context: Context) : View(context) {
         val minDim = width.coerceAtMost(height).toFloat()
         if (minDim <= 0f) return
         val stroke = (minDim * 0.12f).coerceAtLeast(dp(4f))
-        val outerInset = stroke / 2f + dp(2f)
-        outerBounds.set(outerInset, outerInset, width - outerInset, height - outerInset)
-        val innerInset = outerInset + stroke + dp(2.5f)
-        innerBounds.set(innerInset, innerInset, width - innerInset, height - innerInset)
+        val cx = width / 2f
+        val cy = height / 2f
+        val outerHalf = (minDim / 2f - stroke / 2f - dp(2f)).coerceAtLeast(1f)
+        outerBounds.set(cx - outerHalf, cy - outerHalf, cx + outerHalf, cy + outerHalf)
+        val innerHalf = (outerHalf - stroke - dp(2.5f)).coerceAtLeast(1f)
+        innerBounds.set(cx - innerHalf, cy - innerHalf, cx + innerHalf, cy + innerHalf)
 
         ringPaint.strokeWidth = stroke
         val trackColor = Color.argb(

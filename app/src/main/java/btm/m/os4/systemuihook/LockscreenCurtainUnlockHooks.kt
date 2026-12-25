@@ -932,7 +932,7 @@ internal class LockscreenCurtainUnlockHooks(
         setInterceptInvisible(state)
         ensureVisibleTargets(state)
         forceClockOpacityVisible(state, recurseChildren = true)
-        fadeOutDepthLayer(controller)
+        restoreDepthTransitionAlpha(controller)
 
         animController = controller
         animState = state
@@ -1105,6 +1105,7 @@ internal class LockscreenCurtainUnlockHooks(
         state.dimFadeStarted = false
         clearCurtainElevation(state)
         state.curtainView?.clearEdge()
+        restoreDepthInitialTranslation(state)
         try {
             controller?.let {
                 invokeMethod(it, "updateKeyguardElementsExpansionInternal", Float::class.javaPrimitiveType!!, 1f)
@@ -1182,7 +1183,9 @@ internal class LockscreenCurtainUnlockHooks(
             val depthAlpha = 1f - smoothStep(depthFadeT)
             for (i in 0 until depthViews.size) {
                 val baseY = if (baseYs != null && i < baseYs.size) baseYs[i] else 0f
-                setTranslationYIfChanged(depthViews[i], baseY + offsetPx)
+                val inPrimary = i < state.depthInPrimary.size && state.depthInPrimary[i]
+                val shiftPx = if (inPrimary || liftNotifs) offsetPx else 0f
+                setTranslationYIfChanged(depthViews[i], baseY + shiftPx)
                 setAlphaIfChanged(depthViews[i], depthAlpha)
             }
         }
@@ -1271,7 +1274,7 @@ internal class LockscreenCurtainUnlockHooks(
         state.curtainView?.clearEdge()
         val wasMoved = state.dragging || state.rootView.translationY != 0f
         state.dragging = false
-        if (wasMoved || state.parkedOffscreen) {
+        if (wasMoved || state.parkedOffscreen || state.depthInitialTranslationY != null) {
             state.parkedOffscreen = false
             state.hiddenForBouncer = false
             state.dimFadeStarted = false
@@ -1532,17 +1535,9 @@ internal class LockscreenCurtainUnlockHooks(
             )
         }
 
-        val depthInteractor = readFieldByName(controller, "keyguardDepthInteractor")
         val depthViews = ArrayList<View>(2)
-        val deductedImage = readFieldByName(depthInteractor, "deductedImageView") as? View
-        if (deductedImage != null && !isDescendantOfAny(deductedImage, primaryMoves) && isDescendantOfAny(deductedImage, notifMoves)) {
-            depthViews.addUnique(deductedImage)
-        }
-        val videoDepthHolder = readFieldByName(depthInteractor, "videoDepthSurfaceHolder")
-        val videoForeground = readFieldByName(videoDepthHolder, "foregroundTextureView") as? View
-        if (videoForeground != null && !isDescendantOfAny(videoForeground, primaryMoves) && isDescendantOfAny(videoForeground, notifMoves)) {
-            depthViews.addUnique(videoForeground)
-        }
+        val depthInPrimary = ArrayList<Boolean>(2)
+        collectDepthViews(controller, rootView, primaryMoves, notifMoves, depthViews, depthInPrimary)
 
         return PanelCurtainState(
             controllerRef = WeakReference(controller),
@@ -1555,6 +1550,7 @@ internal class LockscreenCurtainUnlockHooks(
             primaryClockView = primaryClock,
             secondaryClockView = secondaryClock,
             depthViews = depthViews,
+            depthInPrimary = depthInPrimary,
             notifPanelController = notifPanelController,
             isTrackingMethod = isTrackingMethod,
             isClosingMethod = isClosingMethod,
@@ -1809,8 +1805,54 @@ internal class LockscreenCurtainUnlockHooks(
     // Element helpers & velocity tracking
     // -------------------------------------------------------------------------
 
+    private fun collectDepthViews(
+        controller: Any?,
+        rootView: View,
+        primaryMoves: List<View>,
+        notifMoves: List<View>,
+        outViews: ArrayList<View>,
+        outInPrimary: ArrayList<Boolean>,
+    ) {
+        outViews.clear()
+        outInPrimary.clear()
+        val depthInteractor = readFieldByName(controller, "keyguardDepthInteractor")
+        val deductedImage = (readFieldByName(depthInteractor, "deductedImageView") as? View)
+            ?: findDeductedImageViewById(rootView)
+        val videoDepthHolder = readFieldByName(depthInteractor, "videoDepthSurfaceHolder")
+        val videoForeground = readFieldByName(videoDepthHolder, "foregroundTextureView") as? View
+
+        fun tryAdd(candidate: View?) {
+            if (candidate == null || outViews.contains(candidate)) return
+            val inPrimary = isDescendantOfAny(candidate, primaryMoves)
+            val inNotif = !inPrimary && isDescendantOfAny(candidate, notifMoves)
+            if (inPrimary || inNotif) {
+                outViews.add(candidate)
+                outInPrimary.add(inPrimary)
+            }
+        }
+
+        tryAdd(deductedImage)
+        tryAdd(videoForeground)
+    }
+
+    private fun findDeductedImageViewById(rootView: View): View? {
+        val resId = runCatching {
+            rootView.resources.getIdentifier("deducted_image_view", "id", "com.android.systemui")
+        }.getOrDefault(0)
+        return if (resId != 0) rootView.findViewById(resId) else null
+    }
+
     private fun snapshotDepthInitialTranslation(state: PanelCurtainState) {
-        if (state.depthViews.isEmpty() || state.depthInitialTranslationY != null) return
+        if (state.depthInitialTranslationY != null) return
+        collectDepthViews(
+            controller = state.controllerRef.get(),
+            rootView = state.rootView,
+            primaryMoves = state.primaryMoveViews,
+            notifMoves = state.notificationMoveViews,
+            outViews = state.depthViews,
+            outInPrimary = state.depthInPrimary,
+        )
+        if (state.depthViews.isEmpty()) return
         state.depthInitialTranslationY = FloatArray(state.depthViews.size) { index ->
             state.depthViews[index].translationY
         }
@@ -1839,6 +1881,16 @@ internal class LockscreenCurtainUnlockHooks(
                 it.name == "setDepthTransitionAlpha" && it.parameterCount == 3
             }
             setDepthAlpha?.invoke(depthInteractor, 0f, animConfig, false)
+        }
+    }
+
+    private fun restoreDepthTransitionAlpha(controller: Any) {
+        runCatching {
+            val depthInteractor = readFieldByName(controller, "keyguardDepthInteractor") ?: return
+            val setDepthAlpha = depthInteractor.javaClass.methods.firstOrNull {
+                it.name == "setDepthTransitionAlpha" && it.parameterCount == 3
+            }
+            setDepthAlpha?.invoke(depthInteractor, 1f, null, false)
         }
     }
 
@@ -2395,6 +2447,7 @@ internal class LockscreenCurtainUnlockHooks(
         val primaryClockView: View?,
         val secondaryClockView: View?,
         val depthViews: ArrayList<View>,
+        val depthInPrimary: ArrayList<Boolean>,
         val notifPanelController: Any?,
         val isTrackingMethod: Method?,
         val isClosingMethod: Method?,

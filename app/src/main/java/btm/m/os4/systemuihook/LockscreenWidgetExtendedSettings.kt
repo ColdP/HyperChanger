@@ -245,6 +245,14 @@ internal fun normalizeLockscreenWidgetSelection(
     return result
 }
 
+internal fun memoVisualLength(text: String): Float {
+    var units = 0f
+    for (ch in text) {
+        units += if (ch.code <= 0x7F) 0.55f else 1f
+    }
+    return units
+}
+
 internal fun canAddLockscreenWidgetId(currentIds: List<String>, candidateId: String): Boolean {
     if (candidateId !in LockscreenWidgetIds.ALL_SET) return false
     val counterpart = LockscreenWidgetIds.counterpartOf(candidateId)
@@ -412,7 +420,8 @@ internal class LockscreenWidgetExtendedSettingsStore(context: Context) {
             local.contains(KEY_LOCKSCREEN_WIDGET_FOLLOW_CLOCK_BOTTOM) ||
             local.contains(KEY_LOCKSCREEN_WIDGET_WORLD_CLOCK_ZONE) ||
             local.contains(KEY_LOCKSCREEN_WIDGET_COUNTDOWN_TITLE) ||
-            local.contains(KEY_LOCKSCREEN_WIDGET_MEMO_TITLE)
+            local.contains(KEY_LOCKSCREEN_WIDGET_MEMO_TITLE) ||
+            local.contains(KEY_LOCKSCREEN_WIDGET_MEMO_CONTENT)
         settings = if (hasLocal) {
             readLockscreenWidgetExtendedSettings(local)
         } else {
