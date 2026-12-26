@@ -1,0 +1,6 @@
+id=hyperchanger_airdrop
+name=HyperChanger AirDrop Companion
+version=v1.0.0
+versionCode=100
+author=btm_m
+description=Companion KernelSU radio & XOS/AWDL backend for HyperChanger AirDrop (zero partition modification)

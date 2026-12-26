@@ -7,12 +7,16 @@ import android.app.Activity
 import android.app.Application
 import android.app.Instrumentation
 import android.animation.ValueAnimator
+import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.res.Resources
 import android.content.res.loader.ResourcesLoader
 import android.content.res.loader.ResourcesProvider
 import android.graphics.drawable.Drawable
+import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -62,6 +66,7 @@ internal class OthersHooks(
     private var rearScreenLeftSwipeInstalled = false
     private var islandSimulationRearScreenInstalled = false
     private var googleQuickShareIslandInstalled = false
+    private val hookedWifiReceivers: MutableSet<Class<*>> = Collections.synchronizedSet(HashSet())
     @Volatile private var cachedModuleLabel: String? = null
     private val rearMiniPlayerHooks by lazy { RearMiniPlayerHooks(module) }
     private val rearMusicWhitelistHooks by lazy { RearMusicWhitelistHooks(module, hookDeoptimized, logTag) }
@@ -445,9 +450,24 @@ internal class OthersHooks(
     fun installAirDropForceEnableHooks(param: PackageLoadedParam) {
         val preferences = module.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
         if (!preferences.getBoolean(KEY_AIRDROP_FORCE_ENABLE, false)) return
+        val channelMode = AirDropChannelMode.fromKey(
+            preferences.getString(KEY_AIRDROP_CHANNEL_MODE, AirDropChannelMode.AUTO.key),
+        )
+        if (channelMode == AirDropChannelMode.GOOGLE_QUICK_SHARE) return
+        val exclusiveRadioCompat = preferences.getBoolean(KEY_AIRDROP_EXCLUSIVE_RADIO_COMPAT, true)
         if (Application.getProcessName() == param.packageName) {
             runCatching { installMiShareMdnsHook() }.onFailure {
                 HookModuleLogger.log(module, Log.WARN, logTag, "Could not install MiShare mDNS hook", it)
+            }
+            if (exclusiveRadioCompat) {
+                runCatching { installMiShareStaHandoffBypassHook(param.defaultClassLoader) }.onFailure {
+                    HookModuleLogger.log(module, Log.INFO, logTag, "MiShare STA handoff bypass not applied", it)
+                }
+            }
+        }
+        if (exclusiveRadioCompat) {
+            runCatching { installMiShareExclusiveWifiMaskHooks() }.onFailure {
+                HookModuleLogger.log(module, Log.WARN, logTag, "Could not install MiShare exclusive Wi-Fi mask hooks", it)
             }
         }
         installAirDropDeviceProfileHooks()
@@ -469,7 +489,180 @@ internal class OthersHooks(
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .setId("hyperchanger:airdrop-force-enable:cta")
             .intercept { true }
-        btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.INFO, logTag, "Installed MiShare AirDrop availability hooks in ${param.packageName}")
+        btm.m.os4.systemuihook.HookModuleLogger.log(
+            module,
+            Log.INFO,
+            logTag,
+            "Installed MiShare AirDrop hooks in ${param.packageName} (channel=${channelMode.key}, exclusiveCompat=$exclusiveRadioCompat)",
+        )
+    }
+
+    private fun isXosExclusiveActive(): Boolean = readSystemPropertySafe("sys.xos.exclusive", "") == "1"
+
+    private fun isXosCompanionPresent(): Boolean =
+        readSystemPropertySafe("sys.xos.companion", "") == "1" || isXosExclusiveActive()
+
+    // While the companion KSU module owns the radio exclusively (sys.xos.exclusive=1), Wi-Fi is
+    // temporarily disabled to load the PASSTHRU driver/firmware. Mask that state inside MiShare
+    // so it does not abort the active AirDrop session or drop the "Everyone" visibility toggle.
+    private fun installMiShareExclusiveWifiMaskHooks() {
+        val getWifiState = WifiManager::class.java.getDeclaredMethod("getWifiState")
+        hookDeoptimized(getWifiState)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .setId("hyperchanger:mishare:xos-wifi-state")
+            .intercept { chain ->
+                if (isXosExclusiveActive()) WifiManager.WIFI_STATE_ENABLED else chain.proceed()
+            }
+        val isWifiEnabled = WifiManager::class.java.getDeclaredMethod("isWifiEnabled")
+        hookDeoptimized(isWifiEnabled)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .setId("hyperchanger:mishare:xos-wifi-enabled")
+            .intercept { chain ->
+                if (isXosExclusiveActive()) true else chain.proceed()
+            }
+        val setWifiEnabled = WifiManager::class.java.getDeclaredMethod("setWifiEnabled", Boolean::class.javaPrimitiveType)
+        hookDeoptimized(setWifiEnabled)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .setId("hyperchanger:mishare:xos-set-wifi-enabled")
+            .intercept { chain ->
+                if (isXosExclusiveActive() && chain.getArg(0) == true) true else chain.proceed()
+            }
+        val contextImpl = Class.forName("android.app.ContextImpl", false, null)
+        contextImpl.declaredMethods
+            .filter { method ->
+                method.name.startsWith("registerReceiver") &&
+                    method.parameterTypes.size >= 2 &&
+                    method.parameterTypes[0] == BroadcastReceiver::class.java &&
+                    method.parameterTypes[1] == IntentFilter::class.java
+            }
+            .forEach { method ->
+                method.isAccessible = true
+                hookDeoptimized(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("hyperchanger:mishare:xos-reg-rx:${method.name}:${method.parameterTypes.size}")
+                    .intercept { chain ->
+                        val receiver = chain.getArg(0) as? BroadcastReceiver
+                        val filter = chain.getArg(1) as? IntentFilter
+                        if (receiver != null && filter != null && filter.hasAction(WifiManager.WIFI_STATE_CHANGED_ACTION)) {
+                            hookMiShareWifiStateReceiver(receiver.javaClass)
+                        }
+                        chain.proceed()
+                    }
+            }
+    }
+
+    private fun hookMiShareWifiStateReceiver(receiverClass: Class<*>) {
+        if (!hookedWifiReceivers.add(receiverClass)) return
+        var current: Class<*>? = receiverClass
+        while (current != null && current != BroadcastReceiver::class.java) {
+            val method = runCatching {
+                current!!.getDeclaredMethod("onReceive", Context::class.java, Intent::class.java)
+            }.getOrNull()
+            if (method != null) {
+                method.isAccessible = true
+                hookDeoptimized(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("hyperchanger:mishare:xos-wifi-rx:${receiverClass.name}")
+                    .intercept { chain ->
+                        val intent = chain.getArg(1) as? Intent
+                        if (intent?.action == WifiManager.WIFI_STATE_CHANGED_ACTION && isXosExclusiveActive()) {
+                            return@intercept null
+                        }
+                        chain.proceed()
+                    }
+                return
+            }
+            current = current.superclass
+        }
+    }
+
+    // Native MiShare assumes STA stays connected on 2.4 GHz during AWDL and tries to disconnect
+    // a 5 GHz STA before calling XOS (waiting up to 2 s). When the companion KSU module manages
+    // the radio exclusively, skip that handoff check so session startup does not stall.
+    private fun installMiShareStaHandoffBypassHook(loader: ClassLoader) {
+        val awdlManager = loader.loadClass("com.xiaomi.sharop.awdl.AwdlManager")
+        var target: java.lang.reflect.Method? = null
+        for (field in awdlManager.declaredFields) {
+            val type = field.type
+            if (type.isPrimitive || type.name.startsWith("java.") || type.name.startsWith("android.")) continue
+            val hasWifiManager = type.declaredFields.any { it.type == WifiManager::class.java }
+            if (!hasWifiManager) continue
+            for (method in type.declaredMethods) {
+                if (method.returnType == Boolean::class.javaPrimitiveType &&
+                    method.parameterCount == 0 &&
+                    !Modifier.isStatic(method.modifiers)
+                ) {
+                    if (target != null) {
+                        throw IllegalStateException("Ambiguous STA handoff check: $target / $method")
+                    }
+                    target = method
+                }
+            }
+        }
+        val handoff = target ?: throw NoSuchMethodException("WifiConflictManager leave-5GHz method not found")
+        handoff.isAccessible = true
+        hookDeoptimized(handoff)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .setId("hyperchanger:mishare:xos-sta-handoff")
+            .intercept { chain ->
+                if (isXosCompanionPresent()) true else chain.proceed()
+            }
+        HookModuleLogger.log(
+            module,
+            Log.INFO,
+            logTag,
+            "Installed MiShare STA handoff bypass on ${handoff.declaringClass.name}.${handoff.name}",
+        )
+    }
+
+    /** Ensure Gallery's share grid launches MiShare's AirDrop trampoline with URI grants intact. */
+    fun installIntentResolverAirDropHook(param: PackageLoadedParam) {
+        val preferences = module.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+        if (!preferences.getBoolean(KEY_AIRDROP_FORCE_ENABLE, false)) return
+        val channelMode = AirDropChannelMode.fromKey(
+            preferences.getString(KEY_AIRDROP_CHANNEL_MODE, AirDropChannelMode.AUTO.key),
+        )
+        if (channelMode == AirDropChannelMode.GOOGLE_QUICK_SHARE) return
+        if (!preferences.getBoolean(KEY_AIRDROP_EXCLUSIVE_RADIO_COMPAT, true)) return
+        val stubClass = param.defaultClassLoader.loadClass("com.android.intentresolver.ChooserActivityStubImpl")
+        val targetInfoClass = param.defaultClassLoader.loadClass("com.android.intentresolver.chooser.TargetInfo")
+        val targetInfoField = stubClass.getField("mTargetInfo")
+        val getResolvedComponentName = targetInfoClass.getMethod("getResolvedComponentName")
+        val method = stubClass.getDeclaredMethod(
+            "checkStartGalleryActivity",
+            Int::class.javaPrimitiveType,
+            String::class.java,
+            java.util.List::class.java,
+        ).apply { isAccessible = true }
+        hookDeoptimized(method)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .setId("hyperchanger:intentresolver:airdrop-dispatch")
+            .intercept { chain ->
+                val mode = chain.getArg(0) as? Int
+                val targetPkg = chain.getArg(1) as? String
+                if (mode == 0 && targetPkg == "com.miui.mishare.connectivity") {
+                    val fromGrid = Thread.currentThread().stackTrace.any { frame ->
+                        frame.className == "com.android.intentresolver.adapter.MiuiChooserGridAdapter" &&
+                            frame.methodName == "startSelected"
+                    }
+                    if (fromGrid) {
+                        val selected = runCatching { targetInfoField.get(chain.thisObject) }.getOrNull()
+                        val component = selected?.let {
+                            runCatching { getResolvedComponentName.invoke(it) as? ComponentName }.getOrNull()
+                        }
+                        if (component?.packageName == "com.miui.mishare.connectivity" &&
+                            component.className == "com.xiaomi.sharop.AirDropShareTrampolineActivity"
+                        ) {
+                            return@intercept chain.proceedWith(
+                                chain.thisObject,
+                                arrayOf(2, targetPkg, chain.getArg(2)),
+                            )
+                        }
+                    }
+                }
+                chain.proceed()
+            }
+        HookModuleLogger.log(module, Log.INFO, logTag, "Installed IntentResolver AirDrop dispatch hook")
     }
 
     // RawMdnsBrowser joins on xos0 but sends its PTR query to an unscoped ff02::fb.
@@ -486,7 +679,7 @@ internal class OthersHooks(
                 val group = chain.getArg(0) as? InetSocketAddress ?: return@intercept result
                 val nic = chain.getArg(1) as? NetworkInterface ?: return@intercept result
                 val socket = chain.thisObject as? MulticastSocket ?: return@intercept result
-                if (nic.name == "xos0" && group.port == 5353 && group.address == mdns && socket.localPort == 5353) {
+                if (nic.name == "xos0" && group.port == 5353 && group.address == mdns) {
                     runCatching {
                         socket.networkInterface = nic
                         socket.timeToLive = 255
@@ -556,7 +749,10 @@ internal class OthersHooks(
                     }
             }
         HookModuleLogger.log(module, Log.INFO, logTag, "Installed process-local GMS feature unlock hooks in ${param.packageName}")
-        if (Application.getProcessName() == param.packageName) {
+        val channelMode = AirDropChannelMode.fromKey(
+            preferences.getString(KEY_AIRDROP_CHANNEL_MODE, AirDropChannelMode.AUTO.key),
+        )
+        if (channelMode != AirDropChannelMode.XIAOMI_XOS && Application.getProcessName() == param.packageName) {
             installQuickShareProviderHook(param.packageName)
         }
     }

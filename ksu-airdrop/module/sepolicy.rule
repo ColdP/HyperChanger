@@ -1,0 +1,4 @@
+allow platform_app default_android_service service_manager find
+allow platform_app_36 default_android_service service_manager find
+allow platform_app xoscomm_service service_manager find
+allow platform_app_36 xoscomm_service service_manager find

@@ -1309,6 +1309,11 @@ class HyperSystemUiModule : XposedModule() {
                 .onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install MiShare AirDrop hooks", error) }
             return
         }
+        if (param.packageName == INTENT_RESOLVER_PACKAGE) {
+            runCatching { othersHooks.installIntentResolverAirDropHook(param) }
+                .onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install IntentResolver AirDrop hook", error) }
+            return
+        }
         if (param.packageName == GMS_PACKAGE) {
             runCatching { othersHooks.installGoogleFeatureUnlockHooks(param) }
                 .onFailure { error -> HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install GMS feature unlock hooks", error) }
@@ -12503,6 +12508,7 @@ class HyperSystemUiModule : XposedModule() {
         @Volatile private var superWallpaperDepthActive = false
         private const val SETTINGS_PACKAGE = "com.android.settings"
         private const val AIRDROP_PACKAGE = "com.miui.mishare.connectivity"
+        private const val INTENT_RESOLVER_PACKAGE = "com.android.intentresolver"
         private const val GMS_PACKAGE = "com.google.android.gms"
         private const val KEY_HIDE_APP_ICON = "hide_app_icon"
         private const val TAG = "HyperSystemUIHook"

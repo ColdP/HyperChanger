@@ -385,7 +385,7 @@ private enum class PageId {
     LEGAL_DISCLAIMER, LEGAL_PRIVACY, LEGAL_USER_AGREEMENT,
     SOFTWARE_UPDATE, UPDATE_LOG,
     REAR_SCREEN, REAR_SCREEN_GENERAL, REAR_SCREEN_AI_THEME, REAR_SCREEN_MUSIC_SECTION, REAR_SCREEN_SHELL, REAR_CUSTOM_CENTER, REAR_MUSIC_APPS, REAR_SWIPE_APP, REAR_MINI_PLAYER,
-    OTHER, OTHER_SCREEN_RECORDER, MI_SMART_CARD, MI_SMART_CARD_DISPLAY, OTHER_JOYOSE, OTHER_SYSTEM_APPS, OTHER_EXPERIMENTAL,
+    OTHER, OTHER_SCREEN_RECORDER, MI_SMART_CARD, MI_SMART_CARD_DISPLAY, OTHER_JOYOSE, OTHER_SYSTEM_APPS, OTHER_EXPERIMENTAL, AIRDROP,
     SIDEBAR, SIDEBAR_GLASS, PERSONAL_ASSISTANT, ASSISTANT_WIDGET_GLASS, WIDGETS, CONTACTS_DIALER, CONTACTS_DIALER_BACKGROUND, PORTAL, PORTAL_MATERIAL, APP_NAVIGATION, RESTART_SCOPES, DISCLAIMER, SIMULATE_MEDIA_NOTIFICATION, SIMULATE_ISLAND, MODULE_PRESET_IMPORT_PREVIEW,
     STATUS_MOBILE_NETWORK_TYPE_TUNING,
     CLOUD_CONTROL,
@@ -550,6 +550,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.OTHER_JOYOSE,
     PageId.OTHER_SYSTEM_APPS,
     PageId.OTHER_EXPERIMENTAL,
+    PageId.AIRDROP,
     PageId.SIDEBAR,
     PageId.SIDEBAR_GLASS,
     PageId.PERSONAL_ASSISTANT,
@@ -1041,6 +1042,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.ENVIRONMENT_DETECTION -> "环境检测 root lsposed xposed bootloader environment detection"
     PageId.CLOUD_CONTROL -> "云控 cloud control"
     PageId.PRIVACY_GUARD -> "预装 隐私 拦截 privacy guard"
+    PageId.AIRDROP -> "隔空投送 小米互传 quick share airdrop xos mosey awdl ksu"
     PageId.OTHER -> "其他 截屏 截图 录屏 屏幕录制 健康 互传 screenshot screen recorder health airdrop"
     else -> ""
 }
@@ -1872,10 +1874,10 @@ private fun Root(
                 ModulePresetCodec.reset(context, service)
                 navigation.reload()
                 navigationSettings = navigation.settings
-                hooks.reload(); lockscreenCapsules.reload(); cameras.reload(); deviceProfiles.reload(); appearances.reload()
+                hooks.reload(); lockscreenCapsules.reload(); cameras.reload(); deviceProfiles.reload(); appearances.reload(); airDrop.reload()
                 musicStore.reload(); dockStore.reload(); homeRecentsStore.reload(); homeMultiSplitStore.reload(); homeFolderStore.reload(); homeMaterialStore.reload()
                 settings = hooks.settings; lockscreenCapsuleSettings = lockscreenCapsules.settings; cameraSettings = cameras.settings
-                deviceProfile = deviceProfiles.settings; appearance = appearances.settings; musicWhitelist = musicStore.apps
+                deviceProfile = deviceProfiles.settings; appearance = appearances.settings; airDropSettings = airDrop.settings; musicWhitelist = musicStore.apps
                 dockSettings = dockStore.settings; homeRecentsSettings = homeRecentsStore.settings; homeMultiSplitSettings = homeMultiSplitStore.settings
                 homeFolderSettings = homeFolderStore.settings; homeMaterialSettings = homeMaterialStore.settings
                 Toast.makeText(context, tr("已恢复默认配置", "已恢复默认配置"), Toast.LENGTH_SHORT).show()
@@ -3353,11 +3355,14 @@ private fun OtherSectionPage(
                         temperatureSettings = temperatureStore.settings
                     },
                 )
-                SwitchPreference(
-                    title = tr("强制启用隔空投送", "强制启用隔空投送"),
-                    summary = tr("启用小米互传的 Apple 设备入口并修正设备发现。收发文件仍需系统提供 AWDL 无线连接。", "启用小米互传的 Apple 设备入口并修正设备发现。收发文件仍需系统提供 AWDL 无线连接。"),
-                    checked = airDropSettings.forceEnable,
-                    onCheckedChange = { enabled -> updateAirDrop { it.copy(forceEnable = enabled) } },
+                SharedViewArrowPreference(
+                    title = tr("airdrop_page_title", "隔空投送"),
+                    summary = if (airDropSettings.forceEnable) {
+                        airDropChannelLabel(airDropSettings.channelMode)
+                    } else {
+                        tr("airdrop_tier_inactive", "未启用")
+                    },
+                    onClick = { open(PageId.AIRDROP) },
                 )
             }
         }
@@ -7255,6 +7260,7 @@ private fun Detail(
         PageId.OTHER_JOYOSE,
         PageId.OTHER_SYSTEM_APPS,
         PageId.OTHER_EXPERIMENTAL -> OtherSectionPage(page, airDropSettings, updateAirDrop, openPage, back)
+        PageId.AIRDROP -> AirDropSettingsPage(airDropSettings, updateAirDrop, back)
         PageId.ENVIRONMENT_DETECTION -> EnvironmentDetectionPage(back)
         PageId.CLOUD_CONTROL -> CloudControlPage(back)
         PageId.PRIVACY_GUARD -> PrivacyGuardPage(back)

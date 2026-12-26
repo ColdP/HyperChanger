@@ -1,0 +1,188 @@
+name: AirDrop Companion KernelSU Module
+
+on:
+  push:
+    paths:
+      - 'ksu-airdrop/**'
+      - '.github/workflows/airdrop-ksu.yml'
+  pull_request:
+    paths:
+      - 'ksu-airdrop/**'
+      - '.github/workflows/airdrop-ksu.yml'
+  workflow_dispatch:
+    inputs:
+      build_kernel_modules:
+        description: 'Build Linux kernel modules (requires kernel/QCACLD source configuration)'
+        required: false
+        type: boolean
+        default: false
+      kernel_branch:
+        description: 'AOSP GKI kernel manifest branch'
+        required: false
+        type: string
+        default: 'common-android16-6.12'
+      stock_symvers_url:
+        description: 'Optional URL to stock Module.symvers for CRC alignment'
+        required: false
+        type: string
+        default: ''
+
+jobs:
+  userspace-check-and-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+
+      - name: Set up Android SDK & NDK r30
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0 ndk;30.0.16248370'
+
+      - name: Validate LF line endings and shell syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in ksu-airdrop/module/*.sh ksu-airdrop/runtime/*.sh ksu-airdrop/module/module.prop ksu-airdrop/module/sepolicy.rule; do
+            ! grep -q $'\r' "$f" || { echo "CRLF found in $f"; exit 1; }
+          done
+          for f in ksu-airdrop/module/*.sh ksu-airdrop/runtime/*.sh; do
+            sh -n "$f"
+          done
+          for f in ksu-airdrop/kernel/*/*.sh ksu-airdrop/owly/*.sh; do
+            bash -n "$f"
+          done
+
+      - name: Build XosBridge DEX, wonder-init, and userspace staging ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          python3 ksu-airdrop/package.py --userspace-staging outputs/HyperChanger-AirDrop-KSU-userspace-staging.zip
+
+      - name: Upload userspace staging artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: airdrop-ksu-userspace-staging
+          path: outputs/HyperChanger-AirDrop-KSU-userspace-staging.zip
+          if-no-files-found: error
+
+  owly-xosd-android:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Android NDK r30
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;30.0.16248370'
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Build owly-xosd for arm64-v8a
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          export OUT_DIR="$PWD/outputs/owly"
+          bash ksu-airdrop/owly/build_owly_xosd.sh
+
+      - name: Upload owly-xosd artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: airdrop-owly-xosd
+          path: outputs/owly/owly-xosd
+          if-no-files-found: error
+
+  kernel-modules-and-package:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_kernel_modules
+    needs: [userspace-check-and-build, owly-xosd-android]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 & Android NDK r30
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+
+      - name: Install Android SDK & NDK r30
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0 ndk;30.0.16248370'
+
+      - name: Install kernel build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential clang flex git libelf-dev libssl-dev lld llvm python3 rsync
+
+      - name: Download owly-xosd artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: airdrop-owly-xosd
+          path: payload-out
+
+      - name: Build auxiliary kernel modules (hc_mhi_fw, hc_wonder_bridge) & package
+        shell: bash
+        env:
+          KBUILD_GENDWARFKSYMS_STABLE: '1'
+          ARCH: arm64
+          LLVM: '1'
+          LLVM_IAS: '1'
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          echo "Preparing GKI branch: ${{ inputs.kernel_branch }}"
+          if [ -n "${{ inputs.stock_symvers_url }}" ]; then
+            curl -fsSL "${{ inputs.stock_symvers_url }}" -o stock.symvers
+          fi
+          git clone --depth 1 --branch "${{ inputs.kernel_branch }}" \
+            https://android.googlesource.com/kernel/common kernel-src
+          make -C kernel-src O="$PWD/kernel-out" gki_defconfig
+          ./kernel-src/scripts/config --file kernel-out/.config -e NL80211_TESTMODE
+          make -C kernel-src O="$PWD/kernel-out" olddefconfig modules_prepare -j"$(nproc)"
+          make -C kernel-out M="$PWD/ksu-airdrop/kernel/mhi_fw" modules -j"$(nproc)"
+          make -C kernel-out M="$PWD/ksu-airdrop/kernel/bridge" modules -j"$(nproc)"
+          cp ksu-airdrop/kernel/mhi_fw/hc_mhi_fw.ko payload-out/
+          cp ksu-airdrop/kernel/bridge/hc_wonder_bridge.ko payload-out/
+          echo "Note: wonder.ko and qca_cld3_peach_v2.ko require WONDER_SRC and patched QCACLD_SRC."
+          if [ -n "${WONDER_SRC:-}" ] && [ -d "${WONDER_SRC:-}" ]; then
+            KDIR="$PWD/kernel-out" WONDER_SRC="$WONDER_SRC" OUT_DIR="$PWD/payload-out" \
+              bash ksu-airdrop/kernel/wonder/build_wonder.sh
+          fi
+          if [ -n "${QCACLD_SRC:-}" ] && [ -d "${QCACLD_SRC:-}" ]; then
+            KDIR="$PWD/kernel-out" QCACLD_SRC="$QCACLD_SRC" OUT_DIR="$PWD/payload-out" \
+              bash ksu-airdrop/kernel/wlan/build_wlan_passthru.sh
+          fi
+          chmod +x payload-out/owly-xosd
+          if [ -f payload-out/wonder.ko ] && [ -f payload-out/qca_cld3_peach_v2.ko ]; then
+            python3 ksu-airdrop/package.py --payload-dir payload-out \
+              --out outputs/HyperChanger-AirDrop-KSU-v1.0.0.zip
+          else
+            echo "::warning::Skipping full ZIP packaging because wonder.ko or qca_cld3_peach_v2.ko was not built."
+          fi
+
+      - name: Upload built artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: airdrop-ksu-kernel-artifacts
+          path: |
+            payload-out/
+            outputs/
+          if-no-files-found: warn
