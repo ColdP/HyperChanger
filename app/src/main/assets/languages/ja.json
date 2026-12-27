@@ -3889,6 +3889,8 @@
   "home_custom_icons_pick_from_pack_title": "パックから選択：%s",
   "home_custom_icons_prefer_activity": "起動アクティビティ優先一致",
   "home_custom_icons_prefer_activity_summary": "完全なコンポーネント名で優先一致させ、見つからない場合はパッケージ名で一致させます",
+  "home_custom_icons_fallback_unmatched": "未マッチアイコンのフォールバック背景",
+  "home_custom_icons_fallback_unmatched_summary": "アイコンパックに一致しないアプリには、統一した暗色の角丸背景を敷き、元のアイコンを中央に配置します。適用済みアイコンには影響しません",
   "home_custom_icons_preparing": "アイコンリソースを準備中...",
   "home_custom_icons_preserve_default": "システム標準テーマリソースを保持",
   "home_custom_icons_preserve_default_summary": "上書きされていないアプリに対してシステム標準のアイコンスタイルと変換ルールを保持します",

@@ -27,6 +27,7 @@ internal const val KEY_HOME_CUSTOM_ICONS_PRESERVE_DEFAULT = "home_custom_icons_p
 internal const val KEY_HOME_CUSTOM_ICONS_OVERRIDE_DYNAMIC = "home_custom_icons_override_dynamic"
 internal const val KEY_HOME_CUSTOM_ICONS_ADAPT_DYNAMIC_PACK = "home_custom_icons_adapt_dynamic_pack"
 internal const val KEY_HOME_CUSTOM_ICONS_DISABLE_SYSTEM_MASK = "home_custom_icons_disable_system_mask"
+internal const val KEY_HOME_CUSTOM_ICONS_FALLBACK_UNMATCHED = "home_custom_icons_fallback_unmatched"
 internal const val KEY_HOME_CUSTOM_ICONS_WRITE_NIGHT = "home_custom_icons_write_night"
 internal const val KEY_HOME_CUSTOM_ICONS_NIGHT_DIM = "home_custom_icons_night_dim"
 internal const val KEY_HOME_CUSTOM_ICONS_CLEAR_CACHE = "home_custom_icons_clear_cache"
@@ -275,6 +276,7 @@ internal data class HomeCustomIconSettings(
     val overrideDynamicIcons: Boolean = true,
     val adaptDynamicPackIcons: Boolean = true,
     val disableSystemMask: Boolean = false,
+    val fallbackUnmatched: Boolean = false,
     val writeNightModeIcons: Boolean = false,
     val nightModeDimPercent: Int = 82,
     val clearLauncherCache: Boolean = true,
@@ -470,6 +472,7 @@ internal fun readHomeCustomIconSettings(preferences: SharedPreferences): HomeCus
         overrideDynamicIcons = preferences.getBoolean(KEY_HOME_CUSTOM_ICONS_OVERRIDE_DYNAMIC, true),
         adaptDynamicPackIcons = preferences.getBoolean(KEY_HOME_CUSTOM_ICONS_ADAPT_DYNAMIC_PACK, true),
         disableSystemMask = preferences.getBoolean(KEY_HOME_CUSTOM_ICONS_DISABLE_SYSTEM_MASK, false),
+        fallbackUnmatched = preferences.getBoolean(KEY_HOME_CUSTOM_ICONS_FALLBACK_UNMATCHED, false),
         writeNightModeIcons = preferences.getBoolean(KEY_HOME_CUSTOM_ICONS_WRITE_NIGHT, false),
         nightModeDimPercent = preferences.getInt(KEY_HOME_CUSTOM_ICONS_NIGHT_DIM, 82).coerceIn(30, 100),
         clearLauncherCache = preferences.getBoolean(KEY_HOME_CUSTOM_ICONS_CLEAR_CACHE, true),
@@ -504,6 +507,7 @@ internal fun completeHomeCustomIconPreset(values: JSONObject) {
     putBool(KEY_HOME_CUSTOM_ICONS_OVERRIDE_DYNAMIC, true)
     putBool(KEY_HOME_CUSTOM_ICONS_ADAPT_DYNAMIC_PACK, true)
     putBool(KEY_HOME_CUSTOM_ICONS_DISABLE_SYSTEM_MASK, false)
+    putBool(KEY_HOME_CUSTOM_ICONS_FALLBACK_UNMATCHED, false)
     putBool(KEY_HOME_CUSTOM_ICONS_WRITE_NIGHT, false)
     putInt(KEY_HOME_CUSTOM_ICONS_NIGHT_DIM, 82)
     putBool(KEY_HOME_CUSTOM_ICONS_CLEAR_CACHE, true)
@@ -594,6 +598,7 @@ internal class HomeCustomIconSettingsStore(context: Context) {
             .putBoolean(KEY_HOME_CUSTOM_ICONS_OVERRIDE_DYNAMIC, value.overrideDynamicIcons)
             .putBoolean(KEY_HOME_CUSTOM_ICONS_ADAPT_DYNAMIC_PACK, value.adaptDynamicPackIcons)
             .putBoolean(KEY_HOME_CUSTOM_ICONS_DISABLE_SYSTEM_MASK, value.disableSystemMask)
+            .putBoolean(KEY_HOME_CUSTOM_ICONS_FALLBACK_UNMATCHED, value.fallbackUnmatched)
             .putBoolean(KEY_HOME_CUSTOM_ICONS_WRITE_NIGHT, value.writeNightModeIcons)
             .putInt(KEY_HOME_CUSTOM_ICONS_NIGHT_DIM, value.nightModeDimPercent.coerceIn(30, 100))
             .putBoolean(KEY_HOME_CUSTOM_ICONS_CLEAR_CACHE, value.clearLauncherCache)
