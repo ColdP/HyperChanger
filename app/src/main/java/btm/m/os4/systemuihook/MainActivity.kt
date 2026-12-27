@@ -292,6 +292,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        DesktopProbe.run(this)
         (application as HookApplication).checkFeatureVersions()
     }
 }

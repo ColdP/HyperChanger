@@ -28,6 +28,9 @@ internal object SidebarDiagFile {
     private const val DIR = "Download"
     private const val PREFIX = "HyperChanger-sidebar-diag"
     private const val MAX_BUFFER = 400
+    private const val REMOTE_AUTHORITY = "btm.m.os4.systemuihook.remotediag"
+
+    @Volatile private var relayCooldownUntil = 0L
 
     private val io = Executors.newSingleThreadExecutor { r ->
         Thread(r, "hc-sidebar-diag-file").apply { isDaemon = true }
@@ -85,7 +88,9 @@ internal object SidebarDiagFile {
         }
         if (sb.isEmpty()) return
 
-        val bytes = sb.toString().toByteArray(Charsets.UTF_8)
+        val batch = sb.toString()
+        relay(ctx, proc, batch)
+        val bytes = batch.toByteArray(Charsets.UTF_8)
         val ok = runCatching {
             ctx.contentResolver.openOutputStream(target, "wa")?.use { it.write(bytes) }
             true
@@ -97,6 +102,25 @@ internal object SidebarDiagFile {
                 File(dir, name).appendBytes(bytes)
             }
         }
+    }
+
+    /**
+     * 把本批诊断镜像到模块 App 的 RemoteDiagProvider（跨进程回收），
+     * 这样用户无需在公共 Download 里按进程找文件。失败时退避 60s，避免反复拉起模块进程。
+     */
+    private fun relay(ctx: Context, proc: String, text: String) {
+        val now = System.currentTimeMillis()
+        if (now < relayCooldownUntil) return
+        val ok = runCatching {
+            val uri = Uri.parse("content://$REMOTE_AUTHORITY/")
+            val bundle = android.os.Bundle().apply {
+                putString("proc", proc)
+                putString("lines", text)
+            }
+            ctx.contentResolver.call(uri, "append", null, bundle)
+                ?.getBoolean("ok") ?: false
+        }.getOrDefault(false)
+        relayCooldownUntil = if (ok) 0L else now + 60_000L
     }
 
     private fun ensureFile(ctx: Context, name: String): Uri? {

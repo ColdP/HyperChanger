@@ -44,8 +44,13 @@ object DesktopProbe {
         Thread(r, "hc-desktop-probe").apply { isDaemon = true }
     }
 
+    @Volatile private var lastRunAt = 0L
+
     @JvmStatic
     fun run(context: Context) {
+        val now = System.currentTimeMillis()
+        if (now - lastRunAt < 15_000L) return
+        lastRunAt = now
         val app = context.applicationContext
         io.execute {
             val report = try {
@@ -130,7 +135,7 @@ object DesktopProbe {
             val homeIntent2 = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
             val defaultHome = pm.resolveActivity(
                 homeIntent2,
-                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY)
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
             )
             sb.appendLine(
                 "  defaultHome=${defaultHome?.activityInfo?.packageName}/${defaultHome?.activityInfo?.name}"
@@ -172,7 +177,11 @@ object DesktopProbe {
             val cn = p.provider
             val hit = cn.packageName.contains("smarthome", true) ||
                 cn.className.contains("mijia", true) ||
-                cn.className.contains("environment", true)
+                cn.className.contains("environment", true) ||
+                cn.packageName.contains("weather", true) ||
+                cn.className.contains("weather", true) ||
+                cn.packageName.contains("clock", true) ||
+                cn.packageName.contains("calendar", true)
             if (hit) {
                 if (cn.className == targetCls) targetFound = true
                 appendProvider(sb, pm, p, "  *")
@@ -198,6 +207,9 @@ object DesktopProbe {
                 "com.miui.home" -> "  <== DESKTOP"
                 "com.xiaomi.smarthome" -> "  <== MIJIA"
                 "com.miui.personalassistant" -> "  <== ASSISTANT"
+                "com.miui.weather2" -> "  <== WEATHER"
+                "com.miui.clock" -> "  <== CLOCK"
+                "com.android.calendar" -> "  <== CALENDAR"
                 else -> ""
             }
             sb.appendLine("  $n\t$pkg$mark")
@@ -236,6 +248,40 @@ object DesktopProbe {
                 }
             }
         }.onFailure { sb.appendLine("  query downloads failed: ${it.message}") }
+
+        // [7] 跨进程回收的 hook 诊断（RemoteDiagProvider 落盘）
+        sb.appendLine()
+        sb.appendLine("[7] remote hook diagnostics collected via module provider")
+        runCatching {
+            val dir = File(ctx.filesDir, "remote-diag")
+            val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".log") }
+                ?.sortedBy { it.name } ?: emptyList()
+            if (files.isEmpty()) {
+                sb.appendLine("  (none yet: 勾选桌面作用域并重启/重启桌面后，滑动天气与米家卡片，再重新打开本模块)")
+            } else {
+                files.forEach { f ->
+                    val text = runCatching { f.readText(Charsets.UTF_8) }.getOrDefault("")
+                    sb.appendLine("  ===== ${f.name} (${f.length()} bytes) =====")
+                    val isHome = f.name.contains("home", true)
+                    val body = if (isHome) {
+                        if (text.length > 60000) {
+                            "...[head truncated]...\n" + text.takeLast(60000)
+                        } else text
+                    } else {
+                        text.lineSequence()
+                            .filter {
+                                it.contains("WidgetGlass") ||
+                                    it.contains("installed process") ||
+                                    it.contains("provider=")
+                            }
+                            .takeLast(400)
+                            .joinToString("\n")
+                    }
+                    sb.append(body)
+                    if (body.isNotEmpty() && !body.endsWith("\n")) sb.appendLine()
+                }
+            }
+        }.onFailure { sb.appendLine("  read remote-diag failed: ${it.message}") }
 
         // [6] conclusion
         sb.appendLine()
