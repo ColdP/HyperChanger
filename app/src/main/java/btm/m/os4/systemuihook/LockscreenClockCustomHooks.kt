@@ -127,6 +127,73 @@ internal class LockscreenClockCustomHooks(
     private val aodAvoidSwitches = Collections.synchronizedMap(WeakHashMap<View, CompoundButton>())
     private val aodTiltSwitches = Collections.synchronizedMap(WeakHashMap<View, CompoundButton>())
     private val aodHorizontalSwitches = Collections.synchronizedMap(WeakHashMap<View, CompoundButton>())
+    private val aodComponentRowFollowSwitches = Collections.synchronizedMap(WeakHashMap<View, CompoundButton>())
+    private val activeClockRoots = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    private var lastFollowLogAt = 0L
+
+    init {
+        registerComponentRowMatrixSync { base -> syncComponentRowMatrix(base) }
+        registerClockRootsInvalidator {
+            synchronized(activeClockRoots) {
+                activeClockRoots.keys.forEach { root ->
+                    runCatching {
+                        syncComponentRowMatrix(root)
+                        root.postInvalidate()
+                    }
+                }
+            }
+        }
+    }
+
+    /** 按当前 sTiltRecovery 同步日期/签名容器矩阵；setClockViewRect 与动画每帧都会调用。 */
+    private fun syncComponentRowMatrix(base: View) {
+        val rect = runCatching {
+            findField(base.javaClass, "mClockViewRect")?.get(base) as? Rect
+        }.getOrNull() ?: return
+        val followRows = listOfNotNull(
+            runCatching { findField(base.javaClass, "mTextArea")?.get(base) as? View }.getOrNull(),
+            runCatching { findField(base.javaClass, "mSignatureTextContainer")?.get(base) as? View }.getOrNull(),
+        )
+        if (followRows.isEmpty()) return
+        val flag = resolveTimeViewExtraFlag(base, false)
+        val info = runCatching {
+            findField(base.javaClass, "mClockStyleInfo")?.get(base)
+        }.getOrNull()
+        val displayType = info?.let { runCatching {
+            findField(it.javaClass, "displayType")?.getInt(it)
+        }.getOrNull() } ?: 0
+        val isAod = runCatching {
+            val cls = base.javaClass.classLoader!!
+                .loadClass("com.miui.clock.module.ClockStyleInfo")
+            cls.getMethod("isAODType", Int::class.javaPrimitiveType)
+                .invoke(null, displayType) as? Boolean
+        }.getOrDefault(false) == true
+        val follow = LockscreenClockExtraFlags.isComponentRowFollowTilt(flag)
+        val rec = sTiltRecovery
+        val tilt3d = if (LockscreenClockExtraFlags.isTilt3dEnabled(flag))
+            LockscreenClockExtraFlags.readTiltParams(flag) else null
+        val effective = if (!isAod && follow && rec > 0f && tilt3d != null)
+            (if (rec >= 0.999f) tilt3d else ClockTilt3dParams(
+                yawIndex = ClockTilt3dParams.CENTER_YAW_INDEX +
+                    ((tilt3d.yawIndex - ClockTilt3dParams.CENTER_YAW_INDEX) * rec).roundToInt(),
+                slopeIndex = ClockTilt3dParams.CENTER_SLOPE_INDEX +
+                    ((tilt3d.slopeIndex - ClockTilt3dParams.CENTER_SLOPE_INDEX) * rec).roundToInt(),
+                depthIndex = (tilt3d.depthIndex * rec).roundToInt(),
+            ).normalized()) else null
+        if (effective != null) {
+            val canvasW = base.width.takeIf { it > 0 }?.toFloat()
+                ?: base.resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(1f)
+            for (row in followRows) {
+                LockscreenClockTiltRenderer.applyComponentRowTilt(
+                    row, RectF(rect), canvasW, effective,
+                )
+            }
+        } else {
+            for (row in followRows) {
+                LockscreenClockTiltRenderer.clearComponentRowTilt(row)
+            }
+        }
+    }
     private val activeAodTimeViews = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val editorFontMap = Collections.synchronizedMap(WeakHashMap<Any, List<RemoteClockFontEntry>>())
     private val editorBaseCountMap = Collections.synchronizedMap(WeakHashMap<Any, Int>())
@@ -569,6 +636,95 @@ internal class LockscreenClockCustomHooks(
                                     } else {
                                         LockscreenClockTiltRenderer.clearClockBounds(base)
                                     }
+
+                                    // 组件行/签名行跟随 3D：OEM 在 setClockViewRect 内调用
+                                    // updateTextAreaAndSignaturePosition，所以 proceed() 之后
+                                    // mTextArea / mSignatureTextContainer 的最终位置已确定，直接同步矩阵。
+                                    activeClockRoots[base] = java.lang.Boolean.TRUE
+                                    val dateRow = runCatching {
+                                        findField(base.javaClass, "mTextArea")?.get(base) as? View
+                                    }.getOrNull()
+                                    val sigRow = runCatching {
+                                        findField(base.javaClass, "mSignatureTextContainer")?.get(base) as? View
+                                    }.getOrNull()
+                                    syncComponentRowMatrix(base)
+                                }
+                            }
+                            result
+                        }
+                }
+
+            // 3.6 (已合并进 setClockViewRect，OEM 在其中调用 updateTextAreaAndSignaturePosition)：
+            // OEM 算完 mTextArea 最终位置后同步组件行 3D 矩阵；AOD 终态强制清掉，
+            // 使组件行在亮屏跟随时钟形变、息屏/AOD 摆正，且不会闪一帧错位。
+            allInOneClass.declaredMethods
+                .filter { it.name == "updateTextAreaAndSignaturePosition" && it.parameterCount == 1 }
+                .forEachIndexed { idx, method ->
+                    method.isAccessible = true
+                    module.hookDeoptimized(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("lockscreen-clock-component-row-position:$scope:$idx")
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            val base = chain.thisObject as? View ?: return@intercept result
+                            activeClockRoots[base] = java.lang.Boolean.TRUE
+                            val dateRow = runCatching {
+                                findField(base.javaClass, "mTextArea")?.get(base) as? View
+                            }.getOrNull()
+                            val sigRow = runCatching {
+                                findField(base.javaClass, "mSignatureTextContainer")?.get(base) as? View
+                            }.getOrNull()
+                            val followRows = listOfNotNull(dateRow, sigRow)
+                            if (followRows.isEmpty()) return@intercept result
+                            val info = runCatching {
+                                findField(base.javaClass, "mClockStyleInfo")?.get(base)
+                            }.getOrNull()
+                            val flag = invokeGetExtraFlag(info)
+                            val displayType = info?.let { runCatching {
+                                findField(it.javaClass, "displayType")?.getInt(it)
+                            }.getOrNull() } ?: 0
+                            val isAod = runCatching {
+                                val cls = base.javaClass.classLoader!!
+                                    .loadClass("com.miui.clock.module.ClockStyleInfo")
+                                cls.getMethod("isAODType", Int::class.javaPrimitiveType)
+                                    .invoke(null, displayType) as? Boolean
+                            }.getOrDefault(false) == true
+                            val follow = LockscreenClockExtraFlags.isComponentRowFollowTilt(flag)
+                            // 不依赖 TimeView.onDraw 的 lastClockTilt（本 hook 先于 onDraw 执行），
+                            // 直接从 mClockViewRect + extraFlag 现场算同一套世界矩阵。
+                            val clockRect = runCatching {
+                                findField(base.javaClass, "mClockViewRect")?.get(base) as? Rect
+                            }.getOrNull()?.let { RectF(it) }
+                            val tilt3d = if (LockscreenClockExtraFlags.isTilt3dEnabled(flag))
+                                LockscreenClockExtraFlags.readTiltParams(flag) else null
+                            val rec = sTiltRecovery
+                            if (scope == "systemui") {
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                if (now - lastFollowLogAt > 1500L) {
+                                    lastFollowLogAt = now
+                                    HookModuleLogger.log(module, Log.INFO, logTag,
+                                        "followRow diag flag=0x${flag.toString(16)} follow=$follow rec=$rec aod=$isAod rows=${followRows.size} rect=$clockRect tilt3d=$tilt3d")
+                                }
+                            }
+                            val effective = if (!isAod && follow && rec > 0f && clockRect != null && tilt3d != null)
+                                (if (rec >= 0.999f) tilt3d else ClockTilt3dParams(
+                                    yawIndex = ClockTilt3dParams.CENTER_YAW_INDEX +
+                                        ((tilt3d.yawIndex - ClockTilt3dParams.CENTER_YAW_INDEX) * rec).roundToInt(),
+                                    slopeIndex = ClockTilt3dParams.CENTER_SLOPE_INDEX +
+                                        ((tilt3d.slopeIndex - ClockTilt3dParams.CENTER_SLOPE_INDEX) * rec).roundToInt(),
+                                    depthIndex = (tilt3d.depthIndex * rec).roundToInt(),
+                                ).normalized()) else null
+                            if (effective != null) {
+                                val canvasW = base.width.takeIf { it > 0 }?.toFloat()
+                                    ?: base.resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(1f)
+                                for (row in followRows) {
+                                    LockscreenClockTiltRenderer.applyComponentRowTilt(
+                                        row, clockRect!!, canvasW, effective,
+                                    )
+                                }
+                            } else {
+                                for (row in followRows) {
+                                    LockscreenClockTiltRenderer.clearComponentRowTilt(row)
                                 }
                             }
                             result
@@ -1502,6 +1658,42 @@ internal class LockscreenClockCustomHooks(
         isEditor: Boolean,
         renderOnly: Boolean = false,
     ) {
+        // 组件行（日期 mTextArea / 签名 mSignatureTextContainer）跟随时钟 3D 形变：
+        // hook ViewGroup.drawChild，对整个子 View 应用与时钟数字相同的 frontWorld 矩阵
+        // （含背景/文字/自身裁剪），临时关闭父容器 clipChildren 避免旋转后被裁。
+        runCatching {
+            val drawChild = ViewGroup::class.java.getDeclaredMethod(
+                "drawChild", Canvas::class.java, View::class.java, Long::class.javaPrimitiveType,
+            )
+            drawChild.isAccessible = true
+            module.hookDeoptimized(drawChild)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("lockscreen-clock-component-row-drawchild:${if (isEditor) "editor" else "systemui"}")
+                .intercept { chain ->
+                    val parent = chain.thisObject as? ViewGroup
+                    val canvas = chain.getArg(0) as? Canvas
+                    val child = chain.getArg(1) as? View
+                    val world = child?.let { LockscreenClockTiltRenderer.getComponentRowWorld(it) }
+                    if (parent != null && canvas != null && child != null && world != null) {
+                        val savedClipChildren = parent.clipChildren
+                        val savedClipToPadding = parent.clipToPadding
+                        val saved = canvas.save()
+                        try {
+                            parent.clipChildren = false
+                            parent.clipToPadding = false
+                            canvas.concat(world)
+                            chain.proceed()
+                        } finally {
+                            canvas.restoreToCount(saved)
+                            parent.clipChildren = savedClipChildren
+                            parent.clipToPadding = savedClipToPadding
+                        }
+                    } else chain.proceed()
+                }
+        }.onFailure { err ->
+            HookModuleLogger.log(module, Log.DEBUG, logTag, "component row drawChild hook skipped", err)
+        }
+
         runCatching {
             val timeViewClass = classLoader.loadClass(TIME_VIEW_CLASS)
             val textMeasureClass = runCatching {
@@ -1568,7 +1760,19 @@ internal class LockscreenClockCustomHooks(
 
                     val wpExtraFlag = resolveTimeViewExtraFlag(view, isEditor)
                     val avoidModuleOn = isClockAvoidanceModuleEnabled(preferences)
-                    val tiltModuleOn = isClockTilt3dModuleEnabled(preferences)
+                    // 常规锁屏 3D 倾斜与 HMC 开关无关；由睡眠/唤醒事件驱动 sTiltRecovery：
+                    // 灭屏 1→0（斜→平，交给 OEM SystemUI 接力摆正），亮屏 0→1（AOD 平钟→斜钟）。
+                    // AOD 类型硬兜底 rec=0，保证 AOD 终态一定是平的。
+                    val isAodClockType = if (!isEditor) runCatching {
+                        val parent = findAncestorByClassName(view, "com.miui.clock.allInOne.AllInOneBase")
+                        val info = parent?.let { findField(it.javaClass, "mClockStyleInfo")?.get(it) }
+                        val displayType = info?.let { findField(it.javaClass, "displayType")?.getInt(it) ?: 0 } ?: 0
+                        val infoClass = view.javaClass.classLoader!!
+                            .loadClass("com.miui.clock.module.ClockStyleInfo")
+                        infoClass.getMethod("isAODType", Int::class.javaPrimitiveType).invoke(null, displayType) as? Boolean
+                    }.getOrDefault(false) == true else false
+                    val rec = if (isEditor) 1f else if (isAodClockType) 0f else sTiltRecovery
+                    val tiltModuleOn = rec > 0f && isClockTilt3dModuleEnabled(preferences)
 
                     val avoidEnabledForWp = avoidModuleOn &&
                         LockscreenClockExtraFlags.isAvoidanceEnabled(wpExtraFlag) &&
@@ -1577,13 +1781,32 @@ internal class LockscreenClockCustomHooks(
                         LockscreenClockExtraFlags.isTilt3dEnabled(wpExtraFlag) &&
                         isEligibleForTilt3d(view, isEditor)
                     val tiltParams = if (tiltEnabledForWp) {
-                        LockscreenClockExtraFlags.readTiltParams(wpExtraFlag)
+                        val base = LockscreenClockExtraFlags.readTiltParams(wpExtraFlag)
+                        if (rec >= 0.999f) base else ClockTilt3dParams(
+                            yawIndex = ClockTilt3dParams.CENTER_YAW_INDEX +
+                                ((base.yawIndex - ClockTilt3dParams.CENTER_YAW_INDEX) * rec).roundToInt(),
+                            slopeIndex = ClockTilt3dParams.CENTER_SLOPE_INDEX +
+                                ((base.slopeIndex - ClockTilt3dParams.CENTER_SLOPE_INDEX) * rec).roundToInt(),
+                            depthIndex = (base.depthIndex * rec).roundToInt(),
+                        ).normalized()
                     } else null
+                    // 记录时钟 3D 状态；组件行矩阵统一在 updateTextAreaAndSignaturePosition 里
+                    // 按最终布局同步更新，避免 §drawChild 先于 §TimeView.onDraw 导致一帧错位/闪一下。
+                    val parentAllInOne = findAncestorByClassName(view, "com.miui.clock.allInOne.AllInOneBase")
+                    if (tiltParams != null && parentAllInOne != null) {
+                        val clockRect = runCatching {
+                            findField(parentAllInOne.javaClass, "mClockViewRect")?.get(parentAllInOne) as? Rect
+                        }.getOrNull()?.let { RectF(it) } ?: RectF(view.left.toFloat(), view.top.toFloat(),
+                            view.right.toFloat(), view.bottom.toFloat())
+                        LockscreenClockTiltRenderer.recordClockTilt(parentAllInOne, clockRect, tiltParams)
+                    }
+
                     if (tiltParams == null) {
                         LockscreenClockTiltRenderer.clearView(view)
-                        findAncestorByClassName(view, "com.miui.clock.allInOne.AllInOneBase")?.let { parentAllInOne ->
-                            LockscreenClockTiltRenderer.clearClockBounds(parentAllInOne)
-                            restoreDateAndSignatureTiltAvoidance(parentAllInOne)
+                        parentAllInOne?.let {
+                            LockscreenClockTiltRenderer.clearClockTilt(it)
+                            LockscreenClockTiltRenderer.clearClockBounds(it)
+                            restoreDateAndSignatureTiltAvoidance(it)
                         }
                     }
 
@@ -2732,6 +2955,7 @@ internal class LockscreenClockCustomHooks(
                         filterView.findViewWithTag<View>(INJECTED_TILT_ROW_TAG)?.visibility = View.GONE
                         filterView.findViewWithTag<View>(INJECTED_TILT_SLIDERS_TAG)?.visibility = View.GONE
                         filterView.findViewWithTag<View>(INJECTED_HORIZONTAL_ROW_TAG)?.visibility = View.GONE
+                        filterView.findViewWithTag<View>(INJECTED_COMPONENT_ROW_FOLLOW_TAG)?.visibility = View.GONE
                         return@intercept result
                     }
 
@@ -2798,6 +3022,28 @@ internal class LockscreenClockCustomHooks(
                         insertAfterTag = INJECTED_TILT_SLIDERS_TAG,
                         onToggle = { enabled -> onAodHorizontalMoveToggled(filterView, enabled) },
                     )
+
+                    // Row 4: 组件行跟随时钟形变（默认关）
+                    if (tiltModuleOn) {
+                        injectOrUpdateSwitchRow(
+                            filterView = filterView,
+                            classLoader = classLoader,
+                            rowTag = INJECTED_COMPONENT_ROW_FOLLOW_TAG,
+                            label = localizedComponentRowFollowLabel(),
+                            checked = LockscreenClockExtraFlags.isComponentRowFollowTilt(wpExtraFlag),
+                            registry = aodComponentRowFollowSwitches,
+                            insertAfterTag = INJECTED_HORIZONTAL_ROW_TAG,
+                            onToggle = { enabled ->
+                                val nextFlag = LockscreenClockExtraFlags.withComponentRowFollowTilt(
+                                    readEditorExtraFlag(filterView), enabled,
+                                )
+                                writeEditorExtraFlag(filterView, nextFlag)
+                                invalidateTrackedTimeViews(activeAodTimeViews)
+                            },
+                        )
+                    } else {
+                        container.findViewWithTag<View>(INJECTED_COMPONENT_ROW_FOLLOW_TAG)?.visibility = View.GONE
+                    }
 
                     // If Clock Avoidance is active for this wallpaper, enforce Depth OFF immediately
                     if (avoidModuleOn && avoidChecked) {
@@ -2945,6 +3191,11 @@ internal class LockscreenClockCustomHooks(
             }
         } else if (rowTag == INJECTED_TILT_ROW_TAG) {
             container.findViewWithTag<View>(INJECTED_HORIZONTAL_ROW_TAG)?.let { next ->
+                val idx = container.indexOfChild(next)
+                if (idx >= 0) return idx
+            }
+        } else if (rowTag == INJECTED_HORIZONTAL_ROW_TAG) {
+            container.findViewWithTag<View>(INJECTED_COMPONENT_ROW_FOLLOW_TAG)?.let { next ->
                 val idx = container.indexOfChild(next)
                 if (idx >= 0) return idx
             }
@@ -3854,6 +4105,9 @@ internal class LockscreenClockCustomHooks(
         canvasH: Float,
     ): RectF {
         val extraTx = parentClock?.translationX ?: 0f
+        val rawRect = parentClock?.let {
+            runCatching { findField(it.javaClass, "mClockViewRect")?.get(it) as? Rect }.getOrNull()
+        }
         if (parentClock != null) {
             val rect = runCatching {
                 findField(parentClock.javaClass, "mClockViewRect")?.get(parentClock) as? Rect
@@ -4104,21 +4358,22 @@ internal class LockscreenClockCustomHooks(
         val canvasH = allInOne.height.takeIf { it > 0 } ?: allInOne.resources.displayMetrics.heightPixels
         val maxSafeSigTop = (canvasH - 110f * density).roundToInt().coerceAtLeast(minSafeDateTop)
 
-        val targetDateTop = baseline.dateTopMargin?.let { orig ->
+        // 跟随组件行开启时，日期/签名位置完全交给 OEM 的 updateTextAreaAndSignaturePosition，
+        // 视觉倾斜由 drawChild 容器矩阵完成；不再叠加 margin 避让，否则会被推到框外。
+        val followTilt = LockscreenClockExtraFlags.isComponentRowFollowTilt(
+            resolveTimeViewExtraFlag(allInOne, false)
+        )
+        val targetDateTop = if (followTilt) null else baseline.dateTopMargin?.let { orig ->
             min(orig, (orig + deltaTop - extraTopPad).roundToInt().coerceAtLeast(minSafeDateTop))
         }
-        val targetSigTop = baseline.sigTopMargin?.let { orig ->
+        val targetSigTop = if (followTilt) null else baseline.sigTopMargin?.let { orig ->
             max(orig, (orig + deltaBottom + extraBottomPad).roundToInt().coerceAtMost(maxSafeSigTop))
         }
 
         val applyBlock = {
             runCatching {
-                val dateView = findField(allInOne.javaClass, "mTextArea")?.get(allInOne) as? View
-                val dateLp = dateView?.layoutParams as? ViewGroup.MarginLayoutParams
-                if (dateView != null && dateLp != null && targetDateTop != null && abs(dateLp.topMargin - targetDateTop) >= 2) {
-                    dateLp.topMargin = targetDateTop
-                    dateView.requestLayout()
-                }
+                // 日期栏 topMargin 完全交给 OEM 的 updateTextAreaAndSignaturePosition 独占，
+                // 我们改它会在 AOD 接力阶段和 OEM 抢同一个字段，导致顶部日期栏突然跳一下。
                 val sigView = findField(allInOne.javaClass, "mSignatureTextContainer")?.get(allInOne) as? View
                 val sigLp = sigView?.layoutParams as? ViewGroup.MarginLayoutParams
                 if (sigView != null && sigLp != null && targetSigTop != null && abs(sigLp.topMargin - targetSigTop) >= 2) {
@@ -4164,23 +4419,18 @@ internal class LockscreenClockCustomHooks(
         val baseSigTop = baseline.sigTopMargin
         val baseBlurH = baseline.blurContainerHeight
         val baseAnimH = baseline.animContainerHeight
-        val needDate = dateView != null && dateLp != null && baseDateTop != null &&
-            abs(dateLp.topMargin - baseDateTop) >= 2
+        // 日期栏 topMargin 由 OEM 独占，不恢复；只恢复签名和容器高度
         val needSig = sigView != null && sigLp != null && baseSigTop != null &&
             abs(sigLp.topMargin - baseSigTop) >= 2
         val needBlur = blurContainer != null && blurLp != null && baseBlurH != null && baseBlurH > 0 &&
             blurLp.height > 0 && blurLp.height != baseBlurH
         val needAnim = animContainer != null && animLp != null && baseAnimH != null && baseAnimH > 0 &&
             animLp.height > 0 && animLp.height != baseAnimH
-        if (!needDate && !needSig && !needBlur && !needAnim) return
+        if (!needSig && !needBlur && !needAnim) return
         if (!pendingDateSigUpdates.add(allInOne)) return
         allInOne.post {
             pendingDateSigUpdates.remove(allInOne)
             runCatching {
-                if (needDate && dateView != null && dateLp != null && baseDateTop != null) {
-                    dateLp.topMargin = baseDateTop
-                    dateView.requestLayout()
-                }
                 if (needSig && sigView != null && sigLp != null && baseSigTop != null) {
                     sigLp.topMargin = baseSigTop
                     sigView.requestLayout()
@@ -4318,12 +4568,69 @@ internal class LockscreenClockCustomHooks(
         }
     }
 
+    private fun localizedComponentRowFollowLabel(): String {
+        val lang = Locale.getDefault().language
+        return when {
+            lang.equals("ja", ignoreCase = true) -> "コンポーネント行が時計の変形に追従"
+            lang.equals("zh", ignoreCase = true) -> "组件行跟随时钟形变"
+            else -> "Component Row Follows Clock Tilt"
+        }
+    }
+
     companion object {
         private const val TIME_VIEW_CLASS = "com.miui.clock.allInOne.TimeView"
         private const val INJECTED_AVOID_ROW_TAG = "hyperchanger_clock_avoidance_row"
         private const val INJECTED_TILT_ROW_TAG = "hyperchanger_clock_tilt_3d_row"
         private const val INJECTED_TILT_SLIDERS_TAG = "hyperchanger_clock_tilt_3d_sliders"
         private const val INJECTED_HORIZONTAL_ROW_TAG = "hyperchanger_clock_horizontal_row"
+        private const val INJECTED_COMPONENT_ROW_FOLLOW_TAG = "hyperchanger_clock_component_row_follow"
+        private const val KEY_COMPONENT_ROW_FOLLOWS_TILT = "lockscreen_clock_component_row_follows_tilt"
+        /** 1f = 完整 3D 倾斜，0f = 完全摆平；独立于 HMC，只由睡眠/唤醒事件驱动。 */
+        @Volatile private var sTiltRecovery = 1f
+        @Volatile private var sTiltRecoveryTarget = 1f
+        private var sTiltRecoveryAnimator: android.animation.ValueAnimator? = null
+        @Volatile private var sInvalidateClockRoots: (() -> Unit)? = null
+        fun registerClockRootsInvalidator(cb: () -> Unit) { sInvalidateClockRoots = cb }
+        @Volatile private var sSyncComponentRowMatrix: ((View) -> Unit)? = null
+        fun registerComponentRowMatrixSync(cb: (View) -> Unit) { sSyncComponentRowMatrix = cb }
+        /** 动画每帧先同步组件行矩阵（不等 OEM 重排），再 invalidate 触发绘制。 */
+        fun onTiltRecoveryFrame() {
+            runCatching { sInvalidateClockRoots?.invoke() }
+        }
+
+        /**
+         * 对称连贯过渡：灭屏 1→0（120ms，斜→平，对齐锁屏→AOD SystemUI 接力），
+         * 亮屏 0→1（160ms，平→斜）。AOD 终态由 isAodClockType 硬拦 rec=0 兜底，
+         * 所以过渡能看到动画，到位后一定是平的。
+         */
+        @JvmStatic fun setTiltRecovery(value: Float) {
+            val target = value.coerceIn(0f, 1f)
+            sTiltRecoveryTarget = target
+            val apply = fun() {
+                sTiltRecoveryAnimator?.cancel()
+                sTiltRecoveryAnimator = null
+                val from = sTiltRecovery
+                if (kotlin.math.abs(from - target) < 0.001f) {
+                    sTiltRecovery = target
+                    onTiltRecoveryFrame()
+                    return
+                }
+                sTiltRecoveryAnimator = android.animation.ValueAnimator.ofFloat(from, target).apply {
+                    duration = if (target <= 0.001f) 120L else 160L
+                    interpolator = android.view.animation.PathInterpolator(0.25f, 0.1f, 0.25f, 1f)
+                    addUpdateListener { a ->
+                        sTiltRecovery = a.animatedValue as Float
+                        onTiltRecoveryFrame()
+                    }
+                    start()
+                }
+            }
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                apply()
+            } else {
+                android.os.Handler(android.os.Looper.getMainLooper()).post(apply)
+            }
+        }
     }
 }
 
