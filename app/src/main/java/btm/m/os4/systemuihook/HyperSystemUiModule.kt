@@ -1674,7 +1674,13 @@ class HyperSystemUiModule : XposedModule() {
                         othersHooks.installPersonalAssistantWallpaperHooks(param.defaultClassLoader, preferences)
                         othersHooks.installWidgetCapabilityHooks(param.defaultClassLoader, preferences)
                         othersHooks.installWidgetGlassHooks(param.defaultClassLoader, preferences)
+                    }
+                    // 快递助手 / 米家环境信息等服务卡片可能运行在 :widget / :service 子进程，
+                    // 黑色底玻璃 hook 需覆盖该包全部进程；内部按开关与候选实例类型过滤。
+                    runCatching {
                         othersHooks.installWidgetBlackGlassHooks(param.defaultClassLoader, preferences)
+                    }.onFailure { error ->
+                        btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install widget black-glass hooks in assistant process", error)
                     }
                     // The app-card store and its catalog filters are process-local data
                     // preparation, not an optional visual tweak. Install them even when an
