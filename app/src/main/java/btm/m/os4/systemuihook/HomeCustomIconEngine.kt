@@ -229,6 +229,7 @@ internal data class HomeCustomIconsApplyResult(
     val iconPackApplied: Int,
     val shortcutApplied: Int = 0,
     val dynamicApplied: Int = 0,
+    val fallbackApplied: Int = 0,
 )
 
 internal object HomeCustomIconEngine {
@@ -1054,6 +1055,24 @@ internal object HomeCustomIconEngine {
         return combined
     }
 
+    /** 未匹配图标兜底渲染参数：深色圆角底板 + 原图标完整居中，保留彩色，不套用用户全局渲染参数。 */
+    private fun fallbackRenderParams(sizePx: Int): HomeCustomIconRenderParams =
+        HomeCustomIconRenderParams(
+            outputSizePx = sizePx,
+            scalePercent = 82,
+            paddingPercent = 12,
+            fitMode = HomeIconFitMode.FIT_CENTER,
+            shapeMode = HomeIconShapeMode.HYPEROS_SQUIRCLE,
+            cornerRadiusPercent = 22,
+            backgroundEnabled = true,
+            backgroundColor = 0xFF19191B.toInt(),
+            borderEnabled = false,
+            shadowEnabled = false,
+            grayscale = false,
+            saturationPercent = 100,
+            highQualityFiltering = true,
+        )
+
     fun applyCustomIcons(
         context: Context,
         store: HomeCustomIconSettingsStore,
@@ -1169,6 +1188,7 @@ internal object HomeCustomIconEngine {
         var customCardCount = 0
         var packCount = 0
         var dynamicCount = 0
+        var fallbackCount = 0
         val totalTargets = (targets.size + shortcutTargets.size).coerceAtLeast(1)
         var processed = 0
 
@@ -1185,6 +1205,7 @@ internal object HomeCustomIconEngine {
             var dynamicBundle: DynamicFancyIconBundle? = null
             var fromCard = false
             var fromPack = false
+            var fromFallback = false
 
             var resolvedPackPkg: String? = null
             var resolvedPackCatalog: IconPackCatalog? = null
@@ -1311,12 +1332,21 @@ internal object HomeCustomIconEngine {
                 continue
             }
 
+            if (rawBitmap == null) {
+                val explicitlySystem = card?.selectionType == HomeIconSelectionType.SYSTEM
+                if (settings.fallbackUnmatched && !explicitlySystem) {
+                    rawBitmap = loadAppSystemBitmap(context, pkg, renderSize)
+                    fromFallback = rawBitmap != null
+                }
+            }
             if (rawBitmap == null) continue
 
+            val globalParams = if (fromFallback) fallbackRenderParams(renderSize) else settings.renderParams
+            val appOverride = if (fromFallback) null else overrideParams
             val rendered = renderCustomIconBitmap(
                 source = rawBitmap,
-                globalParams = settings.renderParams,
-                appOverride = overrideParams,
+                globalParams = globalParams,
+                appOverride = appOverride,
                 overrideSizePx = renderSize,
                 nightDimPercent = null,
             )
@@ -1326,8 +1356,8 @@ internal object HomeCustomIconEngine {
             val nightBytes = if (settings.writeNightModeIcons) {
                 val nightBmp = renderCustomIconBitmap(
                     source = rawBitmap,
-                    globalParams = settings.renderParams,
-                    appOverride = overrideParams,
+                    globalParams = globalParams,
+                    appOverride = appOverride,
                     overrideSizePx = renderSize,
                     nightDimPercent = settings.nightModeDimPercent,
                 )
@@ -1346,6 +1376,7 @@ internal object HomeCustomIconEngine {
             )
             if (fromCard) customCardCount++
             if (fromPack) packCount++
+            if (fromFallback) fallbackCount++
         }
 
         for ((entryKey, shortcut) in shortcutTargets) {
@@ -1674,6 +1705,7 @@ internal object HomeCustomIconEngine {
             iconPackApplied = packCount,
             shortcutApplied = preparedShortcuts.size,
             dynamicApplied = dynamicCount,
+            fallbackApplied = fallbackCount,
         )
     }
 
