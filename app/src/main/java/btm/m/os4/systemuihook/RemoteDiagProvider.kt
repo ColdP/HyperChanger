@@ -35,7 +35,7 @@ class RemoteDiagProvider : ContentProvider() {
             val f = File(dir, "$safeProc.log")
             if (f.exists() && f.length() > MAX_BYTES) {
                 val old = f.readText(Charsets.UTF_8)
-                f.writeText(old.takeLast(MAX_BYTES / 2), Charsets.UTF_8)
+                f.writeText(old.takeLast((MAX_BYTES / 2).toInt()), Charsets.UTF_8)
             }
             f.appendText(lines, Charsets.UTF_8)
             true

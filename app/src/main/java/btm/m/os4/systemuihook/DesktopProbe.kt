@@ -274,6 +274,7 @@ object DesktopProbe {
                                     it.contains("installed process") ||
                                     it.contains("provider=")
                             }
+                            .toList()
                             .takeLast(400)
                             .joinToString("\n")
                     }
