@@ -1132,12 +1132,17 @@ class HyperSystemUiModule : XposedModule() {
             if (batteryProcess == "com.miui.securitycenter") {
                 othersHooks.installPowerBatteryInfoHooks(param, preferences)
             }
-            if (runCatching { android.app.Application.getProcessName() == "com.miui.securitycenter:ui" }.getOrDefault(false)) {
-                othersHooks.installSidebarHooks(param, preferences)
+            val securityCenterProcess = runCatching { android.app.Application.getProcessName() }.getOrNull()
+            if (securityCenterProcess == "com.miui.securitycenter:ui") {
                 othersHooks.installSidebarAppearanceHooks(param.defaultClassLoader, preferences)
                 othersHooks.installSidebarIconCountHooks(param.defaultClassLoader, preferences)
                 othersHooks.installVideoToolboxHooks(param, preferences)
             }
+            // The toolbox/sidebar glass hooks are attempted in every SecurityCenter process.
+            // Phones host the sidebar in :ui, but tablets / large-screen firmware may host it in
+            // the main process or another child. SidebarHooks self-gates on the switch and the
+            // installed flag, and every reflection call is protective/runCatching guarded.
+            othersHooks.installSidebarHooks(param, preferences)
             if (preferences.isEnvironmentDetectionEnabled() && preferences.getBoolean(KEY_SECURITYCENTER_ROOTED_DIAGNOSTICS, false)) {
                 SecurityCenterRootDiagnostics.inspectRootedCheck(this, param)
             }

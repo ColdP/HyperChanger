@@ -200,5 +200,51 @@ internal enum class SidebarTargets(
             val appsPanelName = turbo.getDeclaredMethod("getAppsLayout").returnType.name
             return entries.single { it.adapter == adapterName && it.allAppsPanel == appsPanelName }
         }
+
+        /**
+         * Best-effort signature dump used when [resolve] fails on an unrecognized build
+         * (e.g. a tablet whose gamebooster/dock component is a different obfuscated build).
+         * The output is enough to map a new SidebarTargets entry without the APK.
+         */
+        fun diagnose(loader: ClassLoader): String = runCatching {
+            val sb = StringBuilder()
+            val turbo = runCatching {
+                loader.loadClass("com.miui.gamebooster.windowmanager.newbox.TurboLayout")
+            }.getOrNull()
+            if (turbo == null) {
+                return@runCatching "TurboLayout(com.miui.gamebooster.windowmanager.newbox.TurboLayout) not found in this classloader"
+            }
+            sb.append("TurboLayout=").append(turbo.name)
+            val dock = runCatching { turbo.getDeclaredMethod("getDockLayout").returnType }.getOrNull()
+            sb.append("; getDockLayout=").append(dock?.name)
+            if (dock != null) {
+                sb.append("; dockFields=[")
+                dock.declaredFields.joinTo(sb, ",") { "${it.name}:${it.type.name}" }
+                sb.append("]")
+            }
+            val apps = runCatching { turbo.getDeclaredMethod("getAppsLayout").returnType }.getOrNull()
+            sb.append("; getAppsLayout=").append(apps?.name)
+            val dockWindowType = runCatching { turbo.getDeclaredMethod("getDockWindowType").returnType }.getOrNull()
+            sb.append("; getDockWindowType=").append(dockWindowType?.name)
+            if (dockWindowType != null) {
+                sb.append("; dockWindowMethods=[")
+                dockWindowType.declaredMethods.joinTo(sb, ",") { m ->
+                    "${m.name}(${m.parameterTypes.joinToString(",") { p -> p.simpleName }})"
+                }
+                sb.append("]")
+            }
+            sb.append("; turboGlassDockMethods=[")
+            turbo.declaredMethods
+                .filter { m ->
+                    val n = m.name
+                    n.contains("Glass", true) || n.contains("Background", true) ||
+                        n.contains("Shadow", true) || n.contains("Dock", true) || n.contains("Layout", true)
+                }
+                .joinTo(sb, ",") { m ->
+                    "${m.name}(${m.parameterTypes.joinToString(",") { p -> p.simpleName }})"
+                }
+            sb.append("]")
+            sb.toString()
+        }.getOrElse { "diagnose failed: ${it.javaClass.simpleName}: ${it.message}" }
     }
 }

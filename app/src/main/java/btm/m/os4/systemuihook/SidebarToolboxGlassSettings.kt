@@ -50,8 +50,14 @@ internal class SidebarToolboxGlassSettingsStore(
         service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let { write(it, settings) }
     }
 
-    private fun constrain(value: SidebarToolboxGlassSettings) =
-        if (value.enabled && !versions.allows(RequiredVersion.SIDEBAR)) value.copy(enabled = false) else value
+    private fun constrain(value: SidebarToolboxGlassSettings): SidebarToolboxGlassSettings {
+        // The exact-version gate only proves the phone V14_2_1 obfuscation mapping. Tablets
+        // or other channels may report the same SecurityCenter version while shipping a
+        // different gamebooster/dock component, so forcing the switch off here makes the
+        // feature impossible to even try. Allow it and let SidebarHooks' reflection resolve
+        // and runtime checks decide whether it applies; every failure is caught and logged.
+        return value
+    }
 
     private fun write(p: SharedPreferences, value: SidebarToolboxGlassSettings) {
         p.edit().apply {
