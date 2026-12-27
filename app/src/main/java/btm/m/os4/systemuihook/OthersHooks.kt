@@ -75,6 +75,7 @@ internal class OthersHooks(
     private val sidebarIconCountHooks by lazy { SidebarIconCountHooks(module, hookDeoptimized, logTag) }
     private val widgetCapabilityHooks by lazy { WidgetCapabilityHooks(module, hookDeoptimized, logTag) }
     private val widgetGlassHooks by lazy { WidgetGlassHooks(module, hookDeoptimized, logTag) }
+    private val widgetBlackGlassHooks by lazy { WidgetBlackGlassHooks(module, hookDeoptimized, logTag) }
     private val personalAssistantWallpaperHooks by lazy { PersonalAssistantWallpaperHooks(module, hookDeoptimized) }
     private val videoToolboxHooks by lazy { VideoToolboxHooks(module) }
     private val powerBatteryHooks by lazy { PowerBatteryHooks(module, hookDeoptimized) }
@@ -128,6 +129,9 @@ internal class OthersHooks(
 
     fun installWidgetGlassHooks(classLoader: ClassLoader, preferences: SharedPreferences) =
         widgetGlassHooks.install(classLoader, preferences)
+
+    fun installWidgetBlackGlassHooks(classLoader: ClassLoader, preferences: SharedPreferences) =
+        widgetBlackGlassHooks.install(classLoader, preferences)
 
     fun installPersonalAssistantWallpaperHooks(classLoader: ClassLoader, preferences: SharedPreferences) =
         personalAssistantWallpaperHooks.install(classLoader, preferences)

@@ -37,10 +37,19 @@ internal fun readSoftGlassSettings(p: SharedPreferences, prefix: String): SoftGl
 /** Keep View setter hooks free of preference deserialization on every animation frame. */
 internal class SoftGlassRuntimeSettings(private val preferences: SharedPreferences, onChanged: () -> Unit = {}) {
     @Volatile var settings = readSoftGlassSettings(preferences); private set
+    private val watchedPrefixes = listOf(PREFIX)
+    private val watchedKeys = listOf(KEY_VOLUME_PANEL_GLOBAL_GLASS, "volume_panel_material_enabled")
+    private var fingerprint = relevantPreferenceFingerprint(preferences, watchedPrefixes, watchedKeys)
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == null || key.startsWith(PREFIX) || key == KEY_VOLUME_PANEL_GLOBAL_GLASS || key == "volume_panel_material_enabled") {
-            settings = readSoftGlassSettings(preferences)
-            onChanged()
+            val next = relevantPreferenceFingerprint(preferences, watchedPrefixes, watchedKeys)
+            // Identical values rewritten (repeated apply, cloud write-back, preset replay)
+            // must not rebuild the snapshot or trigger a global material refresh.
+            if (next != fingerprint) {
+                fingerprint = next
+                settings = readSoftGlassSettings(preferences)
+                onChanged()
+            }
         }
     }
 

@@ -1113,6 +1113,23 @@ class HyperSystemUiModule : XposedModule() {
         }
         if (param.packageName == "com.miui.securitycenter") {
             val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+            // Unconditional process probe: confirms which SecurityCenter process hosts the
+            // toolbox sidebar on tablets and whether the remote switch reached that process.
+            val sidebarProbeProc = runCatching { android.app.Application.getProcessName() }.getOrNull()
+            HookModuleLogger.log(
+                this,
+                android.util.Log.INFO,
+                TAG,
+                "Sidebar process probe: proc=$sidebarProbeProc pkg=${param.packageName} " +
+                    "toolboxGlass=${preferences.getBoolean(KEY_SIDEBAR_TOOLBOX_GLASS, false)} " +
+                    "sidebarGlass=${preferences.getBoolean(SIDEBAR_PREFIX + "enabled", false)}",
+            )
+            SidebarDiagFile.append(
+                "SidebarProbe",
+                "proc=$sidebarProbeProc pkg=${param.packageName} " +
+                    "toolboxGlass=${preferences.getBoolean(KEY_SIDEBAR_TOOLBOX_GLASS, false)} " +
+                    "sidebarGlass=${preferences.getBoolean(SIDEBAR_PREFIX + "enabled", false)}",
+            )
             val batteryProcess = runCatching { android.app.Application.getProcessName() }.getOrNull()
             if (batteryProcess == "com.miui.securitycenter" || batteryProcess == "com.miui.securitycenter.remote") {
                 othersHooks.installPowerBatteryHooks(param, preferences, batteryProcess == "com.miui.securitycenter")
@@ -1120,17 +1137,37 @@ class HyperSystemUiModule : XposedModule() {
             if (batteryProcess == "com.miui.securitycenter") {
                 othersHooks.installPowerBatteryInfoHooks(param, preferences)
             }
-            if (runCatching { android.app.Application.getProcessName() == "com.miui.securitycenter:ui" }.getOrDefault(false)) {
-                othersHooks.installSidebarHooks(param, preferences)
+            val securityCenterProcess = runCatching { android.app.Application.getProcessName() }.getOrNull()
+            if (securityCenterProcess == "com.miui.securitycenter:ui") {
                 othersHooks.installSidebarAppearanceHooks(param.defaultClassLoader, preferences)
                 othersHooks.installSidebarIconCountHooks(param.defaultClassLoader, preferences)
                 othersHooks.installVideoToolboxHooks(param, preferences)
             }
+            // The toolbox/sidebar glass hooks are attempted in EVERY SecurityCenter process.
+            // Phones host the sidebar in :ui, but tablets / large-screen firmware may host it in
+            // the main process or another child. SidebarHooks self-gates on the switch and the
+            // installed flag, and every reflection is PROTECTIVE/runCatching guarded.
+            othersHooks.installSidebarHooks(param, preferences)
             if (preferences.isEnvironmentDetectionEnabled() && preferences.getBoolean(KEY_SECURITYCENTER_ROOTED_DIAGNOSTICS, false)) {
                 SecurityCenterRootDiagnostics.inspectRootedCheck(this, param)
             }
             if (preferences.isEnvironmentDetectionEnabled() && preferences.getBoolean(KEY_SECURITYCENTER_ROOT_DIAGNOSTICS, false)) {
                 SecurityCenterRootDiagnostics.inspectRootCheck(this, param)
+            }
+            return
+        }
+        if (param.packageName == "com.miui.gamebooster" || param.packageName == "com.miui.dock") {
+            // Some tablet builds ship the game toolbox / dock as a separate host package.
+            // The user must also tick this package in the LSPosed scope for the callback to fire.
+            val hostPrefs = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+            val hostProc = runCatching { android.app.Application.getProcessName() }.getOrNull()
+            SidebarDiagFile.append(
+                "SidebarHost",
+                "host pkg=${param.packageName} proc=$hostProc " +
+                    "toolboxGlass=${hostPrefs.getBoolean(KEY_SIDEBAR_TOOLBOX_GLASS, false)}",
+            )
+            if (hostPrefs.getBoolean(KEY_SIDEBAR_TOOLBOX_GLASS, false)) {
+                othersHooks.installSidebarHooks(param, hostPrefs)
             }
             return
         }
@@ -1225,6 +1262,11 @@ class HyperSystemUiModule : XposedModule() {
                 )
             }.onFailure { error ->
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not sync native desktop recents config", error)
+            }
+            runCatching {
+                othersHooks.installWidgetBlackGlassHooks(param.defaultClassLoader, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+            }.onFailure { error ->
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install widget black-glass hooks", error)
             }
             return
         }
@@ -1632,6 +1674,7 @@ class HyperSystemUiModule : XposedModule() {
                         othersHooks.installPersonalAssistantWallpaperHooks(param.defaultClassLoader, preferences)
                         othersHooks.installWidgetCapabilityHooks(param.defaultClassLoader, preferences)
                         othersHooks.installWidgetGlassHooks(param.defaultClassLoader, preferences)
+                        othersHooks.installWidgetBlackGlassHooks(param.defaultClassLoader, preferences)
                     }
                     // The app-card store and its catalog filters are process-local data
                     // preparation, not an optional visual tweak. Install them even when an
@@ -4354,6 +4397,16 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun rememberSoftGlassBaseline(view: View, method: Method, arguments: Array<Any?>) {
         if (softGlassRefreshing.get() == true) return
+        // When the main soft-glass feature is off and no retained surface (iOS notification
+        // clock glass / classic control-center shade) still owns this baseline store, do not
+        // keep recording new baselines after disable: it pollutes restoration data and wastes
+        // work. Replay + clearing on disable is handled by softGlassRefresh, whose replay
+        // already re-enters here with softGlassRefreshing set, so this gate never blocks restore.
+        val retainedByClock = iosNotificationClockGlassRuntime?.settings?.enabled == true &&
+            btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isHostedClockView(view)
+        val retainedByClassicShade = classicCcShadeRuntime?.settings?.enabled == true &&
+            isClassicCcShadeSurface(view)
+        if (softGlassRuntime?.settings?.enabled != true && !retainedByClock && !retainedByClassicShade) return
         synchronized(softGlassBaselines) { softGlassBaselines.getOrPut(view) { mutableMapOf() }[method] = arguments }
     }
 
