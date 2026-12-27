@@ -64,6 +64,7 @@ object DesktopProbe {
         val sb = StringBuilder()
         val pm = ctx.packageManager
         val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        var hookEnabled = false
 
         sb.appendLine("HyperChanger desktop/widget probe")
         sb.appendLine("buildTag=$BUILD_TAG")
@@ -73,6 +74,35 @@ object DesktopProbe {
         sb.appendLine("fingerprint=${Build.FINGERPRINT}")
         sb.appendLine("myUser=${Process.myUserHandle()}")
         sb.appendLine("------------------------------------------------")
+
+        // [0] widget glass switches
+        sb.appendLine("[0] widget glass switches (local prefs: $REMOTE_PREFERENCE_GROUP)")
+        runCatching {
+            val prefsFile = File(ctx.applicationInfo.dataDir, "shared_prefs/$REMOTE_PREFERENCE_GROUP.xml")
+            sb.appendLine("  prefsFile=${prefsFile.absolutePath} exists=${prefsFile.exists()}")
+            val sp = ctx.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
+            val all = sp.all
+            val interesting = all.entries
+                .filter {
+                    it.key.startsWith("widgets_v1_") ||
+                        it.key.startsWith(ASSISTANT_WIDGET_GLASS_PREFIX)
+                }
+                .sortedBy { it.key }
+            if (interesting.isEmpty()) {
+                sb.appendLine("  (no widget_* keys -> all defaults; androidGlass=false, assistant.enabled=false)")
+            } else {
+                interesting.forEach { (k, v) -> sb.appendLine("  $k = $v") }
+            }
+            val androidGlass = sp.getBoolean(KEY_WIDGET_GLASS, false)
+            val assistantEnabled = sp.getBoolean(
+                ASSISTANT_WIDGET_GLASS_PREFIX + "enabled", false
+            )
+            hookEnabled = androidGlass || assistantEnabled
+            sb.appendLine(
+                "  => WidgetBlackGlassHooks.enabled = " +
+                    "androidGlass=$androidGlass OR assistant.enabled=$assistantEnabled = $hookEnabled"
+            )
+        }.onFailure { sb.appendLine("  read prefs failed: ${it.message}") }
 
         // [1] HOME launchers
         sb.appendLine("[1] HOME launchers")
@@ -205,6 +235,15 @@ object DesktopProbe {
         // [6] conclusion
         sb.appendLine()
         sb.appendLine("[6] conclusion / next")
+        if (!hookEnabled) {
+            sb.appendLine("  [最高优先级] 平板上的小组件玻璃总开关是关闭的：请打开 HyperChanger-Mix -> 小部件 ->")
+            sb.appendLine("    “解锁安卓小部件柔光玻璃背景”，然后按页面提示重启“桌面”作用域（或手动重启平板）。")
+            sb.appendLine("    开关关闭时，即使 LSPosed 作用域正确，桌面卡片也不会有任何玻璃效果。")
+        } else {
+            sb.appendLine("  平板上小组件玻璃开关已开启。若桌面米家仍实心，基本是桌面进程未注入/作用域未勾选，")
+            sb.appendLine("    或该卡片为特殊自研模板：请在 LSPosed 作用域勾选“系统桌面”并手动重启平板，")
+            sb.appendLine("    再把本报告与 LSPosed 作用域页（搜“桌面”）截图发回。")
+        }
         when {
             mijiaInfo == null ->
                 sb.appendLine("  - 米家 App 未安装，或处于其他用户/应用分身。先确认平板当前用户与米家安装情况；桌面旧卡片是 provider 停用后保留的最后一帧。")
