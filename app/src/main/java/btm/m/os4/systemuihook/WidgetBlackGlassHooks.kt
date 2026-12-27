@@ -613,7 +613,11 @@ internal class WidgetBlackGlassHooks(
             // 整体偏亮（最亮段很亮且没有明显深色段）才算浅色底，避免把深到浅渐变误判为浅。
             val light = !dark && lightLum >= 0.70f && darkLum >= 0.50f
             val base = if (dark) darkest else lightest
-            val saturated = runCatching { Color.saturation(base) }.getOrDefault(0f) > 0.42f
+            val saturated = runCatching {
+                val hsv = FloatArray(3)
+                Color.colorToHSV(base, hsv)
+                hsv[1] > 0.42f
+            }.getOrDefault(false)
             val colorAlpha = effective.minOf { Color.alpha(it) }
             val effectiveAlpha = minOf(alpha, colorAlpha)
             return BgInfo(
@@ -713,7 +717,7 @@ internal class WidgetBlackGlassHooks(
                 .take(3)
                 .map {
                     "${it.javaClass.simpleName}(${it.width}x${it.height}," +
-                        "bg=${bgDesc(it.background)},clip=${it.isClipToOutline})"
+                        "bg=${bgDesc(it.background)},clip=${it.clipToOutline})"
                 }
                 .toList()
             SidebarDiagFile.append(
