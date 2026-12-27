@@ -525,15 +525,29 @@ internal class ClassicControlCenterRuntimeSettings(
     var version: Int = 1
         private set
 
+    // The CC runtime also refreshes when soft-glass / clear-frost parameters change,
+    // even though those keys are not part of ClassicControlCenterSettings. Fingerprint
+    // the raw keys so a same-value rewrite is skipped but a real material change is not.
+    private val watchedPrefixes = listOf(
+        CLASSIC_CC_PREFIX,
+        "soft_glass_parameters_v3_",
+        CLEAR_FROST_PREFIX,
+    )
+    private var fingerprint = relevantPreferenceFingerprint(preferences, watchedPrefixes)
+
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == null ||
             key.startsWith(CLASSIC_CC_PREFIX) ||
             key.startsWith("soft_glass_parameters_v3_") ||
             key.startsWith(CLEAR_FROST_PREFIX)
         ) {
-            settings = readClassicControlCenterSettings(preferences)
-            version++
-            onChanged()
+            val next = relevantPreferenceFingerprint(preferences, watchedPrefixes)
+            if (next != fingerprint) {
+                fingerprint = next
+                settings = readClassicControlCenterSettings(preferences)
+                version++
+                onChanged()
+            }
         }
     }
 
