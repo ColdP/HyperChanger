@@ -46,15 +46,30 @@ internal class WidgetBlackGlassHooks(
     private val dumped = Collections.synchronizedSet(
         Collections.newSetFromMap(WeakHashMap<View, Boolean>()),
     )
-    private val savedBg = Collections.synchronizedMap(WeakHashMap<View, Drawable>())
     private val intMethods = HashMap<String, Method?>()
+
+    /** 已接管的 drawable 背景容器；RemoteViews 恢复背景时按目标 alpha 重新压制。 */
+    private val managedBgViews = Collections.synchronizedSet(
+        Collections.newSetFromMap(WeakHashMap<View, Boolean>()),
+    )
+    /** 已接管的全屏位图背景 ImageView（快递 express_image_view_bg / 米家 bvi）。 */
+    private val managedImageViews = Collections.synchronizedSet(
+        Collections.newSetFromMap(WeakHashMap<View, Boolean>()),
+    )
+    /** 每个接管 View 的目标 alpha（drawable 与 image 分别取值）。 */
+    private val managedAlpha = Collections.synchronizedMap(WeakHashMap<View, Int>())
+
+    /** 与系统半透明卡片（grad#731a1a1b，alpha=115）对齐的玻璃底色。 */
+    private val glassAlpha = 115
+    /** 已存在不透明深色容器充当 scrim 时，装饰位图进一步弱化，避免双层叠加过实。 */
+    private val imageAlphaWithScrim = 82
+    /** 只有位图、没有深色容器时，位图保留更高不透明度以保证文字对比。 */
+    private val imageAlphaStandalone = 120
 
     /** 已 hook 的 onViewAdded 方法，避免沿父类链重复注册同一方法。 */
     private val hookedMethods = Collections.synchronizedSet(HashSet<Method>())
     /** 负一屏自研卡片的候选宿主类（含子类），回调里按实例类型过滤。 */
     private val assistantTargetClasses = Collections.synchronizedSet(HashSet<Class<*>>())
-    /** 每个 host 首次命中的卡片底色 View；RemoteViews 恢复背景时据此再次清空。 */
-    private val glassTargets = Collections.synchronizedMap(WeakHashMap<View, View>())
     /** 每个 host 已输出“未命中”诊断到第几轮，避免刷日志。 */
     private val missLoggedPass = Collections.synchronizedMap(WeakHashMap<View, Int>())
     private val layoutListeners =
@@ -155,10 +170,75 @@ internal class WidgetBlackGlassHooks(
                 }
         }
 
+        // RemoteViews 每次刷新都会重新 setBackground / setImageDrawable，把半透明底画回不透明；
+        // 对已接管的背景 View 即时重新压制，避免“改完又被系统恢复”。
+        installRestoreHooks()
+
         SidebarDiagFile.append(
             "WidgetGlass",
             "installed process=${runCatching { android.app.Application.getProcessName() }.getOrNull()} enabled=$enabled",
         )
+    }
+
+    /**
+     * 全局但 O(1) 过滤的恢复拦截：只有我们已经接管的背景 View 才会被重新施加 alpha，
+     * 其余 View 的 setBackground / setImage* 直接放行。PROTECTIVE 模式保证绝不影响系统绘制。
+     */
+    private fun installRestoreHooks() {
+        runCatching {
+            val viewCls = View::class.java
+            val setBg = viewCls.getMethod("setBackground", Drawable::class.java)
+            hookDeoptimized(setBg)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("widget-black-glass:restore-bg")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val v = chain.thisObject as? View
+                    if (v != null && managedBgViews.contains(v)) {
+                        val alpha = managedAlpha[v] ?: glassAlpha
+                        runCatching {
+                            v.background?.mutate()?.let { it.alpha = alpha }
+                            v.invalidate()
+                        }
+                    }
+                    result
+                }
+            val setBgRes = viewCls.getMethod("setBackgroundResource", Int::class.javaPrimitiveType)
+            hookDeoptimized(setBgRes)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("widget-black-glass:restore-bgres")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val v = chain.thisObject as? View
+                    if (v != null && managedBgViews.contains(v)) {
+                        val alpha = managedAlpha[v] ?: glassAlpha
+                        runCatching {
+                            v.background?.mutate()?.let { it.alpha = alpha }
+                            v.invalidate()
+                        }
+                    }
+                    result
+                }
+            val imageCls = android.widget.ImageView::class.java
+            listOf(
+                imageCls.getMethod("setImageDrawable", Drawable::class.java),
+                imageCls.getMethod("setImageResource", Int::class.javaPrimitiveType),
+                imageCls.getMethod("setImageBitmap", android.graphics.Bitmap::class.java),
+            ).forEach { method ->
+                hookDeoptimized(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("widget-black-glass:restore-img:${method.name}")
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        val v = chain.thisObject as? View
+                        if (v != null && managedImageViews.contains(v)) {
+                            val alpha = managedAlpha[v] ?: imageAlphaStandalone
+                            runCatching { (v as? android.widget.ImageView)?.let { it.imageAlpha = alpha } }
+                        }
+                        result
+                    }
+            }
+        }.onFailure { log("restore hooks unavailable", it) }
     }
 
     private fun refresh(preferences: SharedPreferences) {
@@ -206,50 +286,90 @@ internal class WidgetBlackGlassHooks(
             if (host.width <= 0 || host.height <= 0) return
             if (dumped.add(host)) dumpHost(host, reason)
 
-            var target = glassTargets[host]
-            if (target == null || !target.isAttachedToWindow) {
-                target = findCardBackground(host) ?: run {
-                    logMiss(host, reason, pass)
-                    return
+            val layers = findBackgroundLayers(host)
+            if (layers.isEmpty()) {
+                logMiss(host, reason, pass)
+                return
+            }
+
+            // 已有不透明深色容器（会被降为半透明 scrim）时，全屏装饰位图进一步弱化，避免双层过实。
+            val hasOpaqueScrim = layers.any { !it.isImage && it.info?.opaque == true }
+
+            layers.forEach { layer ->
+                val v = layer.view
+                if (layer.isImage) {
+                    applyImageAlpha(v, if (hasOpaqueScrim) imageAlphaWithScrim else imageAlphaStandalone)
+                } else {
+                    // 仅把“不透明”深色底降到半透明；本身半透明的系统玻璃底（如 grad#731a1a1b）保持原样。
+                    if (layer.info?.dark == true && layer.info.opaque) {
+                        applyDrawableAlpha(v, glassAlpha)
+                    }
                 }
-                glassTargets[host] = target
+                applyBlur(v)
             }
+            applyBlur(host)
+            (host.parent as? View)?.let { applyBlur(it) }
 
-            // 仅把“不透明”的深色底置透明；本身半透明的填充保留色调，只开模糊。
-            // 每次都按当前背景判断：RemoteViews 重新 apply 把深色底画回来时可再次清空。
-            val desc = describeBackground(target.background)
-            if (desc?.dark == true && desc.opaque) {
-                if (!savedBg.containsKey(target)) savedBg[target] = target.background
-                target.background = ColorDrawable(Color.TRANSPARENT)
+            val summary = layers.joinToString(";") { l ->
+                val detail = if (l.isImage) {
+                    "imgA=${(l.view as? android.widget.ImageView)?.imageAlpha}"
+                } else {
+                    "bg=${bgDesc(l.view.background)}"
+                }
+                "${l.view.javaClass.simpleName}[${l.view.width}x${l.view.height},$detail]"
             }
-
-            enablePassWindowBlur(host)
-            val radius = (70f * host.resources.displayMetrics.density).toInt().coerceIn(24, 320)
-            val blurTarget = callInt(target, "setMiBackgroundBlurMode", 1)
-            val blurRadius = callInt(target, "setMiBackgroundBlurRadius", radius)
-            val viewBlur = callInt(target, "setMiViewBlurMode", 1)
-            // Some MIUI builds attach the blur to the host rather than the card root.
-            val hostMode = callInt(host, "setMiBackgroundBlurMode", 1)
-            val hostViewMode = callInt(host, "setMiViewBlurMode", 1)
-
             SidebarDiagFile.append(
                 "WidgetGlass",
-                "glass try reason=$reason pass=$pass target=${target.javaClass.name} " +
-                    "size=${target.width}x${target.height} radius=$radius " +
-                    "targetBlur=$blurTarget/$blurRadius/$viewBlur hostBlur=$hostMode/$hostViewMode " +
-                    "bg=${desc?.kind}/dark=${desc?.dark}/opaque=${desc?.opaque}/a=${desc?.alpha} " +
-                    "bgWas=${bgDesc(savedBg[target])}",
+                "glass try reason=$reason pass=$pass layers=$summary " +
+                    "hostBlur=${callInt(host, "setMiBackgroundBlurMode", 1)}/" +
+                    "${callInt(host, "setMiViewBlurMode", 1)}",
             )
         }.onFailure { log("analyze failed", it) }
     }
 
-    /** Largest dark backdrop covering most of the host; accepts gradients/bitmaps/layers. */
-    private fun findCardBackground(host: View): View? {
+    /** 把 drawable 背景整体降到目标 alpha（保留颜色/渐变/圆角结构），并登记防恢复。 */
+    private fun applyDrawableAlpha(v: View, alpha: Int) {
+        managedBgViews.add(v)
+        managedAlpha[v] = alpha
+        runCatching {
+            v.background?.mutate()?.let { it.alpha = alpha }
+            v.invalidate()
+        }
+    }
+
+    /** 把全屏位图 ImageView 的图像降到目标 alpha（setImageAlpha 不影响共享 drawable）。 */
+    private fun applyImageAlpha(v: View, alpha: Int) {
+        managedImageViews.add(v)
+        managedAlpha[v] = alpha
+        runCatching {
+            (v as? android.widget.ImageView)?.let { it.imageAlpha = alpha }
+            v.invalidate()
+        }
+    }
+
+    /** 开启 MIUI 背景/视图模糊与窗口穿透模糊；不同 ROM 方法缺失时静默跳过。 */
+    private fun applyBlur(v: View) {
+        enablePassWindowBlur(v)
+        val radius = (70f * v.resources.displayMetrics.density).toInt().coerceIn(24, 320)
+        callInt(v, "setMiBackgroundBlurMode", 1)
+        callInt(v, "setMiBackgroundBlurRadius", radius)
+        callInt(v, "setMiViewBlurMode", 1)
+    }
+
+    /**
+     * 收集铺满卡片的背景层：
+     *  - 深色 drawable 背景容器（纯色/渐变/层叠，含 id=background）；
+     *  - 全屏位图 ImageView（快递 express_image_view_bg、米家 bvi 这类“图片当底色”，
+     *    其 imageDrawable 不是 View.background，旧逻辑会漏掉）。
+     * 父链向上再找 2 层尺寸接近的深色圆角容器。
+     */
+    private fun findBackgroundLayers(host: View): List<BgLayer> {
         val hw = host.width
         val hh = host.height
-        if (hw <= 0 || hh <= 0) return null
-        var best: View? = null
-        var bestArea = 0L
+        if (hw <= 0 || hh <= 0) return emptyList()
+        val hostArea = hw.toLong() * hh
+        val layers = LinkedHashMap<View, BgLayer>()
+
         val queue = ArrayDeque<Pair<View, Int>>()
         queue.add(host to 0)
         var visited = 0
@@ -257,16 +377,22 @@ internal class WidgetBlackGlassHooks(
             val (view, depth) = queue.removeFirst()
             visited++
             if (depth <= 6) {
-                val desc = describeBackground(view.background)
-                if (desc?.dark == true) {
-                    val area = view.width.toLong() * view.height
-                    if (view.width >= hw * 0.55f &&
-                        view.height >= hh * 0.45f &&
-                        area >= hw.toLong() * hh * 0.30f &&
-                        area > bestArea
+                val area = view.width.toLong() * view.height
+                val largeEnough = view.width >= hw * 0.55f &&
+                    view.height >= hh * 0.45f &&
+                    area >= hostArea * 0.30f
+                if (largeEnough) {
+                    val bgInfo = describeBackground(view.background)
+                    if (bgInfo?.dark == true && !layers.containsKey(view)) {
+                        layers[view] = BgLayer(view, false, bgInfo)
+                    }
+                    if (view is android.widget.ImageView && view.drawable != null &&
+                        view.width >= hw * 0.80f && view.height >= hh * 0.80f
                     ) {
-                        best = view
-                        bestArea = area
+                        val imgInfo = describeBackground(view.drawable)
+                        if (imgInfo?.dark == true && !layers.containsKey(view)) {
+                            layers[view] = BgLayer(view, true, imgInfo)
+                        }
                     }
                 }
                 if (depth < 6 && view is ViewGroup) {
@@ -276,27 +402,28 @@ internal class WidgetBlackGlassHooks(
                 }
             }
         }
-        if (best != null) return best
 
         // 部分卡片把圆角底色画在外层容器（host 的 parent），向上找 2 层尺寸接近的深色容器。
         var parent = host.parent as? View
         var up = 0
         while (parent != null && up < 2) {
-            val desc = describeBackground(parent.background)
-            if (desc?.dark == true) {
-                val pw = parent.width
-                val ph = parent.height
-                if (pw >= hw * 0.85f && ph >= hh * 0.85f &&
-                    pw <= hw * 1.25f && ph <= hh * 1.25f
-                ) {
-                    return parent
+            val pw = parent.width
+            val ph = parent.height
+            if (pw >= hw * 0.85f && ph >= hh * 0.85f &&
+                pw <= hw * 1.25f && ph <= hh * 1.25f
+            ) {
+                val info = describeBackground(parent.background)
+                if (info?.dark == true && !layers.containsKey(parent)) {
+                    layers[parent] = BgLayer(parent, false, info)
                 }
             }
             parent = parent.parent as? View
             up++
         }
-        return null
+        return layers.values.toList()
     }
+
+    private data class BgLayer(val view: View, val isImage: Boolean, val info: BgInfo?)
 
     private data class BgInfo(
         val dark: Boolean,
@@ -415,6 +542,9 @@ internal class WidgetBlackGlassHooks(
                 val v = queue.removeFirst()
                 count++
                 v.background?.let { types.add("${bgDesc(it)}@${v.javaClass.simpleName}") }
+                if (v is android.widget.ImageView && v.drawable != null) {
+                    types.add("img=${bgDesc(v.drawable)}@${v.javaClass.simpleName}")
+                }
                 if (v is ViewGroup) {
                     for (i in 0 until v.childCount) queue.add(v.getChildAt(i))
                 }
@@ -479,6 +609,10 @@ internal class WidgetBlackGlassHooks(
             .append(" vis=").append(view.visibility)
             .append(" a=").append(String.format(Locale.US, "%.2f", view.alpha))
             .append(" bg=").append(bgDesc(view.background))
+        if (view is android.widget.ImageView && view.drawable != null) {
+            sb.append(" img=").append(bgDesc(view.drawable))
+                .append(" imgA=").append(view.imageAlpha)
+        }
         if (idName != null) sb.append(" id=").append(idName)
         sb.append('\n')
         if (view is ViewGroup && depth < maxDepth) {
