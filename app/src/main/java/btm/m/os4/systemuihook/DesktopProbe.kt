@@ -90,7 +90,8 @@ object DesktopProbe {
             val interesting = all.entries
                 .filter {
                     it.key.startsWith("widgets_v1_") ||
-                        it.key.startsWith(ASSISTANT_WIDGET_GLASS_PREFIX)
+                        it.key.startsWith(ASSISTANT_WIDGET_GLASS_PREFIX) ||
+                        it.key.startsWith("module_safety_v1_")
                 }
                 .sortedBy { it.key }
             if (interesting.isEmpty()) {
@@ -106,6 +107,15 @@ object DesktopProbe {
             sb.appendLine(
                 "  => WidgetBlackGlassHooks.enabled = " +
                     "androidGlass=$androidGlass OR assistant.enabled=$assistantEnabled = $hookEnabled"
+            )
+            val safety = readModuleSafety(sp)
+            sb.appendLine(
+                "  safety: moduleEnabled=${safety.enabled} partialSafe=${safety.partialSafe} " +
+                    "systemUiSafe=${safety.systemUiSafe} safeSections=${safety.sections.map { it.name }}"
+            )
+            sb.appendLine(
+                "  => allowsPackage(com.miui.home)=${safety.allowsPackage("com.miui.home")} " +
+                    "allows(DESKTOP)=${safety.allows(SafetySection.DESKTOP)}"
             )
         }.onFailure { sb.appendLine("  read prefs failed: ${it.message}") }
 

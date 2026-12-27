@@ -1097,6 +1097,21 @@ class HyperSystemUiModule : XposedModule() {
 
 
     override fun onPackageLoaded(param: PackageLoadedParam) {
+        // Unconditional injection heartbeat BEFORE any safety gate: distinguishes
+        // "LSPosed scope never injected this process" (no ProcEnter line) from
+        // "injected but blocked by module safety policy" (ProcEnter present, no later hooks).
+        runCatching {
+            val enterPrefs = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+            val enterSafety = readModuleSafety(enterPrefs)
+            SidebarDiagFile.append(
+                "ProcEnter",
+                "pkg=${param.packageName} proc=${runCatching { android.app.Application.getProcessName() }.getOrNull()} " +
+                    "safetyEnabled=${enterSafety.enabled} partialSafe=${enterSafety.partialSafe} " +
+                    "safeSections=${enterSafety.sections.map { it.name }} " +
+                    "pkgAllowed=${enterSafety.allowsPackage(param.packageName)} " +
+                    "desktopAllowed=${enterSafety.allows(SafetySection.DESKTOP)}",
+            )
+        }
         if (!HookModuleSafety.enter(this, param.packageName)) return
         if (!OsCompatibility.areHooksAllowed()) return
         runCatching {
