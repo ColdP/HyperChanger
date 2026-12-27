@@ -1,6 +1,6 @@
 package btm.m.os4.systemuihook
 
-import android.app.AppWidgetManager
+import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.ContentValues
@@ -127,10 +127,15 @@ object DesktopProbe {
         }.onFailure { sb.appendLine("  query home failed: ${it.message}") }
 
         runCatching {
-            val out = ArrayList<ResolveInfo>()
-            val preferred = pm.getHomeActivities(out)
-            sb.appendLine("  preferredHome=${preferred?.packageName}/${preferred?.className}")
-        }.onFailure { sb.appendLine("  preferredHome failed: ${it.message}") }
+            val homeIntent2 = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            val defaultHome = pm.resolveActivity(
+                homeIntent2,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY)
+            )
+            sb.appendLine(
+                "  defaultHome=${defaultHome?.activityInfo?.packageName}/${defaultHome?.activityInfo?.name}"
+            )
+        }.onFailure { sb.appendLine("  defaultHome failed: ${it.message}") }
 
         // [2] MiJia app
         sb.appendLine()
@@ -247,9 +252,10 @@ object DesktopProbe {
         when {
             mijiaInfo == null ->
                 sb.appendLine("  - 米家 App 未安装，或处于其他用户/应用分身。先确认平板当前用户与米家安装情况；桌面旧卡片是 provider 停用后保留的最后一帧。")
-            !targetFound ->
+            !targetFound -> {
                 sb.appendLine("  - 目标“环境信息”组件未出现在 AppWidget 列表：可能被米家更新移除、组件被停用，或当前用户/分身不匹配。")
                 sb.appendLine("    若 componentEnabledSetting=2/3，请在 设置-应用-米家 中启用该组件，或用 root 执行 pm enable；也可更新/重装米家后，在 桌面编辑-添加小组件 搜索“米家/环境信息”。")
+            }
             else ->
                 sb.appendLine("  - 目标组件已注册且可用。若桌面选择器仍看不到，多为平板桌面(pad launcher)的尺寸/特性过滤或选择器缓存：重启桌面、在选择器搜索“米家”，或从米家 App 内“添加到桌面/桌面卡片”。")
         }
