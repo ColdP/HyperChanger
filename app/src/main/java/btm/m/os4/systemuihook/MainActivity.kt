@@ -5332,6 +5332,7 @@ private fun DesktopIconsAndMaterialPage(
                     summary = tr("home_custom_icons_entry_summary", "自定义单个应用图标或应用第三方图标包，支持丰富的渲染参数"),
                     onClick = { openPage(PageId.DESKTOP_CUSTOM_ICONS) },
                 )
+                ClockSecondPreferenceRows()
             }
         }
     }

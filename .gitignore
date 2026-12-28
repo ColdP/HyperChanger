@@ -97,3 +97,7 @@ __pycache__/
 
 # Local test sources and fixtures
 /tests/
+
+# Third-party clock-second dynamicicons resource (zhyxy29 MI18 port).
+# Kept out of public commits/PRs until redistribution is licensed; injected into local verification APKs only.
+app/src/main/assets/clock/dynamicicons
