@@ -2284,6 +2284,7 @@ final class ClockCollapse {
         companions(m, g);
         // Keep the authored arrangement when the date is part of a more complex clock face.
         m.inlineDate = Main.sClockBesideDate && date != null
+                && !(Main.sLockClockOnMusic && Main.coverModeOn())
                 && !containsView(g, date) && !containsView(date, g)
                 && (m.anchored || m.compN == 0 || m.compN == 1 && m.comp[0].v == date);
         if (m.inlineDate) {

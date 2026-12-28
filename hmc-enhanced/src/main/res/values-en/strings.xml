@@ -23,6 +23,8 @@
     <string name="cover_glow_style_mesh">Mesh gradient</string>
     <string name="clock_size">Clock size with big cover art</string>
     <string name="clock_beside_date">Clock next to the date</string>
+    <string name="lock_clock_on_music">Keep the large clock on the music lock screen</string>
+    <string name="lock_clock_on_music_summary">The clock keeps its native size and position; the right action key only switches between the cover and lyrics.</string>
     <string name="clock_beside_date_summary">Based on iOS 27, a small clock sits to the left of the date while the big cover art or full-screen lyrics are open to maximize the display area.\nOnly for clock styles that show the date on its own line.</string>
     <string name="clock_force_colon">Always show the clock colon</string>
     <string name="clock_force_colon_summary">No effect on some styles</string>

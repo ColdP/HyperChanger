@@ -441,6 +441,10 @@ public class Main extends XposedModule {
     static final float DEFAULT_CLOCK_SIZE = 0.09f;
     static volatile float sClockSize = DEFAULT_CLOCK_SIZE;
     static volatile boolean sClockBesideDate;
+    /** Bundled HC option: keep the system large clock on the music lock screen; the right key only swaps cover/lyrics. */
+    static volatile boolean sLockClockOnMusic = true;
+    /** Bundled HC option: hide the HMCE notes button beside the track title (the fixed action4 key replaces it). */
+    static volatile boolean sHideTitleLyricsButton = true;
     /** The MIX Flip's outer screen: its clock beside the date, the status after it, the face icon at the left. */
     static volatile boolean sFlipStatus = true, sFlipFaceLeft = true, sFlipHingeArt;
     /** The outer screen's lyric size in sp; 20 is the half-folded page's 0.8 of the default 25. */
@@ -2234,6 +2238,8 @@ public class Main extends XposedModule {
                     + "\nsplitlyrics=" + (SplitLyrics.sEnabled ? 1 : 0)
                     + "\ntabletislandleft=" + (TabletIslandLeft.sEnabled ? 1 : 0)
                     + "\ntablethibutton=" + (TabletHiButton.sEnabled ? 1 : 0)
+                    + "\nlockclockonmusic=" + (sLockClockOnMusic ? 1 : 0)
+                    + "\nhidetitlelyricsbutton=" + (sHideTitleLyricsButton ? 1 : 0)
                     + "\nhidefp=" + (sHideFp ? 1 : 0)
                     + SystemLiquidGlass.INSTANCE.state()
                     + "\nlockisland=" + (sLockIsland ? 1 : 0)
@@ -2430,6 +2436,8 @@ public class Main extends XposedModule {
                         // the screen now, see ClockCollapse.sizeUnit.
                         else if ("clocksize".equals(k)) setClockSize(Float.parseFloat(v));
                         else if ("clockbesidedate".equals(k)) sClockBesideDate = "1".equals(v);
+                        else if ("lockclockonmusic".equals(k)) sLockClockOnMusic = "1".equals(v);
+                        else if ("hidetitlelyricsbutton".equals(k)) sHideTitleLyricsButton = "1".equals(v);
                         else if ("flipstatus".equals(k)) sFlipStatus = "1".equals(v);
                         else if ("flipfaceleft".equals(k)) sFlipFaceLeft = "1".equals(v);
                         else if ("fliphingeart".equals(k)) sFlipHingeArt = "1".equals(v);
@@ -3511,6 +3519,15 @@ public class Main extends XposedModule {
                         saveState();
                         CoverBackdrop.syncClock();
                         ClockCollapse.refresh();
+                    } else if ("lockclockonmusic".equals(op)) {
+                        sLockClockOnMusic = i.getBooleanExtra("on", true);
+                        saveState();
+                        ClockCollapse.refresh();
+                        Xp.log(TAG + "HMCART lockClockOnMusic=" + sLockClockOnMusic);
+                    } else if ("hidetitlelyricsbutton".equals(op)) {
+                        sHideTitleLyricsButton = i.getBooleanExtra("on", true);
+                        saveState();
+                        refreshMediaCardForMorph();
                     } else if ("clockoffset".equals(op)) {
                         setClockOffsetDp(i.getFloatExtra("v", 0f));
                         saveState();
@@ -9337,7 +9354,7 @@ public class Main extends XposedModule {
         if (!onKeyguard) LyricsButton.release();
         boolean bpmAction = fullScreenCover && LockLyrics.sEnabled && !LockLyrics.hasLyrics()
                 && (LockLyrics.bpmCompanionAvailable() || LockLyrics.bpmCompanionChosen());
-        boolean lyricsButton = onKeyguard && !sCardForced && sCoverMode
+        boolean lyricsButton = !sHideTitleLyricsButton && onKeyguard && !sCardForced && sCoverMode
                 && (bpmAction || fullScreenLyrics || !LockLyrics.wantsCompactArtwork()
                     || LockLyrics.playerChosen() || LockLyrics.wantsAttached())
                 && LockLyrics.sEnabled && (LockLyrics.hasLyrics() || bpmAction)
@@ -11166,6 +11183,16 @@ public class Main extends XposedModule {
                         if (sWatched == null || !watched.getSessionToken().equals(sWatched.getSessionToken())) return;
                         sWatchedMetadata = new SessionMetadata(watched, md);
                         TrackName.note(watched.getPackageName(), md);
+                        try {
+                            boolean hasBmp = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) != null
+                                    || md.getBitmap(MediaMetadata.METADATA_KEY_ART) != null;
+                            Xp.log(TAG + "HMCART onMetadataChanged title="
+                                    + md.getString(MediaMetadata.METADATA_KEY_TITLE)
+                                    + " album=" + md.getString(MediaMetadata.METADATA_KEY_ALBUM)
+                                    + " artBmp=" + hasBmp);
+                        } catch (Throwable t) {
+                            Xp.log(TAG + "HMCART metadata log failed: " + t);
+                        }
                         // Every track change re-reads the state rather than trusting that the
                         // last callback of a skip was the one that says where it ended up.
                         MediaController w = sWatched;
@@ -11397,7 +11424,12 @@ public class Main extends XposedModule {
     /** Explicit pill taps and scene restoration must bypass the automatic entry preference. */
     private static void onMediaUpdate(boolean explicitEntry) {
         MiniPlayerRuntime.refresh();
-        if (!sAuto || !sCardShowing) return;
+        Xp.log(TAG + "HMCART onMediaUpdate enter auto=" + sAuto + " cardShowing=" + sCardShowing
+                + " cover=" + sCoverMode + " lock=" + sLockCover + " keyguard=" + keyguardShowing());
+        if (!sAuto || !sCardShowing) {
+            Xp.log(TAG + "HMCART onMediaUpdate early-return (!auto or !cardShowing)");
+            return;
+        }
         // The user tapped the cover away and the card is still up. The one case where "there is
         // a card" must not mean "put the cover back".
         if (sTapSuppressed) return;
@@ -11417,8 +11449,10 @@ public class Main extends XposedModule {
         // that answered it was the media card's small thumbnail, so the cover came up soft on the
         // second lock and every lock after it. Same track means same package and same title - the
         // two fields all three shapes agree on - and then there is nothing for the cover to do.
+        Xp.log(TAG + "HMCART key=" + key + " track=" + sTrackKey + " sameTrack=" + sameTrack(key, sTrackKey));
         if (!sLockCover) {
             // No cover to prepare for; the outer and rear screens can still be showing lyrics.
+            Xp.log(TAG + "HMCART lockCover off, skip cover push");
             sTrackKey = key;
             if (lyricsUsed()) LockLyrics.onTrack(key, sWatched);
             return;
@@ -11436,10 +11470,12 @@ public class Main extends XposedModule {
             // against - each payload once, three per track. Cheap enough to reach from a path
             // that a title-in-the-metadata player runs on every sung line.
             LockLyrics.onTrack(key, sWatched);
+            Xp.log(TAG + "HMCART same-track branch -> metadata refresh");
             CoverPush.onMetadataMaybeRefresh(key);
             return;
         }
         sTrackKey = key;
+        Xp.log(TAG + "HMCART new-track branch");
         boolean predictedArtwork = CoverPush.confirmPrefetchedArtwork(key);
         CoverPush.confirmPreviousTrack(key);
         long ctNow = android.os.SystemClock.uptimeMillis();
@@ -11464,10 +11500,38 @@ public class Main extends XposedModule {
         LockLyrics.onTrack(key, sWatched);
         Prefetch.onTrack(sWatched);
         if (sCoverMode && predictedArtwork) {
+            Xp.log(TAG + "HMCART predicted artwork hit, skip push for " + key);
             sCtArt = android.os.SystemClock.uptimeMillis();
             return;
         }
-        if (sCoverMode) CoverPush.pushArtAsync(true, true);
+        if (sCoverMode) {
+            CoverPush.pushArtAsync(true, true);
+            // Automatic song-end advances skip TransportControls.skipToNext, so the source
+            // bitmap can lag and the first CoverCardLayer adopt can lose a generation race.
+            // Re-check after metadata settles; force a fresh publish when the square still shows
+            // the previous track (the blurred backdrop may already have moved on).
+            final String lateKey = key;
+            final long[] delays = new long[]{2000L, 6000L, 12000L};
+            for (int di = 0; di < delays.length; di++) {
+                final long delay = delays[di];
+                Main.worker().postDelayed(new Runnable() {
+                    @Override public void run() {
+                        if (!sCoverMode || !Main.sameTrack(lateKey, sTrackKey)) return;
+                        boolean cardMode = Main.effectiveCoverStyle().mode == CoverCardStyle.CARD;
+                        boolean squareStale = cardMode
+                                && CoverCardLayer.currentArtOfTrack(lateKey) == null;
+                        // CARD: force a republish while the square still belongs to the previous
+                        // track. FULL composites the square into the wallpaper, so a re-push is the
+                        // only way to ask the wallpaper renderer again.
+                        boolean force = !cardMode || squareStale;
+                        Xp.log(TAG + "HMCART scheduled recheck +" + delay + "ms cardMode=" + cardMode
+                                + " squareStale=" + squareStale + " force=" + force);
+                        if (force) CoverPush.pushArtAsync(true, true);
+                        else CoverPush.onMetadataMaybeRefresh(lateKey);
+                    }
+                }, delay);
+            }
+        }
         else if (sLockCover && (explicitEntry || !MiniPlayerRuntime.mediaCollapsedByDefault(sAppCtx)))
             setCoverEnabled(true, true);
     }
@@ -11900,6 +11964,74 @@ public class Main extends XposedModule {
         LockLyrics.setPlayerChosen(showing && coverMorphCardMode());
         onTwoFingerTap(!fromPlayer && !showing);
         applyMediaCard();
+    }
+
+    /**
+     * Bundled HC fixed action4 key: a deterministic two-state switch between the big cover and
+     * the lyrics page. It deliberately skips the player-only / BPM-companion branches of
+     * {@link #openLyricsFromButton()} that could fold the cover into the compact player and leave
+     * the large clock on screen instead of lyrics. Tablet side-by-side lyrics keep the official
+     * SplitLyrics route, which owns that spring and the cover shift.
+     */
+    static void toggleCoverLyricsPage() {
+        View c = sContainer;
+        String no = !screenOn() ? "the screen is off"
+                : !keyguardShowing() ? "the keyguard is not showing"
+                : c == null ? "no clock container"
+                : !c.isShown() ? "the clock container is hidden"
+                : bouncerUp() ? "the bouncer is up"
+                : controlCenterUp() ? "the control centre is up"
+                : chargeAnimUp() ? "the charging animation is up"
+                : !sCardKnown ? "the card is not known"
+                : !sCardShowing ? "no track on the card"
+                : null;
+        if (no != null) {
+            Xp.log(TAG + "HMCART page-toggle blocked: " + no);
+            return;
+        }
+        if (!LockLyrics.sEnabled) {
+            Xp.log(TAG + "HMCART page-toggle: lyrics switch off");
+            toastMusic("请先在音乐锁屏增强设置的歌词设置中开启锁屏歌词");
+            return;
+        }
+        if (!LockLyrics.hasDisplayContent()) {
+            Xp.log(TAG + "HMCART page-toggle: no display content");
+            toastMusic("当前歌曲暂无可显示的歌词");
+            return;
+        }
+        boolean fromPlayer = LockLyrics.playerChosen();
+        boolean showing = LockLyrics.wantsAttached();
+        if (SplitLyrics.available() && !fromPlayer && (!showing || SplitLyrics.split())) {
+            Xp.log(TAG + "HMCART page-toggle: split-lyrics route showing=" + showing);
+            if (!showing) SplitLyrics.side(true);
+            onTwoFingerTap(false);
+            applyMediaCard();
+            return;
+        }
+        boolean lyricsNow = LockLyrics.lyricsShowing()
+                || (LockLyrics.wantsAttached() && LockLyrics.hasLyrics());
+        boolean open = !lyricsNow;
+        Xp.log(TAG + "HMCART page-toggle -> " + (open ? "lyrics" : "cover")
+                + " lyricsShowing=" + LockLyrics.lyricsShowing()
+                + " attached=" + LockLyrics.wantsAttached()
+                + " compact=" + LockLyrics.wantsCompactArtwork()
+                + " player=" + LockLyrics.playerChosen()
+                + " cardMode=" + coverMorphCardMode());
+        if (sCoverMode) {
+            int from = LockLyrics.wantsAttached() ? CoverMorphRoute.LYRICS : CoverMorphRoute.COVER;
+            int to = open ? CoverMorphRoute.LYRICS : CoverMorphRoute.COVER;
+            if (CoverMorphRoute.shouldMorph(from, to)) {
+                beginCompactArtworkMorph(to == CoverMorphRoute.COVER);
+            }
+        }
+        if (LockLyrics.setLyricsPage(open, sTrackKey, sWatched)) applyMediaCard();
+    }
+
+    private static void toastMusic(String msg) {
+        try {
+            android.widget.Toast.makeText(sAppCtx, msg, android.widget.Toast.LENGTH_SHORT).show();
+        } catch (Throwable ignored) {
+        }
     }
 
     /**

@@ -1791,6 +1791,9 @@ final class CoverPush {
         final Context ctx = Main.sAppCtx;
         if (ctx == null) return;
         final int gen = ++Main.sPushGen;
+        Xp.log(Main.TAG + "HMCART pushArtAsync on=" + on + " fresh=" + fresh
+                + " gen=" + gen + " key=" + Main.sTrackKey + " sArtKey=" + sArtKey
+                + " sPrint=" + sArtPrint);
         // A fresh push is a real track change; the late-artwork grace window starts over.
         if (fresh) sLateArtRounds = 0;
         if (!on) {
@@ -1888,6 +1891,10 @@ final class CoverPush {
                 boolean worse = fresh && art != null && sArtPrint != 0 && !stale
                         && !presentationChanged && sArtLong > 0 && Main.sameTrack(sArtKey, Main.sTrackKey)
                         && Math.max(art.getWidth(), art.getHeight()) < sArtLong;
+                Xp.log(Main.TAG + "HMCART read gen=" + gen + " att=" + attempt + " last=" + last
+                        + " key=" + key + " art=" + (art == null ? "null" : art.getWidth() + "x" + art.getHeight())
+                        + " print=" + print + " sPrint=" + sArtPrint + " stale=" + stale + " worse=" + worse
+                        + " awaitingUri=" + awaitingUri + " sArtKey=" + sArtKey);
                 if ((art == null || stale || worse || awaitingUri) && !last) {
                     // 0 is "a session was there and carried no bitmap", which more tries will not
                     // change. -1 is "there was nothing to ask", which more tries might. Once the
@@ -1960,6 +1967,9 @@ final class CoverPush {
                     sArtLong = Math.max(sArtW, sArtH);
                     sArtKey = key;
                 }
+                Xp.log(Main.TAG + "HMCART publish gen=" + gen + " key=" + key
+                        + " " + sArtW + "x" + sArtH + " print=" + print
+                        + " -> pushArtToWallpaper");
                 Main.sCtTries = attempt + 1;
                 Main.sCtArt = android.os.SystemClock.uptimeMillis();
                 pushArtToWallpaper(ctx, true, art, gen, key);

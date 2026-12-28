@@ -2247,6 +2247,30 @@ final class LockLyrics {
     }
 
     /**
+     * Deterministic cover&lt;-&gt;lyrics page switch for the fixed right-hand action key bundled in
+     * HyperChanger. Unlike the gesture entry points it never routes through the player-only /
+     * split-lyrics / BPM-companion branches: show=true lands on the lyrics page (artwork folds to
+     * the thumbnail), show=false returns to the big cover. Returns false when lyrics are disabled.
+     */
+    static boolean setLyricsPage(boolean show, String key, MediaController c) {
+        if (!sEnabled) return false;
+        if (show) {
+            sPlayerChosen = false;
+            sBpmCompanionChosen = false;
+            sTapHidden = false;
+            sArtworkPage.preferCompact();
+            show(true, key, c, "fixed page button open");
+        } else {
+            sTapHidden = true;
+            sArtworkPage.preferCover();
+            show(false, key, c, "fixed page button close");
+        }
+        refresh();
+        Main.saveState();
+        return true;
+    }
+
+    /**
      * The show/hide half, shared by the switch and the tap; they differ only in whether the
      * answer is written down. Off is where the two part company in the log: the reason says
      * which of them did it and one of them is a setting.

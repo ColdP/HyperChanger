@@ -956,6 +956,16 @@ private fun ClockGroup(
                     ModuleBridge.setClockBesideDate(context, it)
                 },
             )
+            SwitchPreference(
+                title = stringResource(R.string.lock_clock_on_music),
+                summary = stringResource(R.string.lock_clock_on_music_summary),
+                checked = module.lockClockOnMusic,
+                enabled = enabled && module.lockCover,
+                onCheckedChange = {
+                    onChange(module.copy(lockClockOnMusic = it))
+                    ModuleBridge.setLockClockOnMusic(context, it)
+                },
+            )
         }
         Cluster {
             // Three rows were here and are gone: how far the date and the clock are moved together,

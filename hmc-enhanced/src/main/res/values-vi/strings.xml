@@ -23,6 +23,8 @@
     <string name="cover_glow_style_mesh">Gradient dạng lưới</string>
     <string name="clock_size">Cỡ đồng hồ khi mở ảnh bìa lớn</string>
     <string name="clock_beside_date">Đưa đồng hồ cạnh ngày tháng</string>
+    <string name="lock_clock_on_music">Giữ đồng hồ lớn trên màn hình khóa nhạc</string>
+    <string name="lock_clock_on_music_summary">Đồng hồ giữ kích thước và vị trí gốc; phím hành động bên phải chỉ chuyển giữa bìa và lời bài hát.</string>
     <string name="clock_beside_date_summary">Khi mở ảnh bìa lớn hoặc lời bài hát toàn màn hình, thu nhỏ đồng hồ và đặt cạnh ngày tháng như iOS 27 để chừa thêm chỗ cho nội dung. Chỉ áp dụng nếu kiểu đồng hồ có ngày tháng ở dòng riêng.</string>
     <string name="clock_force_colon">Luôn hiện dấu : trên đồng hồ</string>
     <string name="clock_force_colon_summary">Một số kiểu đồng hồ không hỗ trợ tùy chọn này.</string>

@@ -149,6 +149,8 @@ object ModuleBridge {
         val aodSmall: Boolean = true,
         /** Draw the big clock's colon on the styles that drop it. */
         val clockBesideDate: Boolean = false,
+        /** Bundled HC option: keep the native large clock while the cover/lyrics pages swap. */
+        val lockClockOnMusic: Boolean = true,
         val flipStatus: Boolean = true,
         val flipFaceLeft: Boolean = true,
         val flipHingeArt: Boolean = false,
@@ -630,6 +632,9 @@ object ModuleBridge {
     fun setClockBesideDate(context: Context, on: Boolean) =
         send(context, "clockbesidedate") { putExtra("on", on) }
 
+    fun setLockClockOnMusic(context: Context, on: Boolean) =
+        send(context, "lockclockonmusic") { putExtra("on", on) }
+
     fun setForceColon(context: Context, on: Boolean) =
         send(context, "colon") { putExtra("on", on) }
 
@@ -1102,6 +1107,7 @@ object ModuleBridge {
             meshBackdrop = b.getBoolean("meshbackdrop", false),
             aodSmall = b.getBoolean("aodsmall", true),
             clockBesideDate = b.getBoolean("clockbesidedate", false),
+            lockClockOnMusic = b.getBoolean("lockclockonmusic", true),
             flipStatus = b.getBoolean("flipstatus", true),
             flipFaceLeft = b.getBoolean("flipfaceleft", true),
             flipHingeArt = b.getBoolean("fliphingeart", false),
