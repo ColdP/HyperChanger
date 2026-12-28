@@ -108,6 +108,7 @@ androidComponents {
 dependencies {
     // Merged HyperMusicCover-Enhanced (single APK, same Xposed identity).
     implementation(project(":hmc-enhanced"))
+    implementation(project(":hyper-transit"))
 
     implementation("io.github.itoseo:coui:0.0.1-alpha8")
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc06")

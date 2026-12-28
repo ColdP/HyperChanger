@@ -18439,6 +18439,24 @@ private fun MusicEnginePreference() {
                     }
                 },
             )
+            SharedViewArrowPreference(
+                title = tr("htTransitOpenSettings", "打开导航岛设置"),
+                summary = tr("htTransitOpenSettingsSummary", "高德导航超级岛、步行导航与骑行退出（增强引擎）"),
+                onClick = {
+                    runCatching {
+                        val intent = android.content.Intent()
+                            .setClassName(context.packageName, "io.github.amadeusssssss.hypertransit.MainActivity")
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(intent)
+                    }.onFailure { error ->
+                        android.widget.Toast.makeText(
+                            context,
+                            "无法打开导航岛设置：${error.message}",
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                },
+            )
         }
     }
 }

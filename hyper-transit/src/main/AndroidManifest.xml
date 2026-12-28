@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <queries>
+        <package android:name="com.autonavi.minimap" />
+        <package android:name="com.android.systemui" />
+        <package android:name="com.github.zyl6932.HyperMusicCover" />
+    </queries>
+
+    <!-- Merged into the host APK: no LAUNCHER / MODULE_SETTINGS intent-filters and no
+         application label/icon/theme here — the host owns the <application>. The activity
+         stays exported so the HyperChanger settings screen can open it by explicit component. -->
+    <application>
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:theme="@style/Theme.HyperTransitIsland" />
+    </application>
+</manifest>

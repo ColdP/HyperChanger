@@ -31,4 +31,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "HyperChanger"
-include(":app", ":hmc-enhanced")
+include(":app", ":hmc-enhanced", ":hyper-transit")
