@@ -50,16 +50,9 @@ internal fun TabletPageView(
                             ModuleBridge.setSplitLyrics(context, it)
                         },
                     )
-                    SwitchPreference(
-                        title = stringResource(R.string.tablet_hi_button),
-                        summary = stringResource(R.string.tablet_hi_button_summary),
-                        checked = module.tabletHiButton,
-                        enabled = module.alive,
-                        onCheckedChange = {
-                            module = module.copy(tabletHiButton = it)
-                            ModuleBridge.setTabletHiButton(context, it)
-                        },
-                    )
+                    // Bundled HC: the HyperImmersive action4 button is removed. HyperImmersive is
+                    // a separate external extension (not bundled, not installed); when enabled it
+                    // blanks the right slot and yields to our cover/lyrics two-state key.
                 }
                 GlassPanel(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
                     SwitchPreference(

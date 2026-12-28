@@ -2468,7 +2468,7 @@ public class Main extends XposedModule {
                         else if ("coverontap".equals(k)) sCoverOnTap = "1".equals(v);
                         else if ("splitlyrics".equals(k)) SplitLyrics.sEnabled = "1".equals(v);
                         else if ("tabletislandleft".equals(k)) TabletIslandLeft.sEnabled = "1".equals(v);
-                        else if ("tablethibutton".equals(k)) TabletHiButton.sEnabled = "1".equals(v);
+                        else if ("tablethibutton".equals(k)) TabletHiButton.sEnabled = false; // bundled build: external HyperImmersive not included; keep action4 for the cover/lyrics key
                         else if ("hidefp".equals(k)) sHideFp = "1".equals(v);
                         else if (k.startsWith("glass_")) SystemLiquidGlass.INSTANCE.restore(k.substring(6), v);
                         else if ("lockisland".equals(k)) sLockIsland = "1".equals(v);
@@ -3295,7 +3295,7 @@ public class Main extends XposedModule {
                         if (sCoverMode) CoverPush.pushArtAsync(true, false);
                         LockLyrics.refresh();
                     } else if ("tablethibutton".equals(op)) {
-                        TabletHiButton.sEnabled = i.getBooleanExtra("on", false);
+                        TabletHiButton.sEnabled = false; // bundled build: ignore the legacy toggle, HyperImmersive is not bundled
                         saveState();
                     } else if ("tabletislandleft".equals(op)) {
                         TabletIslandLeft.sEnabled = i.getBooleanExtra("on", false);

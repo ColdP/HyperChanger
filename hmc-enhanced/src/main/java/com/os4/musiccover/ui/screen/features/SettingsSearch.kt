@@ -97,7 +97,7 @@ private val PAGES = listOf(
             R.string.flip_lyric_size, R.string.flip_rear, R.string.flip_rear_alone, R.string.flip_rear_auto,
             R.string.flip_rear_level, R.string.flip_rear_timeout, R.string.flip_rear_dark)),
     SearchPage(TabletActivity::class.java, 0, listOf(R.string.tablet_title),
-        listOf(R.string.tablet_split_lyrics, R.string.tablet_hi_button, R.string.tablet_capsule_left)),
+        listOf(R.string.tablet_split_lyrics, R.string.tablet_capsule_left)),
     SearchPage(TweaksActivity::class.java, 0, listOf(R.string.features_tweaks_title, R.string.tweaks_lock_screen),
         listOf(R.string.depth_open, R.string.clock_full_depth, R.string.hide_fingerprint, R.string.fod_after_face, R.string.fp_sink)),
     SearchPage(TweaksActivity::class.java, 1, listOf(R.string.features_tweaks_title, R.string.tweaks_tab_capsule),
