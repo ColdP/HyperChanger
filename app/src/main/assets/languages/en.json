@@ -3889,6 +3889,8 @@
   "home_custom_icons_pick_from_pack_title": "Pick from Pack: %s",
   "home_custom_icons_prefer_activity": "Prefer Launch Activity Match",
   "home_custom_icons_prefer_activity_summary": "Match full component name first, then fall back to package name",
+  "home_custom_icons_fallback_unmatched": "Fallback Backdrop for Unmatched Icons",
+  "home_custom_icons_fallback_unmatched_summary": "Apps not matched by the pack get a unified dark rounded backdrop with the original icon centered; themed icons are unaffected",
   "home_custom_icons_preparing": "Preparing icon assets...",
   "home_custom_icons_preserve_default": "Preserve Stock Default Theme Assets",
   "home_custom_icons_preserve_default_summary": "Keep default theme styling and transforms for apps that are not overridden",

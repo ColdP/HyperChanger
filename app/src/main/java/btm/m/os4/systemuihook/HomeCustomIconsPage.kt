@@ -618,6 +618,18 @@ internal fun HomeCustomIconsPage(
                                     update { it.copy(adaptPinnedShortcuts = value) }
                                 },
                             )
+                            SwitchPreference(
+                                title = tr("home_custom_icons_fallback_unmatched", "未适配图标套用兜底底板"),
+                                summary = tr(
+                                    "home_custom_icons_fallback_unmatched_summary",
+                                    "图标包未匹配到的应用，统一套深色圆角底板并将原图标居中保留；已适配图标不受影响",
+                                ),
+                                checked = settings.fallbackUnmatched,
+                                enabled = !busy,
+                                onCheckedChange = { value ->
+                                    update { it.copy(fallbackUnmatched = value) }
+                                },
+                            )
                         }
                     }
                     item(key = "custom_apps_header") {
