@@ -497,9 +497,13 @@ internal object HomeApkSolidifier {
             "$filesDir/hyperdock-reveal-duration",
             "$filesDir/hyperchanger-launch-tilt",
             "$filesDir/$HOME_ICON_NO_CLIP_FLAG_NAME",
+            "$filesDir/$HOME_NIGHT_ICONS_FLAG_NAME",
+            "$filesDir/$HOME_APP_NOMASK_FILE_NAME",
+            "$filesDir/hyperchanger-shortcut-nomask",
             "/data/adb/hyperpatch.bin",
         ).joinToString(" ") { shellQuote(it) }
-        runRoot("rm -f $targets")
+        val shortcutDir = shellQuote("$filesDir/$HOME_SHORTCUT_ICONS_SUBDIR_NAME")
+        runRoot("rm -f $targets && rm -rf $shortcutDir")
     }
 
     fun restoreOriginalBackup(
@@ -708,8 +712,29 @@ internal object HomeApkSolidifier {
             }
         }
         val customIcons = readHomeCustomIconSettings(local)
-        if (desktopAllowed && customIcons.disableSystemMask && customIcons.lastAppliedCount > 0) {
+        if (desktopAllowed && customIcons.disableLaunchIconFill && customIcons.lastAppliedCount > 0) {
             assets["assets/hc_home/$HOME_ICON_NO_CLIP_FLAG_NAME"] = "1\n".toByteArray()
+        }
+        if (desktopAllowed && customIcons.writeNightModeIcons && customIcons.lastAppliedCount > 0) {
+            assets["assets/hc_home/$HOME_NIGHT_ICONS_FLAG_NAME"] = "1\n".toByteArray()
+        }
+        if (desktopAllowed && customIcons.lastAppliedCount > 0) {
+            val launcherDataDir = runCatching {
+                context.packageManager.getApplicationInfo(
+                    HOME_LAUNCHER_PACKAGE,
+                    PackageManager.ApplicationInfoFlags.of(0L),
+                ).dataDir
+            }.getOrNull()?.takeIf { it.isNotBlank() && !it.contains('\'') && !it.contains('\n') }
+                ?: "/data/user/0/$HOME_LAUNCHER_PACKAGE"
+            for (maskConfigName in listOf(HOME_APP_NOMASK_FILE_NAME, "hyperchanger-shortcut-nomask")) {
+                val stagedBytes = HomeCustomIconEngine.runRootBytes(
+                    "if [ -f '$launcherDataDir/files/$maskConfigName' ] && [ -s '$launcherDataDir/files/$maskConfigName' ]; then cat '$launcherDataDir/files/$maskConfigName'; else exit 1; fi",
+                    timeoutMs = 3_000L,
+                )
+                if (stagedBytes != null && stagedBytes.isNotEmpty() && stagedBytes.size <= 512 * 1024) {
+                    assets["assets/hc_home/$maskConfigName"] = stagedBytes
+                }
+            }
         }
         val configNames = assets.keys
             .filter { it.startsWith("assets/hc_home/") && it != SOLIDIFIED_MARKER_ASSET }

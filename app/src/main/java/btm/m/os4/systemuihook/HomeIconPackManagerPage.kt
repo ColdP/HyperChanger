@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -62,7 +63,12 @@ private data class IconPackPreviewItem(
 )
 
 @Composable
-internal fun HomeIconPackManagerPage(back: () -> Unit) {
+internal fun HomeIconPackManagerPage(
+    back: () -> Unit,
+    initialPackPackage: String? = null,
+    initialPackRequestToken: Long = 0L,
+    onConsumeInitialPack: (Long) -> Unit = {},
+) {
     val context = LocalContext.current
     val service by HookApplication.service.collectAsStateWithLifecycle()
     val store = remember(context) { HomeCustomIconSettingsStore(context) }
@@ -71,9 +77,15 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
     var settings by remember { mutableStateOf(store.settings) }
     var installedPacks by remember { mutableStateOf<List<InstalledIconPack>>(emptyList()) }
     var packsLoaded by remember { mutableStateOf(false) }
+    var lastPacksScanAt by remember { mutableLongStateOf(0L) }
     var launchableApps by remember { mutableStateOf<List<HomeLaunchableApp>>(emptyList()) }
     var appsLoaded by remember { mutableStateOf(false) }
-    var viewingPackPkg by rememberSaveable { mutableStateOf(store.settings.iconPackPackage) }
+    var viewingPackPkg by rememberSaveable {
+        mutableStateOf(
+            initialPackPackage?.trim()?.takeIf { it.isNotEmpty() } ?: settings.iconPackPackage,
+        )
+    }
+    var lastAppliedExternalPackToken by rememberSaveable { mutableLongStateOf(0L) }
     var catalog by remember { mutableStateOf<IconPackCatalog?>(null) }
     var catalogLoading by remember { mutableStateOf(false) }
 
@@ -97,26 +109,67 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
     LaunchedEffect(Unit) {
         val packs = withContext(Dispatchers.IO) { HomeCustomIconEngine.queryInstalledIconPacks(context) }
         installedPacks = packs
+        lastPacksScanAt = SystemClock.elapsedRealtime()
         packsLoaded = true
-        if (viewingPackPkg.isBlank() && packs.isNotEmpty()) {
-            viewingPackPkg = packs.first().packageName
+        val hasCurrentInPacks = viewingPackPkg.isNotBlank() && packs.any { it.packageName == viewingPackPkg }
+        if (!hasCurrentInPacks && packs.isNotEmpty()) {
+            val savedMatch = settings.iconPackPackage.takeIf { pkg -> packs.any { it.packageName == pkg } }
+            viewingPackPkg = savedMatch ?: packs.first().packageName
         }
         val apps = withContext(Dispatchers.IO) { HomeCustomIconEngine.queryLaunchableApps(context) }
         launchableApps = apps
         appsLoaded = true
     }
 
-    LaunchedEffect(viewingPackPkg) {
+    LaunchedEffect(initialPackPackage, initialPackRequestToken, packsLoaded) {
+        val requested = initialPackPackage?.trim().orEmpty()
+        if (requested.isEmpty() || initialPackRequestToken == 0L || initialPackRequestToken == lastAppliedExternalPackToken) {
+            return@LaunchedEffect
+        }
+        if (!packsLoaded) {
+            viewingPackPkg = requested
+            return@LaunchedEffect
+        }
+        val matched = installedPacks.firstOrNull { it.packageName == requested }
+            ?: if (SystemClock.elapsedRealtime() - lastPacksScanAt > 2_000L) {
+                withContext(Dispatchers.IO) { HomeCustomIconEngine.queryInstalledIconPacks(context) }.let { fresh ->
+                    installedPacks = fresh
+                    lastPacksScanAt = SystemClock.elapsedRealtime()
+                    fresh.firstOrNull { it.packageName == requested }
+                }
+            } else {
+                null
+            }
+        lastAppliedExternalPackToken = initialPackRequestToken
+        if (matched != null) {
+            viewingPackPkg = matched.packageName
+        }
+        onConsumeInitialPack(initialPackRequestToken)
+    }
+
+    var catalogReloadToken by remember { mutableIntStateOf(0) }
+    val catalogLoadSeq = remember { intArrayOf(0) }
+
+    LaunchedEffect(viewingPackPkg, catalogReloadToken) {
+        val loadSeq = ++catalogLoadSeq[0]
         visibleLimit = 120
+        catalog = null
+        selectedItem = null
+        assignTargetDrawable = null
         if (viewingPackPkg.isBlank()) {
-            catalog = null
+            catalogLoading = false
             return@LaunchedEffect
         }
         catalogLoading = true
-        catalog = withContext(Dispatchers.IO) {
-            HomeCustomIconEngine.loadIconPackCatalog(context, viewingPackPkg)
+        try {
+            catalog = withContext(Dispatchers.IO) {
+                HomeCustomIconEngine.loadIconPackCatalog(context, viewingPackPkg)
+            }
+        } finally {
+            if (catalogLoadSeq[0] == loadSeq) {
+                catalogLoading = false
+            }
         }
-        catalogLoading = false
     }
 
     LaunchedEffect(searchQuery, filterMode) {
@@ -202,7 +255,8 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
 
     fun activateViewingPack() {
         val pack = viewingPack ?: return
-        val cat = catalog
+        if (catalogLoading) return
+        val cat = catalog?.takeIf { it.packageName == pack.packageName }
         if (cat == null) {
             Toast.makeText(
                 context,
@@ -392,6 +446,7 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
                             if (viewingPack != null) {
                                 GlassDialogButton(
                                     onClick = ::activateViewingPack,
+                                    enabled = !catalogLoading && catalog?.packageName == viewingPack.packageName,
                                     modifier = Modifier.weight(1f),
                                     colors = ButtonDefaults.buttonColorsPrimary(),
                                 ) {
@@ -447,13 +502,10 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
                                                 installedPacks = withContext(Dispatchers.IO) {
                                                     HomeCustomIconEngine.queryInstalledIconPacks(context)
                                                 }
+                                                lastPacksScanAt = SystemClock.elapsedRealtime()
                                                 packsLoaded = true
                                                 if (viewingPackPkg.isNotBlank()) {
-                                                    catalogLoading = true
-                                                    catalog = withContext(Dispatchers.IO) {
-                                                        HomeCustomIconEngine.loadIconPackCatalog(context, viewingPackPkg)
-                                                    }
-                                                    catalogLoading = false
+                                                    catalogReloadToken++
                                                 }
                                             }
                                         },
@@ -521,7 +573,7 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
                 }
             }
 
-            if (catalog != null) {
+            if (catalog != null && catalog?.packageName == viewingPackPkg) {
                 item(key = "search_and_filter") {
                     Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(14.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -617,6 +669,7 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
             scope.launch {
                 packsLoaded = false
                 installedPacks = withContext(Dispatchers.IO) { HomeCustomIconEngine.queryInstalledIconPacks(context) }
+                lastPacksScanAt = SystemClock.elapsedRealtime()
                 packsLoaded = true
             }
         },
@@ -974,10 +1027,17 @@ internal fun HomeIconPackSelectorSheet(
     onRefresh: () -> Unit,
     onSelect: (InstalledIconPack?) -> Unit,
     onDismiss: () -> Unit,
+    title: String = tr("home_custom_icons_select_pack", "选择图标包"),
+    allowClear: Boolean = false,
+    clearTitle: String = tr("home_custom_icons_clear_night_pack", "不单独指定"),
+    clearSummary: String = tr(
+        "home_custom_icons_clear_night_pack_summary",
+        "仅读取当前图标包自带的深色资源，其余自动压暗",
+    ),
 ) {
     GlassProgressiveBlurBottomSheet(
         show = show,
-        title = tr("home_custom_icons_select_pack", "选择图标包"),
+        title = title,
         subtitle = if (loaded && packs.isNotEmpty()) {
             tr("home_custom_icons_installed_packs_count", "已安装图标包 (%d)").format(packs.size)
         } else null,
@@ -998,7 +1058,7 @@ internal fun HomeIconPackSelectorSheet(
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.padding(contentPadding).padding(vertical = 12.dp),
             )
-        } else if (packs.isEmpty()) {
+        } else if (packs.isEmpty() && !allowClear) {
             Text(
                 text = tr(
                     "home_custom_icons_no_packs_found",
@@ -1014,6 +1074,50 @@ internal fun HomeIconPackSelectorSheet(
                 contentPadding = contentPadding,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (allowClear) {
+                    item(key = "__clear_pack__") {
+                        val isCleared = selectedPackage.isBlank()
+                        HomeIconSheetRowItem(
+                            title = clearTitle,
+                            summary = clearSummary,
+                            selected = isCleared,
+                            leading = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedRectangle(10.dp, RoundedCornerStyle.Continuous)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Palette, contentDescription = null)
+                                }
+                            },
+                            trailing = if (isCleared) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MiuixTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            } else null,
+                            onClick = { onSelect(null) },
+                        )
+                    }
+                }
+                if (packs.isEmpty()) {
+                    item(key = "__no_packs_found__") {
+                        Text(
+                            text = tr(
+                                "home_custom_icons_no_packs_found",
+                                "未检测到第三方图标包应用（支持 ADW / Nova / Apex / Smart Launcher 等常见格式）",
+                            ),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                        )
+                    }
+                }
                 items(packs, key = { it.packageName }) { pack ->
                     val isSelected = pack.packageName == selectedPackage
                     HomeIconSheetRowItem(

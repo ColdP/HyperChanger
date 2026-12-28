@@ -126,6 +126,7 @@ internal fun HomeCustomIconsPage(
     var showAddAppDialog by remember { mutableStateOf(false) }
     var showAddShortcutDialog by remember { mutableStateOf(false) }
     var showPackSelectorDialog by remember { mutableStateOf(false) }
+    var showNightPackSelectorDialog by remember { mutableStateOf(false) }
     var packPickerTargetKey by remember { mutableStateOf<String?>(null) }
     var packPickerTargetShortcutKey by remember { mutableStateOf<String?>(null) }
     var uploadTargetKey by remember { mutableStateOf<String?>(null) }
@@ -170,6 +171,18 @@ internal fun HomeCustomIconsPage(
 
     val activePackIcon by produceState<Bitmap?>(null, settings.iconPackPackage, installedPacks) {
         val pkg = settings.iconPackPackage
+        if (pkg.isBlank()) {
+            value = null
+            return@produceState
+        }
+        val cached = installedPacks.firstOrNull { it.packageName == pkg }?.icon
+        value = cached ?: withContext(Dispatchers.IO) {
+            HomeCustomIconEngine.loadAppSystemBitmap(context, pkg, 128)
+        }
+    }
+
+    val nightPackIcon by produceState<Bitmap?>(null, settings.nightIconPackPackage, installedPacks) {
+        val pkg = settings.nightIconPackPackage
         if (pkg.isBlank()) {
             value = null
             return@produceState
@@ -445,6 +458,7 @@ internal fun HomeCustomIconsPage(
                     HomeCustomIconEngine.restoreSystemIcons(
                         clearCache = settings.clearLauncherCache,
                         restartLauncher = settings.autoRestartLauncher,
+                        context = context,
                     )
                 }
                 update { it.copy(lastAppliedCount = 0, lastAppliedAt = 0L) }
@@ -589,6 +603,29 @@ internal fun HomeCustomIconsPage(
                                             update { it.copy(preferActivityMatch = value, apps = synced, shortcuts = syncedShortcuts) }
                                         },
                                     )
+                                    AnimatedVisibility(
+                                        visible = settings.iconPackScope == HomeIconPackScope.ALL_APPS,
+                                    ) {
+                                        SwitchPreference(
+                                            title = tr("home_custom_icons_use_pack_mask", "套用图标包标准蒙版"),
+                                            summary = if (activeCatalog?.maskSpec?.hasMaskAssets == true) {
+                                                tr(
+                                                    "home_custom_icons_use_pack_mask_summary_ready",
+                                                    "为图标包未适配的应用自动套用图标包内置蒙版（iconback / iconmask / iconupon / scale），当前图标包已提供蒙版资源",
+                                                )
+                                            } else {
+                                                tr(
+                                                    "home_custom_icons_use_pack_mask_summary",
+                                                    "为图标包未适配的应用自动套用图标包内置蒙版（iconback / iconmask / iconupon / scale），需当前图标包提供蒙版资源",
+                                                )
+                                            },
+                                            checked = settings.useIconPackMask,
+                                            enabled = !busy,
+                                            onCheckedChange = { value ->
+                                                update { it.copy(useIconPackMask = value) }
+                                            },
+                                        )
+                                    }
                                     if (settings.apps.isNotEmpty() || settings.shortcuts.isNotEmpty()) {
                                         ArrowPreference(
                                             title = tr("home_custom_icons_resync_cards", "重新同步卡片到当前图标包"),
@@ -610,7 +647,7 @@ internal fun HomeCustomIconsPage(
                                 title = tr("home_custom_icons_adapt_shortcuts", "适配桌面快捷方式"),
                                 summary = tr(
                                     "home_custom_icons_adapt_shortcuts_summary",
-                                    "自动为桌面已固定的快捷方式（如翻译、家人守护等）应用图标包或独立图标，需在 LSPosed 中启用系统框架作用域",
+                                    "自动为桌面已固定的快捷方式（如翻译、家人守护等）应用图标包或独立图标，支持随深色模式即时切换，无需系统框架作用域或重启手机",
                                 ),
                                 checked = settings.adaptPinnedShortcuts,
                                 enabled = !busy,
@@ -1170,9 +1207,10 @@ internal fun HomeCustomIconsPage(
                                 title = tr("home_custom_icons_preserve_default", "保留系统默认主题资源"),
                                 summary = tr(
                                     "home_custom_icons_preserve_default_summary",
-                                    "为未被覆盖的应用保留系统默认的图标样式与变换规则",
+                                    "为未被覆盖的应用保留系统默认主题图标；关闭时仍保留系统圆角蒙版与变换配置，不影响第三方应用内图标形状",
                                 ),
                                 checked = settings.preserveDefaultTheme,
+                                enabled = !busy,
                                 onCheckedChange = { v -> update { it.copy(preserveDefaultTheme = v) } },
                             )
                             SwitchPreference(
@@ -1182,6 +1220,7 @@ internal fun HomeCustomIconsPage(
                                     "移除已自定义应用的动态/分层图标配置（如日历、时钟、天气等），确保自定义图标生效",
                                 ),
                                 checked = settings.overrideDynamicIcons,
+                                enabled = !busy,
                                 onCheckedChange = { v -> update { it.copy(overrideDynamicIcons = v) } },
                             )
                             SwitchPreference(
@@ -1191,34 +1230,87 @@ internal fun HomeCustomIconsPage(
                                     "自动将图标包的标准动态日历与动态时钟转译为小米动态图标（MAML），在桌面实时显示日期与走针",
                                 ),
                                 checked = settings.adaptDynamicPackIcons,
+                                enabled = !busy,
                                 onCheckedChange = { v -> update { it.copy(adaptDynamicPackIcons = v) } },
                             )
                             SwitchPreference(
                                 title = tr("home_custom_icons_disable_mask", "移除系统图标蒙版与边框"),
                                 summary = tr(
                                     "home_custom_icons_disable_mask_summary",
-                                    "去除系统裁剪蒙版、底框及启动/返回动画时的图标圆角裁切，适合透明异形图标（切回官方主题请点恢复默认图标）",
+                                    "去除系统自带的裁剪蒙版与底框，适合透明异形图标",
                                 ),
                                 checked = settings.disableSystemMask,
+                                enabled = !busy,
                                 onCheckedChange = { v -> update { it.copy(disableSystemMask = v) } },
+                            )
+                            SwitchPreference(
+                                title = tr("home_custom_icons_disable_launch_fill", "消除启动动画色块填充与裁切"),
+                                summary = tr(
+                                    "home_custom_icons_disable_launch_fill_summary",
+                                    "禁用启动/返回动画时的边缘取色延伸填充与图标圆角裁切，避免透明异形图标出现色块拉伸（切回官方主题请点恢复系统图标）",
+                                ),
+                                checked = settings.disableLaunchIconFill,
+                                enabled = !busy,
+                                onCheckedChange = { v -> update { it.copy(disableLaunchIconFill = v) } },
                             )
                             SwitchPreference(
                                 title = tr("home_custom_icons_write_night", "同步生成深色模式图标"),
                                 summary = tr(
                                     "home_custom_icons_write_night_summary",
-                                    "在主题包内额外写入 nightmode 图标变体以适配系统深色模式压暗",
+                                    "在主题包内额外写入 nightmode 图标变体，支持从图标包获取深色图标或自动压暗",
                                 ),
                                 checked = settings.writeNightModeIcons,
+                                enabled = !busy,
                                 onCheckedChange = { v -> update { it.copy(writeNightModeIcons = v) } },
                             )
                             AnimatedVisibility(visible = settings.writeNightModeIcons) {
-                                ParameterIntSlide(
-                                    title = tr("home_custom_icons_night_dim", "深色模式图标亮度"),
-                                    value = settings.nightModeDimPercent,
-                                    range = 30..100,
-                                    suffix = "%",
-                                    defaultValue = 82,
-                                ) { v -> update { it.copy(nightModeDimPercent = v) } }
+                                Column {
+                                    SwitchPreference(
+                                        title = tr("home_custom_icons_use_pack_night", "优先从图标包获取深色图标"),
+                                        summary = tr(
+                                            "home_custom_icons_use_pack_night_summary",
+                                            "优先使用深色图标包或当前图标包自带的深色资源，未匹配到的图标再自动压暗",
+                                        ),
+                                        checked = settings.useIconPackNightIcons,
+                                        enabled = !busy,
+                                        onCheckedChange = { v -> update { it.copy(useIconPackNightIcons = v) } },
+                                    )
+                                    AnimatedVisibility(visible = settings.useIconPackNightIcons) {
+                                        ArrowPreference(
+                                            title = tr("home_custom_icons_select_night_pack", "深色模式图标包（可选）"),
+                                            summary = if (settings.nightIconPackPackage.isNotBlank()) {
+                                                "${settings.nightIconPackLabel.ifBlank { settings.nightIconPackPackage }} (${settings.nightIconPackPackage})"
+                                            } else {
+                                                tr(
+                                                    "home_custom_icons_no_night_pack_selected",
+                                                    "未单独指定（仅读取当前图标包自带深色资源）",
+                                                )
+                                            },
+                                            startAction = nightPackIcon?.let { iconBmp ->
+                                                {
+                                                    Image(
+                                                        bitmap = iconBmp.asImageBitmap(),
+                                                        contentDescription = settings.nightIconPackLabel,
+                                                        modifier = Modifier
+                                                            .size(28.dp)
+                                                            .clip(RoundedRectangle(7.dp, RoundedCornerStyle.Continuous)),
+                                                        contentScale = ContentScale.Crop,
+                                                    )
+                                                }
+                                            },
+                                            enabled = !busy,
+                                            onClick = { showNightPackSelectorDialog = true },
+                                        )
+                                    }
+                                    ParameterIntSlide(
+                                        title = tr("home_custom_icons_night_dim", "深色模式图标亮度"),
+                                        value = settings.nightModeDimPercent,
+                                        range = 30..100,
+                                        suffix = "%",
+                                        defaultValue = 82,
+                                        enabled = !busy,
+                                    ) { v -> update { it.copy(nightModeDimPercent = v) } }
+                                }
                             }
                         }
                     }
@@ -1228,12 +1320,14 @@ internal fun HomeCustomIconsPage(
                                 title = tr("home_custom_icons_clear_cache", "应用前清理桌面图标缓存"),
                                 summary = tr("home_custom_icons_clear_cache_summary", "清除 com.miui.home 缓存以确保新图标立即刷新"),
                                 checked = settings.clearLauncherCache,
+                                enabled = !busy,
                                 onCheckedChange = { v -> update { it.copy(clearLauncherCache = v) } },
                             )
                             SwitchPreference(
                                 title = tr("home_custom_icons_auto_restart", "应用后自动重启桌面"),
                                 summary = tr("home_custom_icons_auto_restart_summary", "写入主题图标包后自动重载系统桌面生效"),
                                 checked = settings.autoRestartLauncher,
+                                enabled = !busy,
                                 onCheckedChange = { v -> update { it.copy(autoRestartLauncher = v) } },
                             )
                             ArrowPreference(
@@ -1277,6 +1371,32 @@ internal fun HomeCustomIconsPage(
             applyIconPackSelection(pack, enable = pack != null)
         },
         onDismiss = { showPackSelectorDialog = false },
+    )
+
+    HomeIconPackSelectorSheet(
+        show = showNightPackSelectorDialog,
+        packs = installedPacks,
+        loaded = packsLoaded,
+        selectedPackage = settings.nightIconPackPackage,
+        title = tr("home_custom_icons_select_night_pack_title", "选择深色模式图标包"),
+        allowClear = true,
+        onRefresh = {
+            scope.launch {
+                packsLoaded = false
+                installedPacks = withContext(Dispatchers.IO) { HomeCustomIconEngine.queryInstalledIconPacks(context) }
+                packsLoaded = true
+            }
+        },
+        onSelect = { pack ->
+            showNightPackSelectorDialog = false
+            update {
+                it.copy(
+                    nightIconPackPackage = pack?.packageName.orEmpty(),
+                    nightIconPackLabel = pack?.label.orEmpty(),
+                )
+            }
+        },
+        onDismiss = { showNightPackSelectorDialog = false },
     )
 
     HomeCustomIconAddAppSheet(
@@ -1956,6 +2076,7 @@ private fun HomeCustomAppIconCard(
                     SwitchPreference(
                         title = tr("home_custom_icons_app_override_enable", "启用该应用独立渲染参数"),
                         checked = ov.enabled,
+                        enabled = !busy,
                         onCheckedChange = { v -> onUpdateOverride { it.copy(enabled = v) } },
                     )
                     AnimatedVisibility(visible = ov.enabled) {
@@ -1966,6 +2087,7 @@ private fun HomeCustomAppIconCard(
                                 range = 50..150,
                                 suffix = "%",
                                 defaultValue = 100,
+                                enabled = !busy,
                             ) { v -> onUpdateOverride { it.copy(scalePercent = v) } }
                             ParameterIntSlide(
                                 title = tr("home_custom_icons_padding", "内容内边距"),
@@ -1973,6 +2095,7 @@ private fun HomeCustomAppIconCard(
                                 range = 0..35,
                                 suffix = "%",
                                 defaultValue = 0,
+                                enabled = !busy,
                             ) { v -> onUpdateOverride { it.copy(paddingPercent = v) } }
                             ParameterIntSlide(
                                 title = tr("home_custom_icons_offset_x", "水平偏移"),
@@ -1980,6 +2103,7 @@ private fun HomeCustomAppIconCard(
                                 range = -30..30,
                                 suffix = "%",
                                 defaultValue = 0,
+                                enabled = !busy,
                             ) { v -> onUpdateOverride { it.copy(offsetXPercent = v) } }
                             ParameterIntSlide(
                                 title = tr("home_custom_icons_offset_y", "垂直偏移"),
@@ -1987,6 +2111,7 @@ private fun HomeCustomAppIconCard(
                                 range = -30..30,
                                 suffix = "%",
                                 defaultValue = 0,
+                                enabled = !busy,
                             ) { v -> onUpdateOverride { it.copy(offsetYPercent = v) } }
                             ParameterIntSlide(
                                 title = tr("home_custom_icons_rotation", "旋转角度"),
@@ -1994,6 +2119,7 @@ private fun HomeCustomAppIconCard(
                                 range = -180..180,
                                 suffix = "°",
                                 defaultValue = 0,
+                                enabled = !busy,
                             ) { v -> onUpdateOverride { it.copy(rotationDegrees = v) } }
 
                             val shapeOptions: List<HomeIconShapeMode?> = listOf(null) + HomeIconShapeMode.entries
@@ -2003,6 +2129,7 @@ private fun HomeCustomAppIconCard(
                                     mode?.label() ?: tr("home_custom_icons_follow_global", "跟随全局")
                                 },
                                 selectedIndex = shapeOptions.indexOf(ov.shapeMode).coerceAtLeast(0),
+                                enabled = !busy,
                                 onSelectedIndexChange = { idx ->
                                     onUpdateOverride { it.copy(shapeMode = shapeOptions[idx]) }
                                 },
@@ -2014,6 +2141,7 @@ private fun HomeCustomAppIconCard(
                                     range = 0..50,
                                     suffix = "%",
                                     defaultValue = 22,
+                                    enabled = !busy,
                                 ) { v -> onUpdateOverride { it.copy(cornerRadiusPercent = v) } }
                             }
                             ParameterIntSlide(
@@ -2021,6 +2149,7 @@ private fun HomeCustomAppIconCard(
                                 value = ov.brightness,
                                 range = -100..100,
                                 defaultValue = 0,
+                                enabled = !busy,
                             ) { v -> onUpdateOverride { it.copy(brightness = v) } }
                             ParameterIntSlide(
                                 title = tr("home_custom_icons_contrast", "对比度"),
@@ -2028,6 +2157,7 @@ private fun HomeCustomAppIconCard(
                                 range = 50..200,
                                 suffix = "%",
                                 defaultValue = 100,
+                                enabled = !busy,
                             ) { v -> onUpdateOverride { it.copy(contrastPercent = v) } }
                             ParameterIntSlide(
                                 title = tr("home_custom_icons_saturation", "饱和度"),
@@ -2035,21 +2165,25 @@ private fun HomeCustomAppIconCard(
                                 range = 0..200,
                                 suffix = "%",
                                 defaultValue = 100,
+                                enabled = !busy,
                             ) { v -> onUpdateOverride { it.copy(saturationPercent = v) } }
                             SwitchPreference(
                                 title = tr("home_custom_icons_bg_enable", "填充背景底色"),
                                 checked = ov.backgroundEnabled ?: settings.renderParams.backgroundEnabled,
+                                enabled = !busy,
                                 onCheckedChange = { v -> onUpdateOverride { it.copy(backgroundEnabled = v) } },
                             )
                             if (ov.backgroundEnabled ?: settings.renderParams.backgroundEnabled) {
                                 ShortcutBackgroundColorPreference(
                                     title = tr("home_custom_icons_bg_color", "背景底色"),
                                     color = ov.backgroundColor ?: settings.renderParams.backgroundColor,
+                                    enabled = !busy,
                                     onColorChange = { c -> onUpdateOverride { it.copy(backgroundColor = c) } },
                                 )
                             }
                             ArrowPreference(
                                 title = tr("home_custom_icons_reset_app_override", "重置该应用独立参数"),
+                                enabled = !busy,
                                 onClick = { onUpdateOverride { HomeIconAppOverride(enabled = true) } },
                             )
                         }
@@ -2211,19 +2345,33 @@ private fun ActionIconTile(
     }
 }
 
+private data class RenderPreviewSample(
+    val bitmap: Bitmap,
+    val packPackage: String = "",
+    val drawableName: String = "",
+    val appPackage: String = "",
+    val activityName: String = "",
+)
+
 @Composable
 private fun HomeCustomIconsRenderPreviewCard(
     settings: HomeCustomIconSettings,
     store: HomeCustomIconSettingsStore,
 ) {
     val context = LocalContext.current
-    val sampleBase by produceState<Bitmap?>(null, settings.apps, settings.iconPackEnabled, settings.iconPackPackage) {
+    val sample by produceState<RenderPreviewSample?>(
+        null,
+        settings.apps,
+        settings.iconPackEnabled,
+        settings.iconPackPackage,
+    ) {
         value = withContext(Dispatchers.IO) {
             val firstCustom = settings.apps.firstOrNull {
                 it.selectionType == HomeIconSelectionType.CUSTOM_IMAGE && it.selectedCustomImageId.isNotBlank()
             }
             if (firstCustom != null) {
                 store.loadAssetBitmap(firstCustom.selectedCustomImageId, 192)
+                    ?.let { RenderPreviewSample(bitmap = it) }
             } else {
                 val firstPack = settings.apps.firstOrNull {
                     it.selectionType == HomeIconSelectionType.ICON_PACK && it.selectedPackDrawable.isNotBlank()
@@ -2231,37 +2379,111 @@ private fun HomeCustomIconsRenderPreviewCard(
                 val firstPackPkg = firstPack?.selectedPackPackage?.ifBlank { settings.iconPackPackage }.orEmpty()
                 if (firstPack != null && firstPackPkg.isNotBlank()) {
                     HomeCustomIconEngine.loadPackBitmap(context, firstPackPkg, firstPack.selectedPackDrawable, 192)
+                        ?.let {
+                            RenderPreviewSample(
+                                bitmap = it,
+                                packPackage = firstPackPkg,
+                                drawableName = firstPack.selectedPackDrawable,
+                                appPackage = firstPack.packageName,
+                                activityName = firstPack.activityName,
+                            )
+                        }
+                } else if (settings.iconPackEnabled && settings.iconPackPackage.isNotBlank()) {
+                    val catalog = HomeCustomIconEngine.loadIconPackCatalog(context, settings.iconPackPackage)
+                    val firstComp = catalog?.byComponent?.entries?.firstOrNull()
+                    val firstPkgEntry = catalog?.byPackage?.entries?.firstOrNull()
+                    val sampleDrawable = firstComp?.value ?: firstPkgEntry?.value ?: catalog?.allDrawables?.firstOrNull().orEmpty()
+                    val sampleAppPkg = firstComp?.key?.substringBefore('/') ?: firstPkgEntry?.key.orEmpty()
+                    val sampleAct = firstComp?.key?.substringAfter('/', "").orEmpty()
+                    if (sampleDrawable.isNotBlank()) {
+                        HomeCustomIconEngine.loadPackBitmap(context, settings.iconPackPackage, sampleDrawable, 192)
+                            ?.let {
+                                RenderPreviewSample(
+                                    bitmap = it,
+                                    packPackage = settings.iconPackPackage,
+                                    drawableName = sampleDrawable,
+                                    appPackage = sampleAppPkg,
+                                    activityName = sampleAct,
+                                )
+                            }
+                    } else {
+                        null
+                    }
                 } else {
-                    HomeCustomIconEngine.loadAppSystemBitmap(context, context.packageName, 192)
+                    null
                 }
-            }
+            } ?: HomeCustomIconEngine.loadAppSystemBitmap(context, context.packageName, 192)
+                ?.let { RenderPreviewSample(bitmap = it) }
         }
     }
 
-    val dayPreview by produceState<Bitmap?>(null, sampleBase, settings.renderParams) {
-        val base = sampleBase ?: return@produceState
+    val dayPreview by produceState<Bitmap?>(null, sample, settings.renderParams) {
+        val s = sample ?: return@produceState
         value = withContext(Dispatchers.IO) {
             HomeCustomIconEngine.renderCustomIconBitmap(
-                source = base,
+                source = s.bitmap,
                 globalParams = settings.renderParams,
                 overrideSizePx = 192,
             )
         }
     }
 
-    val nightPreview by produceState<Bitmap?>(null, sampleBase, settings.renderParams, settings.writeNightModeIcons, settings.nightModeDimPercent) {
-        val base = sampleBase ?: return@produceState
-        if (!settings.writeNightModeIcons) {
+    val nightRawSample by produceState<Bitmap?>(
+        null,
+        sample,
+        settings.writeNightModeIcons,
+        settings.useIconPackNightIcons,
+        settings.nightIconPackPackage,
+        settings.preferActivityMatch,
+    ) {
+        val s = sample
+        if (s == null || !settings.writeNightModeIcons || !settings.useIconPackNightIcons || s.packPackage.isBlank()) {
             value = null
             return@produceState
         }
         value = withContext(Dispatchers.IO) {
-            HomeCustomIconEngine.renderCustomIconBitmap(
-                source = base,
-                globalParams = settings.renderParams,
-                overrideSizePx = 192,
-                nightDimPercent = settings.nightModeDimPercent,
+            HomeCustomIconEngine.loadPackNightPreviewBitmap(
+                context = context,
+                settings = settings,
+                basePackPackage = s.packPackage,
+                baseDrawableName = s.drawableName,
+                appPackage = s.appPackage,
+                activityName = s.activityName,
+                sizePx = 192,
             )
+        }
+    }
+
+    val nightPreview by produceState<Bitmap?>(
+        null,
+        sample,
+        nightRawSample,
+        settings.renderParams,
+        settings.writeNightModeIcons,
+        settings.nightModeDimPercent,
+    ) {
+        val s = sample ?: return@produceState
+        if (!settings.writeNightModeIcons) {
+            value = null
+            return@produceState
+        }
+        val packNightRaw = nightRawSample
+        value = withContext(Dispatchers.IO) {
+            if (packNightRaw != null) {
+                HomeCustomIconEngine.renderCustomIconBitmap(
+                    source = packNightRaw,
+                    globalParams = settings.renderParams,
+                    overrideSizePx = 192,
+                    nightDimPercent = null,
+                )
+            } else {
+                HomeCustomIconEngine.renderCustomIconBitmap(
+                    source = s.bitmap,
+                    globalParams = settings.renderParams,
+                    overrideSizePx = 192,
+                    nightDimPercent = settings.nightModeDimPercent,
+                )
+            }
         }
     }
 
