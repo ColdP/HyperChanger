@@ -1163,6 +1163,7 @@ public class Main extends XposedModule {
         MiniPlayerRuntime.install(cl);
         MediaCardRuntime.install(cl);
         TabletHiButton.install(cl);
+        MediaPageButton.install(cl);
         FlipRings.INSTANCE.install(cl);
         IslandAudioVisualizer.install(cl);
         IslandRoundCover.install(cl);
@@ -10318,7 +10319,7 @@ public class Main extends XposedModule {
      * Falling back to false when the tree cannot be resolved keeps the tap working on a build
      * that renamed these views, rather than silently switching the whole feature off.
      */
-    private static boolean controlCenterUp() {
+    static boolean controlCenterUp() {
         View cc = findSysuiView("control_center_container");
         if (!(cc instanceof ViewGroup)) return false;
         View content = findByName(cc, "content_container");
