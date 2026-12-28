@@ -28,18 +28,30 @@ object HyperMusicCoverRuntimeBridge {
     @JvmStatic fun automaticCoverEntryEnabled(): Boolean = autoCoverEntry
     @JvmStatic fun musicCoverEnabled(): Boolean = musicEnabled
 
-    @JvmStatic fun coverAllowed(): Boolean = preferences?.let {
-        HmcConflictMonitor.policy.cover(musicLockscreenMaster(it), it.getBoolean("lockscreen_music_lockscreen_enabled", false))
-    } == true
-    @JvmStatic fun lyricsAllowed(): Boolean = preferences?.let {
-        HmcConflictMonitor.policy.lyrics(musicLockscreenMaster(it),
-            it.getBoolean("lockscreen_music_lyrics_enabled", false) ||
-                it.getBoolean("lockscreen_mini_player_lyrics_enabled", false) ||
-                readMusicLockscreenCompactLyricsSettings(it).enabled)
-    } == true
-    @JvmStatic fun capsuleAllowed(): Boolean = preferences?.let {
-        HmcConflictMonitor.policy.capsule(it.getBoolean("lockscreen_mini_player_enabled", false))
-    } == true
+    /**
+     * Mutual exclusion with the merged HyperMusicCover-Enhanced engine. The engine choice is
+     * read from the host remote-preferences group; when it is "enhanced" every legacy music
+     * surface gate reports disabled so already-registered host hooks stay inert, while generic
+     * (non-music) hooks keep running through [allowsHook]'s `else -> true` branch.
+     */
+    private fun legacyEngineSuppressed(): Boolean =
+        preferences?.let { com.os4.musiccover.EngineGate.isEnhanced(it) } == true
+
+    @JvmStatic fun coverAllowed(): Boolean =
+        if (legacyEngineSuppressed()) false else preferences?.let {
+            HmcConflictMonitor.policy.cover(musicLockscreenMaster(it), it.getBoolean("lockscreen_music_lockscreen_enabled", false))
+        } == true
+    @JvmStatic fun lyricsAllowed(): Boolean =
+        if (legacyEngineSuppressed()) false else preferences?.let {
+            HmcConflictMonitor.policy.lyrics(musicLockscreenMaster(it),
+                it.getBoolean("lockscreen_music_lyrics_enabled", false) ||
+                    it.getBoolean("lockscreen_mini_player_lyrics_enabled", false) ||
+                    readMusicLockscreenCompactLyricsSettings(it).enabled)
+        } == true
+    @JvmStatic fun capsuleAllowed(): Boolean =
+        if (legacyEngineSuppressed()) false else preferences?.let {
+            HmcConflictMonitor.policy.capsule(it.getBoolean("lockscreen_mini_player_enabled", false))
+        } == true
     @JvmStatic fun sceneLayoutAllowed(): Boolean = HmcConflictMonitor.policy.sceneLayout && (coverAllowed() || lyricsAllowed())
 
     /** Groups follow their consumers: lifecycle captures remain live; mutations yield. */
@@ -63,6 +75,7 @@ object HyperMusicCoverRuntimeBridge {
     }
 
     internal fun beforePolicyChange(old: MusicLockscreenPolicy, next: MusicLockscreenPolicy) {
+        if (legacyEngineSuppressed()) return
         if (context != null && old.sceneLayout && !next.sceneLayout) Main.releaseHostLayout()
     }
 
@@ -99,6 +112,15 @@ object HyperMusicCoverRuntimeBridge {
                 it.registerOnSharedPreferenceChangeListener(listener)
             }
         }
+        // Enhanced HMCE owns the same SystemUI surfaces. Resolve the choice even in processes
+        // that do not normally cache preferences (apple-music / map packages) and install nothing
+        // legacy when it is active. Fail safe to legacy on any lookup error.
+        val engineEnhanced = preferences?.let {
+            com.os4.musiccover.EngineGate.isEnhanced(it)
+        } ?: runCatching {
+            com.os4.musiccover.EngineGate.isEnhanced(module.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+        }.getOrDefault(false)
+        if (engineEnhanced) return
         when (pkg) {
             "com.miui.miwallpaper" -> {
                 wallpaperProcess = true
@@ -123,6 +145,7 @@ object HyperMusicCoverRuntimeBridge {
     }
 
     @JvmStatic fun onWallpaperReady(appContext: Context) {
+        if (legacyEngineSuppressed()) return
         HmcConflictMonitor.startNow(appContext) {
             btm.m.os4.systemuihook.hypermusiccover.next.WallpaperProbe.hostPolicyChanged(coverAllowed())
         }
@@ -140,6 +163,7 @@ object HyperMusicCoverRuntimeBridge {
 
     private fun applySettings() {
         val prefs = preferences ?: return
+        if (legacyEngineSuppressed()) return
         if (wallpaperProcess) {
             btm.m.os4.systemuihook.hypermusiccover.next.WallpaperProbe.hostPolicyChanged(coverAllowed())
             return

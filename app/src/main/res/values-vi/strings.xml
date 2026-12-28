@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand name is not localized; pin it at app-module priority over the
+         merged HMCE library's values-vi app_name. -->
+    <string name="app_name">HyperChanger</string>
+</resources>

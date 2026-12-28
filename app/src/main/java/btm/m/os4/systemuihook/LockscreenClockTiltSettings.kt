@@ -4,7 +4,6 @@ package btm.m.os4.systemuihook
 
 import android.content.Context
 import android.content.SharedPreferences
-import io.github.libxposed.service.XposedService
 import org.json.JSONObject
 
 internal const val KEY_LOCKSCREEN_CLOCK_TILT_3D_ENABLED = "lockscreen_clock_tilt_3d_enabled"
@@ -44,8 +43,8 @@ internal class LockscreenClockTiltSettingsStore(private val context: Context) {
         settings = readLockscreenClockTiltSettings(local)
     }
 
-    fun syncRemote(service: XposedService) {
-        val remote = service.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+    fun syncRemote(service: Any?) {
+        val remote = ModuleBridgeRemotePreferences.get(service)
         settings = if (local.contains(KEY_LOCKSCREEN_CLOCK_TILT_3D_ENABLED)) {
             readLockscreenClockTiltSettings(local)
         } else {
@@ -56,13 +55,13 @@ internal class LockscreenClockTiltSettingsStore(private val context: Context) {
     }
 
     fun update(
-        service: XposedService?,
+        service: Any??,
         transform: (LockscreenClockTiltSettings) -> LockscreenClockTiltSettings,
     ) {
         val updated = transform(settings)
         settings = updated
         write(local, updated)
-        service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let { write(it, updated) }
+        ModuleBridgeRemotePreferences.getOrNull(service)?.let { write(it, updated) }
     }
 
     private fun write(p: SharedPreferences, value: LockscreenClockTiltSettings) {
@@ -136,6 +135,8 @@ internal object LockscreenClockExtraFlags {
     const val EXTRA_FLAG_AVOIDANCE = 1 shl 8       // 0x00000100
     const val EXTRA_FLAG_TILT_3D = 1 shl 9         // 0x00000200
     const val EXTRA_FLAG_TILT_CUSTOM = 1 shl 10    // 0x00000400
+    const val EXTRA_FLAG_COMPONENT_ROW_FOLLOW_TILT = 1 shl 28 // 0x10000000
+    const val EXTRA_FLAG_FULL_AOD_KEEP_TILT = 1 shl 29         // 0x20000000
 
     private const val YAW_SHIFT = 11
     private const val YAW_MASK = 0x3F
@@ -161,6 +162,20 @@ internal object LockscreenClockExtraFlags {
 
     fun hasCustomTiltParams(extraFlag: Int): Boolean =
         (extraFlag and EXTRA_FLAG_TILT_CUSTOM) != 0
+
+    fun isComponentRowFollowTilt(extraFlag: Int): Boolean =
+        (extraFlag and EXTRA_FLAG_COMPONENT_ROW_FOLLOW_TILT) != 0
+
+    fun withComponentRowFollowTilt(extraFlag: Int, enabled: Boolean): Int =
+        if (enabled) extraFlag or EXTRA_FLAG_COMPONENT_ROW_FOLLOW_TILT
+        else extraFlag and EXTRA_FLAG_COMPONENT_ROW_FOLLOW_TILT.inv()
+
+    fun isFullAodKeepTilt(extraFlag: Int): Boolean =
+        (extraFlag and EXTRA_FLAG_FULL_AOD_KEEP_TILT) != 0
+
+    fun withFullAodKeepTilt(extraFlag: Int, enabled: Boolean): Int =
+        if (enabled) extraFlag or EXTRA_FLAG_FULL_AOD_KEEP_TILT
+        else extraFlag and EXTRA_FLAG_FULL_AOD_KEEP_TILT.inv()
 
     fun readTiltParams(extraFlag: Int): ClockTilt3dParams {
         if (!hasCustomTiltParams(extraFlag)) return ClockTilt3dParams()

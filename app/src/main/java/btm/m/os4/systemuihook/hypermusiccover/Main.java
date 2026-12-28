@@ -748,6 +748,15 @@ public class Main extends XposedModule {
         if (!btm.m.os4.systemuihook.ModuleSafetyRuntime.allows(btm.m.os4.systemuihook.SafetySection.LOCKSCREEN) ||
                 !btm.m.os4.systemuihook.ModuleSafetyRuntime.allows(btm.m.os4.systemuihook.SafetySection.NOTIFICATIONS)) return;
         Xp.attach(this);
+        // Mutual exclusion with the merged HyperMusicCover-Enhanced engine: when the user
+        // selects the enhanced engine, this legacy entry must not install its shade/media hooks.
+        android.content.SharedPreferences hmcEnginePrefs = null;
+        try {
+            hmcEnginePrefs = getRemotePreferences(com.os4.musiccover.EngineGate.PREFS_GROUP);
+        } catch (Throwable hmcEngineError) {
+            Xp.log(TAG + " engine gate preferences unavailable: " + hmcEngineError);
+        }
+        if (com.os4.musiccover.EngineGate.isEnhanced(hmcEnginePrefs)) return;
         final ClassLoader cl = param.getDefaultClassLoader();
         try {
             Class<?> wallpaperManager = Xp.findClass(CLS_KG_WALLPAPER_MANAGER, cl);

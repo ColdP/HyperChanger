@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The home screen icon's long-press menu. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="settings"
+        android:icon="@drawable/ic_shortcut_settings"
+        android:shortcutShortLabel="@string/shortcut_settings">
+        <intent
+            android:action="com.os4.musiccover.action.FEATURES"
+            android:targetClass="com.os4.musiccover.MainActivity"
+            android:targetPackage="top.yzc26623.HMCEnhanced" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="send_logs"
+        android:icon="@drawable/ic_shortcut_logs"
+        android:shortcutShortLabel="@string/shortcut_logs">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.os4.musiccover.SendLogsActivity"
+            android:targetPackage="top.yzc26623.HMCEnhanced" />
+    </shortcut>
+</shortcuts>

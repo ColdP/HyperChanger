@@ -21,10 +21,14 @@ dependencyResolutionManagement {
         google()
         maven {
             url = uri("https://jitpack.io")
-            content { includeGroup("cz.adaptech.tesseract4android") }
+            content {
+                includeGroup("cz.adaptech.tesseract4android")
+                // HyperMusicCover-Enhanced's liquid glass compose library.
+                includeGroup("com.github.Lewewe.HyperLiquidGlass")
+            }
         }
     }
 }
 
 rootProject.name = "HyperChanger"
-include(":app")
+include(":app", ":hmc-enhanced", ":hyper-transit")

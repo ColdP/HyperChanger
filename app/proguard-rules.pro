@@ -36,3 +36,13 @@
 -keep class com.googlecode.tesseract.** { *; }
 -keep class com.googlecode.leptonica.** { *; }
 -keep class com.radzivon.bartoshyk.avif.** { *; }
+
+# Merged third-party Xposed modules shipped inside the single host APK. Keep their entry
+# classes and reflection/RemoteViews boundaries intact for release R8. The generic
+# XposedModule rule above plus -adaptresourcefilecontents already covers java_init.list, but
+# broad keeps match each upstream's own consumer rules and protect reflective lookups.
+# HyperMusicCover-Enhanced (AGPL-3.0, com.os4.musiccover).
+-keep class com.os4.musiccover.** { *; }
+-dontwarn io.github.libxposed.**
+# HyperTransitIsland (AGPL-3.0, io.github.amadeusssssss.hypertransit).
+-keep class io.github.amadeusssssss.hypertransit.** { *; }
