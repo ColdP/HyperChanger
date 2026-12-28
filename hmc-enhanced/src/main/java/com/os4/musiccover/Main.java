@@ -11962,12 +11962,23 @@ public class Main extends XposedModule {
             // Side lyrics: they open beside the cover, and close back to the cover alone.
             if (!showing) SplitLyrics.side(true);
             onTwoFingerTap(false);
-            applyMediaCard();
+            // Same mid-animation re-entrancy as the fixed action4 route: the SplitLyrics spring
+            // owns the artwork/width and the card guard keeps asserting every frame. A full
+            // applyMediaCard() re-walks the tree and reinstalls the guard while the cover slides,
+            // which reads as a stutter before it settles. Morph-only channel (same conditional
+            // assertMediaCard, no rebind / guard reinstall).
+            refreshMediaCardForMorph();
             return;
         }
         LockLyrics.setPlayerChosen(showing && coverMorphCardMode());
         onTwoFingerTap(!fromPlayer && !showing);
-        applyMediaCard();
+        // Cover<->lyrics switch on the same track: the card view and artwork are unchanged, so the
+        // heavy pass (tree walk, album_art rebind, scale-baseline reset, guard reinstall) only
+        // re-enters the transition and lets the real artwork scale a second time after the morph
+        // lands. The guard asserts on every pre-draw and CoverMorphLayer refreshes on its frames;
+        // use the morph-only channel. Track changes still go through the full applyMediaCard()
+        // from their own callbacks, which is where the baseline reset is actually needed.
+        refreshMediaCardForMorph();
     }
 
     /**
