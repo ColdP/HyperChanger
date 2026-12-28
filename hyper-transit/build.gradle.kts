@@ -73,11 +73,15 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.foundation:foundation")
+    // AnimatedVisibility / expandVertically / fadeIn / shrinkVertically + animation-core.
+    implementation("androidx.compose.animation:animation")
     implementation("androidx.core:core-ktx:1.19.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.0")
 
     implementation("top.yukonga.miuix.kmp:miuix-core-android:0.9.5-rc06")
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc06")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc06")
-    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.5-rc06")
+    // Upstream also declared miuix-icons-android, but that artifact stopped at 0.9.5-rc02
+    // (rc06 ships miuix-icons-symbol-android). HTI sources import no miuix icon class (only
+    // android.graphics.drawable.Icon and miuix IconButton), so it is intentionally omitted.
 }
