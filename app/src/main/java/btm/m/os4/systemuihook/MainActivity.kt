@@ -2247,10 +2247,8 @@ private fun Shell(
     )
     val backdrop = rememberLayerBackdrop()
     val rootMiuixSurface = MiuixTheme.colorScheme.surface
-    val rootMiuixBackdrop = rememberMiuixLayerBackdrop {
-        drawRect(rootMiuixSurface)
-        drawContent()
-    }
+    // miuix 0.9.5-rc06: backgroundColor is painted before the auto-recorded content.
+    val rootMiuixBackdrop = rememberMiuixLayerBackdrop(backgroundColor = rootMiuixSurface)
     var homeSearchActive by remember { mutableStateOf(false) }
     var homeSearchExpanded by remember { mutableStateOf(false) }
     var homeSearchProgress by remember { mutableFloatStateOf(0f) }
@@ -17149,10 +17147,8 @@ internal fun AppPage(
     val scroll = MiuixScrollBehavior()
     val backdrop = rememberLayerBackdrop()
     val surface = MiuixTheme.colorScheme.surface
-    val progressiveBackdrop = rememberMiuixLayerBackdrop {
-        drawRect(surface)
-        drawContent()
-    }
+    // miuix 0.9.5-rc06: backgroundColor is painted before the auto-recorded content.
+    val progressiveBackdrop = rememberMiuixLayerBackdrop(backgroundColor = surface)
     val collapsedFraction = scroll.state.collapsedFraction.coerceIn(0f, 1f)
     val topBarMaterialProgress by animateFloatAsState(
         targetValue = collapsedFraction,

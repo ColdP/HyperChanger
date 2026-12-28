@@ -224,7 +224,7 @@
             it could not be uploaded. Not exported; both paths are cache directories.
         -->
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name=".HmcFileProvider"
             android:authorities="${applicationId}.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
