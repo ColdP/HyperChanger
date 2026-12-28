@@ -11,6 +11,10 @@
 namespace shortcut_nomask {
 
 inline constexpr size_t kTableCapacity = 16384;
+inline constexpr uint32_t kModeDisabled = 0;
+inline constexpr uint32_t kModeSkip = 1;    // skip applyStyle for listed shortcuts
+inline constexpr uint32_t kModeForce = 2;   // force applyStyle for listed shortcuts
+inline constexpr uint32_t kModeSkipAll = 3; // skip applyStyle for all shortcuts
 
 struct GateSite {
     uintptr_t gate_addr = 0;
@@ -19,6 +23,14 @@ struct GateSite {
     int32_t pkg_off = 0;
     int32_t id_off = 0;
     int32_t stock_delta = 0;
+    int32_t force_delta = 0;
+};
+
+struct EncodedTable {
+    uint32_t mode = kModeDisabled;
+    size_t count = 0;
+    bool truncated = false;
+    size_t skipped = 0;
 };
 
 inline int32_t sign_extend(uint32_t value, unsigned bits) {
@@ -40,7 +52,7 @@ inline bool decode_compressed_x0_field(
         (code[idx] & 0xffe00fffU) == (0xb8400000U | rd) &&
         code[idx + 1] == add_decomp) {
         const int32_t off = sign_extend((code[idx] >> 12) & 0x1ffU, 9);
-        if (off >= 8 && off <= 4096) {
+        if (off >= 7 && off <= 4096) {
             out_off = off;
             out_next_idx = idx + 2;
             return true;
@@ -52,7 +64,7 @@ inline bool decode_compressed_x0_field(
         code[idx + 1] == (0xb8716800U | rd) &&
         code[idx + 2] == add_decomp) {
         const int32_t off = static_cast<int32_t>((code[idx] >> 5) & 0xffffU);
-        if (off >= 8 && off <= 4096) {
+        if (off >= 7 && off <= 4096) {
             out_off = off;
             out_next_idx = idx + 3;
             return true;
@@ -137,7 +149,13 @@ inline void scan_sites(std::span<const uint32_t> code, uintptr_t base, std::vect
 
         if ((code[t + 1] & 0xffe00fffU) != 0xf84003a4U) continue; // ldur x4, [x29, #model_off]
         if (code[t + 2] != 0x910082c2U) continue;                 // add  x2, x22, #0x20
-        if ((code[t + 3] >> 26) != 0x05U) continue;               // b    +imm26
+        const uint32_t w_b = code[t + 3];
+        if ((w_b >> 26) != 0x05U) continue;                       // b    +imm26
+        const int32_t b_rel = sign_extend(w_b & 0x03ffffffU, 26);
+        if (b_rel < 2 || b_rel > 20) continue;
+        const size_t call_decode = (t + 3) + static_cast<size_t>(b_rel);
+        if (call_decode + 1 >= code.size()) continue;
+        if ((code[call_decode + 1] >> 26) != 0x25U) continue;     // bl _decodeUriDrawableToImage
 
         const size_t tgt = t + static_cast<size_t>(rel_words);
         if (tgt + 9 >= code.size()) continue;
@@ -148,6 +166,7 @@ inline void scan_sites(std::span<const uint32_t> code, uintptr_t base, std::vect
         if (code[tgt + 4] != 0x9100c2d1U) continue;                // add  x17, x22, #0x30
         if (code[tgt + 5] != 0x9a910205U) continue;                // csel x5, x16, x17, eq
         if ((code[tgt + 8] >> 26) != 0x25U) continue;              // bl   _decodeUriDrawableToImage
+        if (call_decode + 1 != tgt + 8) continue;
 
         const int32_t model_off = sign_extend((code[t + 1] >> 12) & 0x1ffU, 9);
         if (model_off >= 0 || model_off < -256) continue;
@@ -185,6 +204,7 @@ inline void scan_sites(std::span<const uint32_t> code, uintptr_t base, std::vect
             .pkg_off = pkg_off,
             .id_off = id_off,
             .stock_delta = (rel_words - 1) * 4,
+            .force_delta = static_cast<int32_t>((call_decode - (t + 1)) * 4),
         });
     }
 }
@@ -228,15 +248,18 @@ inline void utf8_to_utf16le(std::string_view input, std::vector<uint16_t> &out) 
     }
 }
 
-// Encodes exact `<packageName>\t<shortcutId>\n` lines into a flat 2-byte-aligned
+// Encodes `#mode=skip|force|all` (default `#mode=skip` when omitted for backward
+// compatibility) plus `<packageName>\t<shortcutId>\n` lines into a flat 2-byte-aligned
 // binary table consumed by `shortcut_nomask_gate` without locks or allocations:
 //   [u16 pkg_len][u16 id_u16_len][pkg ASCII bytes, padded to even][id UTF-16LE u16s]...
 //   terminated by [u16 0].
-inline size_t encode_table(std::string_view text, uint8_t *dst, size_t cap) {
-    if (dst == nullptr || cap < 2) return 0;
+inline EncodedTable encode_table(std::string_view text, uint8_t *dst, size_t cap) {
+    EncodedTable result{};
+    if (dst == nullptr || cap < 2) return result;
     size_t pos = 0;
-    size_t count = 0;
     std::vector<uint16_t> id_units;
+    bool explicit_mode = false;
+    uint32_t parsed_mode = kModeSkip;
 
     const auto put_u16 = [&](uint16_t v) {
         dst[pos++] = static_cast<uint8_t>(v & 0xffU);
@@ -252,6 +275,20 @@ inline size_t encode_table(std::string_view text, uint8_t *dst, size_t cap) {
         while (!line.empty() && line.back() == '\r') line.remove_suffix(1);
         if (line.empty()) continue;
 
+        if (line.front() == '#') {
+            if (line == "#mode=all" || line == "#mode=skip_all") {
+                parsed_mode = kModeSkipAll;
+                explicit_mode = true;
+            } else if (line == "#mode=force") {
+                parsed_mode = kModeForce;
+                explicit_mode = true;
+            } else if (line == "#mode=skip") {
+                parsed_mode = kModeSkip;
+                explicit_mode = true;
+            }
+            continue;
+        }
+
         const size_t tab = line.find('\t');
         if (tab == std::string_view::npos) continue;
         const std::string_view pkg = line.substr(0, tab);
@@ -263,19 +300,30 @@ inline size_t encode_table(std::string_view text, uint8_t *dst, size_t cap) {
 
         const size_t padded_pkg = (pkg.size() + 1U) & ~size_t{1U};
         const size_t entry_bytes = 4U + padded_pkg + id_units.size() * 2U;
-        if (pos + entry_bytes + 2U > cap) break;
+        if (pos + entry_bytes + 2U > cap) {
+            result.truncated = true;
+            ++result.skipped;
+            continue;
+        }
 
         put_u16(static_cast<uint16_t>(pkg.size()));
         put_u16(static_cast<uint16_t>(id_units.size()));
         for (char c : pkg) dst[pos++] = static_cast<uint8_t>(c);
         if (pkg.size() & 1U) dst[pos++] = 0;
         for (uint16_t u : id_units) put_u16(u);
-        ++count;
+        ++result.count;
     }
 
     dst[pos++] = 0;
     dst[pos++] = 0;
-    return count;
+    if (parsed_mode == kModeSkipAll) {
+        result.mode = kModeSkipAll;
+    } else if (result.count > 0 && (explicit_mode || parsed_mode == kModeSkip)) {
+        result.mode = parsed_mode;
+    } else {
+        result.mode = kModeDisabled;
+    }
+    return result;
 }
 
 } // namespace shortcut_nomask

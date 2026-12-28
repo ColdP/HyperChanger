@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Pure leaf ARM64 gate replacing `tbnz w2, #4, stock_branch` inside
-// com.miui.home's `UriIconMixin.setUriIconImage`. Forces `skipApplyStyle = true`
-// ONLY for pinned shortcuts whose exact `(packageName, shortcutId)` appears in
-// HyperChanger's active override table so adapted irregular shortcut icons render
-// without a white rounded-rectangle backplate or system squircle clip, while
-// unadapted shortcuts and unadapted normal apps retain HyperOS's stock mask.
+// com.miui.home's `UriIconMixin.setUriIconImage`. Controls `skipApplyStyle`
+// per pinned shortcut according to `shortcut_nomask_active_slot`:
+//   bits [2:1] = mode (0=disabled, 1=skip, 2=force, 3=skip_all)
+//   bit  [0]   = active double-buffer slot (0 or 1)
+//
+//   - mode 1 (skip):     forces `skipApplyStyle = true` for listed shortcuts.
+//   - mode 2 (force):    forces `skipApplyStyle = false` for listed shortcuts
+//                        (jumping straight to `call_decode` with `x4 = model, x2 = Dart false`)
+//                        so stock HyperOS squircle masking applies.
+//   - mode 3 (skip_all): forces `skipApplyStyle = true` for all shortcuts.
 //
 // Entry contract (reached via allocate_branch island):
 //   x1  = uriDrawable (LIVE - MUST BE PRESERVED!)
@@ -24,86 +29,101 @@
 shortcut_nomask_gate:
     hint #38
 
-    // 1. Honor stock `tbnz w2, #4, stock_branch`: if skipApplyStyle is already
-    //    Dart true (bit 4 == 0), fall through immediately to skip applyStyle.
-    tbz  w2, #4, .Lskip_style
+    // Capture original `skipApplyStyle` bit (1 if Dart true / skip, 0 if Dart false / stock).
+    tst  w2, #0x10
+    cset w4, eq                        // bit 0 temporarily = orig_skip
 
-    // 2. Acquire active slot & enabled flag (bit 1 = enabled, bit 0 = slot 0/1).
+    // Single atomic acquire read of `shortcut_nomask_active_slot`:
+    //   bits [2:1] = mode (0=disabled, 1=skip, 2=force, 3=skip_all)
+    //   bit  [0]   = active buffer slot (0 or 1)
     adrp x9, shortcut_nomask_active_slot
     add  x9, x9, :lo12:shortcut_nomask_active_slot
     ldar w10, [x9]
-    tbz  w10, #1, .Lstock
+    lsr  w5, w10, #1                   // w5 = mode
+    cbz  w5, .Lorig_exit
+    cmp  w5, #3
+    b.eq .Lskip_all_hit
 
-    // 3. Load ShortcutInfoModel: model = *(x29 + model_off).
-    adrp  x9, shortcut_nomask_model_off
-    add   x9, x9, :lo12:shortcut_nomask_model_off
-    ldrsw x16, [x9]
-    cbz   x16, .Lstock
+    // Fast path in skip mode (mode 1): if stock already skips applyStyle, skip immediately.
+    cmp  w5, #1
+    b.ne .Lpack_flags
+    cbnz w4, .Lskip_style
+
+.Lpack_flags:
+    // Pack into w4 (preserved across table scan):
+    //   bits [3:2] = mode (1=skip, 2=force)
+    //   bit  [1]   = orig_skip
+    //   bit  [0]   = id_is_two_byte (filled below)
+    lsl  w4, w4, #1
+    orr  w4, w4, w5, lsl #2
+
+    // Compute active buffer pointer in x9 BEFORE clobbering w10.
+    and  w10, w10, #1
+    adrp x9, shortcut_nomask_buf
+    add  x9, x9, :lo12:shortcut_nomask_buf
+    add  x9, x9, x10, lsl #14          // slot * 16384
+
+    // Load ShortcutInfoModel: model = *(x29 + model_off).
+    adrp  x0, shortcut_nomask_model_off
+    add   x0, x0, :lo12:shortcut_nomask_model_off
+    ldrsw x16, [x0]
+    cbz   x16, .Lorig_packed
     ldr   x10, [x29, x16]              // x10 = ShortcutInfoModel
     cmp   w10, w22
-    b.eq  .Lstock
-    tbz   w10, #0, .Lstock             // must be tagged Dart heap pointer
+    b.eq  .Lorig_packed
+    tbz   w10, #0, .Lorig_packed
 
-    // 4. Load pkg_str = decompress(*(model + pkg_off)) and validate OneByteString.
-    adrp  x9, shortcut_nomask_pkg_off
-    add   x9, x9, :lo12:shortcut_nomask_pkg_off
-    ldrsw x16, [x9]
-    cmp   x16, #8
-    b.lt  .Lstock
-    ldr   w0, [x10, x16]               // compressed packageName
+    // Load pkg_str = decompress(*(model + pkg_off)) and validate OneByteString.
+    adrp  x0, shortcut_nomask_pkg_off
+    add   x0, x0, :lo12:shortcut_nomask_pkg_off
+    ldrsw x16, [x0]
+    cmp   x16, #7
+    b.lt  .Lorig_packed
+    ldr   w0, [x10, x16]
     add   x0, x0, x28, lsl #32
     cmp   w0, w22
-    b.eq  .Lstock
-    tbz   w0, #0, .Lstock
+    b.eq  .Lorig_packed
+    tbz   w0, #0, .Lorig_packed
     ldur  w12, [x0, #7]                // Smi length
-    tbnz  w12, #0, .Lstock
+    tbnz  w12, #0, .Lorig_packed
     asr   w12, w12, #1
     cmp   w12, #1
-    b.lt  .Lstock
+    b.lt  .Lorig_packed
     cmp   w12, #255
-    b.gt  .Lstock
+    b.gt  .Lorig_packed
     mov   x11, x0                      // x11 = pkg_str
     ldur  x8, [x11, #-1]
     ubfx  x8, x8, #12, #20             // x8  = OneByteString classId
 
-    // 5. Load id_str = decompress(*(model + id_off)) and validate String (1B or 2B).
-    adrp  x9, shortcut_nomask_id_off
-    add   x9, x9, :lo12:shortcut_nomask_id_off
-    ldrsw x16, [x9]
-    cmp   x16, #8
-    b.lt  .Lstock
-    ldr   w0, [x10, x16]               // compressed shortcutId
+    // Load id_str = decompress(*(model + id_off)) and validate String (1B or 2B).
+    adrp  x0, shortcut_nomask_id_off
+    add   x0, x0, :lo12:shortcut_nomask_id_off
+    ldrsw x16, [x0]
+    cmp   x16, #7
+    b.lt  .Lorig_packed
+    ldr   w0, [x10, x16]
     add   x0, x0, x28, lsl #32
     cmp   w0, w22
-    b.eq  .Lstock
-    tbz   w0, #0, .Lstock
+    b.eq  .Lorig_packed
+    tbz   w0, #0, .Lorig_packed
     ldur  w14, [x0, #7]                // Smi length
-    tbnz  w14, #0, .Lstock
+    tbnz  w14, #0, .Lorig_packed
     asr   w14, w14, #1
     cmp   w14, #1
-    b.lt  .Lstock
+    b.lt  .Lorig_packed
     cmp   w14, #512
-    b.gt  .Lstock
+    b.gt  .Lorig_packed
     mov   x13, x0                      // x13 = id_str
     ldur  x0, [x13, #-1]
     ubfx  x0, x0, #12, #20             // id_str classId
     cmp   x8, x0
-    cset  w4, ne                       // w4 = 1 if TwoByteString, 0 if OneByteString
-
-    // 6. Compute pointer to active buffer in x9: shortcut_nomask_buf + (slot & 1) * 16384.
-    adrp x9, shortcut_nomask_active_slot
-    add  x9, x9, :lo12:shortcut_nomask_active_slot
-    ldar w10, [x9]
-    tbz  w10, #1, .Lstock
-    and  w10, w10, #1
-    adrp x9, shortcut_nomask_buf
-    add  x9, x9, :lo12:shortcut_nomask_buf
-    add  x9, x9, x10, lsl #14
+    cset  w0, ne                       // 1 if TwoByteString, 0 if OneByteString
+    orr   w4, w4, w0
 
 .Lnext_entry:
     // Entry layout: [u16 pkg_len][u16 id_len][pkg ASCII (even-padded)][id utf16le]
     ldrh w0, [x9, #0]                  // w0 = entry_pkg_len
-    cbz  w0, .Lstock                   // 0 = end of table
+    cbz  w0, .Lorig_packed             // 0 = end of table
     ldrh w5, [x9, #2]                  // w5 = entry_id_len
 
     // Precompute next entry pointer in x2 so any mismatch advances cleanly.
@@ -113,15 +133,14 @@ shortcut_nomask_gate:
     add  w2, w2, w5, lsl #1
     add  x2, x9, x2
 
-    // Require exact length match on both packageName and shortcutId.
     cmp  w0, w12
     b.ne .Ladvance
     cmp  w5, w14
     b.ne .Ladvance
 
     // Compare packageName bytes.
-    add  x3, x9, #4                    // entry pkg bytes
-    add  x6, x11, #15                  // pkg_str data ([+0x0f])
+    add  x3, x9, #4
+    add  x6, x11, #15
     mov  w7, #0
 .Lcmp_pkg:
     ldrb w16, [x3, x7]
@@ -136,12 +155,12 @@ shortcut_nomask_gate:
     add  w3, w0, #1
     and  w3, w3, #0xfffffffe
     add  w3, w3, #4
-    add  x3, x9, x3                    // x3 = &entry.id_utf16[0]
-    add  x6, x13, #15                  // x6 = id_str data ([+0x0f])
+    add  x3, x9, x3
+    add  x6, x13, #15
     mov  w7, #0
 .Lcmp_id:
     ldrh w16, [x3, x7, lsl #1]
-    cbnz w4, .Lcmp_id_u16
+    tbnz w4, #0, .Lcmp_id_u16
     ldrb w10, [x6, x7]
     b    .Lcmp_id_check
 .Lcmp_id_u16:
@@ -153,18 +172,45 @@ shortcut_nomask_gate:
     cmp  w7, w5
     b.lt .Lcmp_id
 
-    // Exact (packageName, shortcutId) match -> record hit and skip applyStyle!
+    // Exact (packageName, shortcutId) match -> dispatch by mode (w4 >> 2).
+    lsr  w5, w4, #2
     adrp x9, shortcut_nomask_hit
     add  x9, x9, :lo12:shortcut_nomask_hit
-    mov  w16, #1
-    stlr w16, [x9]
+    stlr w5, [x9]
+    cmp  w5, #2
+    b.eq .Lforce_style
+    b    .Lskip_style
 
-.Lskip_style:
-    br   x17
+.Lskip_all_hit:
+    adrp x9, shortcut_nomask_hit
+    add  x9, x9, :lo12:shortcut_nomask_hit
+    mov  w16, #3
+    stlr w16, [x9]
+    b    .Lskip_style
+
+.Lforce_style:
+    // Force `skipApplyStyle = false` (`x2 = x22 + 0x30`, `x4 = model`) and jump to `call_decode`.
+    adrp  x0, shortcut_nomask_model_off
+    add   x0, x0, :lo12:shortcut_nomask_model_off
+    ldrsw x16, [x0]
+    ldr   x4, [x29, x16]
+    add   x2, x22, #0x30
+    adrp  x16, shortcut_nomask_force_delta
+    add   x16, x16, :lo12:shortcut_nomask_force_delta
+    ldrsw x16, [x16]
+    add   x16, x17, x16
+    br    x16
 
 .Ladvance:
     mov  x9, x2
     b    .Lnext_entry
+
+.Lorig_exit:
+    cbnz w4, .Lskip_style
+    b    .Lstock
+
+.Lorig_packed:
+    tbnz w4, #1, .Lskip_style
 
 .Lstock:
     adrp  x16, shortcut_nomask_stock_delta
@@ -172,5 +218,8 @@ shortcut_nomask_gate:
     ldrsw x16, [x16]
     add   x16, x17, x16
     br    x16
+
+.Lskip_style:
+    br   x17
 .size shortcut_nomask_gate, .-shortcut_nomask_gate
 .section .note.GNU-stack,"",%progbits

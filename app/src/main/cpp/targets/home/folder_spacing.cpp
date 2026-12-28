@@ -5,6 +5,9 @@
 #include "home_full_glass.h"
 #include "home_native_dock.h"
 #include "shortcut_nomask_resolver.h"
+#include "shortcut_icon_resolver.h"
+#include "app_nomask_resolver.h"
+#include "night_icon_resolver.h"
 #include "widgets/dart_profiles.h"
 #include "widgets/widget_capabilities.h"
 #include "nativehook/memory_io.h"
@@ -16,8 +19,10 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -26,6 +31,7 @@
 #include <string>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include <vector>
 
@@ -81,13 +87,80 @@ void shortcut_nomask_gate();
 [[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_nomask_pkg_off{0};
 [[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_nomask_id_off{0};
 [[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_nomask_stock_delta{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_nomask_force_delta{0};
 [[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> shortcut_nomask_active_slot{0};
 [[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> shortcut_nomask_hit{0};
 [[gnu::visibility("hidden")]] alignas(8) uint8_t shortcut_nomask_buf[2][shortcut_nomask::kTableCapacity]{};
+void shortcut_icon_sc_gate();
+void shortcut_icon_bytes_gate();
+void shortcut_icon_uri_gate();
+void shortcut_icon_persist_gate();
+void shortcut_icon_refresh_gate();
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_icon_pkg_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_icon_id_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_icon_comp_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> shortcut_icon_late_sentinel_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_icon_sc_model_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_icon_sc_this_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_icon_bytes_model_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_icon_bytes_this_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_icon_uri_model_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_icon_uri_this_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_icon_func_id_sc{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_icon_func_id_bytes{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_icon_func_id_uri{0};
+[[gnu::visibility("hidden")]] alignas(8) std::atomic<uintptr_t> shortcut_icon_sc_target{0};
+[[gnu::visibility("hidden")]] alignas(8) std::atomic<uintptr_t> shortcut_icon_bytes_target{0};
+[[gnu::visibility("hidden")]] alignas(8) std::atomic<uintptr_t> shortcut_icon_uri_target{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_icon_persist_skip_delta{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> shortcut_icon_ctrl_model_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> shortcut_icon_model_cid{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> shortcut_icon_ctrl_cids[4]{};
+[[gnu::visibility("hidden")]] alignas(8) std::atomic<uintptr_t> shortcut_icon_set_sc_fn{0};
+[[gnu::visibility("hidden")]] alignas(8) std::atomic<uintptr_t> shortcut_icon_notify_fn{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> shortcut_icon_thr_globals_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> shortcut_icon_night_global_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> shortcut_icon_active_slot{0};
+[[gnu::visibility("hidden")]] alignas(8) shortcut_icon::PendingHandoffSlot shortcut_icon_pending[shortcut_icon::kPendingSlots]{};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> shortcut_icon_hit{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> shortcut_icon_refresh_hit{0};
+[[gnu::visibility("hidden")]] alignas(8) uint8_t shortcut_icon_buf[shortcut_icon::kRingSlots][shortcut_icon::kTableCapacity]{};
+void theme_stylize_gate();
+void composer_nomask_gate();
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> app_nomask_theme_ctx_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> app_nomask_theme_pkg_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> app_nomask_theme_act_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> app_nomask_theme_apply_delta{0};
+[[gnu::visibility("hidden")]] alignas(8) std::atomic<uintptr_t> app_nomask_return_async{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> app_nomask_comp_img_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> app_nomask_comp_pkg_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> app_nomask_comp_act_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> app_nomask_comp_themed_delta{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> app_nomask_active_slot{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> app_nomask_hit{0};
+[[gnu::visibility("hidden")]] alignas(8) uint8_t app_nomask_buf[2][app_nomask::kTableCapacity]{};
+void night_icon_prefix_gate();
+void night_icon_apply_epilogue_gate();
+void night_refresh_collect_gate();
+void night_refresh_v1_gate();
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> night_icon_enabled{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> night_icon_wrapped_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> night_icon_thr_globals_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> night_icon_global_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> night_icon_prefix_day_delta{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> night_icon_empty_pool_off{0};
+[[gnu::visibility("hidden")]] alignas(8) std::atomic<uintptr_t> night_icon_refresh_fn{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> night_icon_collect_match_delta{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> night_icon_collect_skip_delta{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> night_icon_v1_pkg_off{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> night_icon_v1_skip_delta{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<uint32_t> night_icon_hit{0};
 }
 static_assert(sizeof(folder_spacing_value) == sizeof(int32_t));
 static_assert(std::atomic<int32_t>::is_always_lock_free);
 static_assert(shortcut_nomask::kTableCapacity == (size_t{1} << 14));
+static_assert(shortcut_icon::kTableCapacity == (size_t{1} << 17));
+static_assert(app_nomask::kTableCapacity == (size_t{1} << 17));
 
 namespace {
 constexpr char kTag[] = "HyperChangerFolder";
@@ -131,64 +204,396 @@ std::vector<NativeGate> menu_scene_gates, menu_surface_gates;
 std::vector<NativeGate> menu_color_gates;
 std::vector<NativeGate> shortcut_nomask_gates;
 std::vector<nhk::CodeSource> shortcut_nomask_missed_sources;
+std::vector<NativeGate> shortcut_icon_sc_gates;
+std::vector<NativeGate> shortcut_icon_bytes_gates;
+std::vector<NativeGate> shortcut_icon_uri_gates;
+std::vector<NativeGate> shortcut_icon_persist_gates;
+std::vector<NativeGate> shortcut_icon_refresh_gates;
+std::vector<nhk::CodeSource> shortcut_icon_missed_sources;
+std::vector<NativeGate> app_nomask_theme_gates;
+std::vector<NativeGate> app_nomask_comp_gates;
+std::vector<nhk::CodeSource> app_nomask_missed_sources;
+std::vector<NativeGate> night_icon_prefix_gates;
+std::vector<NativeGate> night_icon_apply_gates;
+std::vector<NativeGate> night_icon_collect_gates;
+std::vector<NativeGate> night_icon_v1_gates;
+std::vector<nhk::CodeSource> night_icon_missed_sources;
 
-struct ShortcutNoMaskFileState {
+struct ConfigFileMeta {
     bool exists = false;
     uint64_t inode = 0;
     int64_t mtime_sec = 0;
     int64_t mtime_nsec = 0;
     int64_t size = 0;
-    size_t count = 0;
-    uint32_t last_slot = 0;
 };
-ShortcutNoMaskFileState shortcut_nomask_file_state{};
 
-bool sync_shortcut_nomask_config() {
-    static const std::string path = "/data/user/" + std::to_string(getuid() / 100000)
-        + "/com.miui.home/files/hyperchanger-shortcut-nomask";
-    struct stat st{};
-    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
-        if (shortcut_nomask_file_state.exists || shortcut_nomask_file_state.count != 0) {
-            shortcut_nomask_active_slot.store(0, std::memory_order_release);
-            const uint32_t preserved_slot = shortcut_nomask_file_state.last_slot;
-            shortcut_nomask_file_state = {};
-            shortcut_nomask_file_state.last_slot = preserved_slot;
-            __android_log_print(ANDROID_LOG_INFO, kTag, "Shortcut no-mask list cleared");
+enum class FileReadStatus {
+    MissingOrEmpty,
+    UnchangedOrTransientError,
+    Loaded,
+};
+
+// Opens, fstats, and reads a config file off a single file descriptor so stat-to-open TOCTOU
+// and transient I/O errors can never poison cached metadata or wipe an active config.
+FileReadStatus read_config_file_if_changed(
+    const std::string &path,
+    size_t max_bytes,
+    const char *label,
+    ConfigFileMeta &meta,
+    std::string &out_content) {
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == ENOENT || errno == ENOTDIR) {
+            return FileReadStatus::MissingOrEmpty;
         }
-        return false;
+        return FileReadStatus::UnchangedOrTransientError;
+    }
+    struct stat st{};
+    if (fstat(fd, &st) != 0) {
+        close(fd);
+        return FileReadStatus::UnchangedOrTransientError;
+    }
+    if (!S_ISREG(st.st_mode) || st.st_size <= 0) {
+        close(fd);
+        return FileReadStatus::MissingOrEmpty;
     }
     const uint64_t inode = static_cast<uint64_t>(st.st_ino);
     const int64_t sec = static_cast<int64_t>(st.st_mtim.tv_sec);
     const int64_t nsec = static_cast<int64_t>(st.st_mtim.tv_nsec);
     const int64_t sz = static_cast<int64_t>(st.st_size);
-    if (shortcut_nomask_file_state.exists &&
-        shortcut_nomask_file_state.inode == inode &&
-        shortcut_nomask_file_state.mtime_sec == sec &&
-        shortcut_nomask_file_state.mtime_nsec == nsec &&
-        shortcut_nomask_file_state.size == sz) {
-        return shortcut_nomask_file_state.count > 0;
+    if (meta.exists &&
+        meta.inode == inode &&
+        meta.mtime_sec == sec &&
+        meta.mtime_nsec == nsec &&
+        meta.size == sz) {
+        close(fd);
+        return FileReadStatus::UnchangedOrTransientError;
+    }
+    if (static_cast<uint64_t>(sz) > max_bytes) {
+        close(fd);
+        __android_log_print(ANDROID_LOG_WARN, kTag,
+            "%s exceeds %zu bytes (%lld bytes), ignoring",
+            label, max_bytes, static_cast<long long>(sz));
+        out_content.clear();
+        meta = {true, inode, sec, nsec, sz};
+        return FileReadStatus::Loaded;
     }
 
-    std::string content;
-    if (sz <= 65536) {
-        std::ifstream file(path, std::ios::binary);
-        if (file) {
-            content.resize(static_cast<size_t>(sz));
-            file.read(content.data(), static_cast<std::streamsize>(content.size()));
-            content.resize(static_cast<size_t>(file.gcount()));
+    out_content.clear();
+    out_content.reserve(static_cast<size_t>(sz));
+    char chunk[4096];
+    while (out_content.size() < max_bytes) {
+        const size_t want = std::min(sizeof(chunk), max_bytes - out_content.size());
+        const ssize_t n = read(fd, chunk, want);
+        if (n > 0) {
+            out_content.append(chunk, static_cast<size_t>(n));
+        } else if (n == 0) {
+            break;
+        } else if (errno == EINTR) {
+            continue;
+        } else {
+            close(fd);
+            out_content.clear();
+            return FileReadStatus::UnchangedOrTransientError;
         }
-    } else {
-        __android_log_print(ANDROID_LOG_WARN, kTag,
-            "Shortcut no-mask list exceeds 64 KiB (%lld bytes), ignoring",
-            static_cast<long long>(sz));
     }
+    close(fd);
+    meta = {true, inode, sec, nsec, sz};
+    return FileReadStatus::Loaded;
+}
+
+struct AppNoMaskFileState {
+    ConfigFileMeta meta{};
+    uint32_t mode = app_nomask::kModeDisabled;
+    size_t count = 0;
+    uint32_t last_slot = 0;
+};
+AppNoMaskFileState app_nomask_file_state{};
+
+uint32_t sync_app_nomask_config() {
+    static const std::string path = "/data/user/" + std::to_string(getuid() / 100000)
+        + "/com.miui.home/files/hyperchanger-app-nomask";
+    std::string content;
+    const auto status = read_config_file_if_changed(
+        path, 262144U, "App mask mode list", app_nomask_file_state.meta, content);
+    if (status == FileReadStatus::MissingOrEmpty) {
+        if (app_nomask_file_state.meta.exists || app_nomask_file_state.mode != app_nomask::kModeDisabled) {
+            app_nomask_active_slot.store(0, std::memory_order_release);
+            const uint32_t preserved_slot = app_nomask_file_state.last_slot;
+            app_nomask_file_state = {};
+            app_nomask_file_state.last_slot = preserved_slot;
+            __android_log_print(ANDROID_LOG_INFO, kTag, "App mask mode list cleared");
+        }
+        return app_nomask::kModeDisabled;
+    }
+    if (status == FileReadStatus::UnchangedOrTransientError) {
+        return app_nomask_file_state.mode;
+    }
+
+    const uint32_t next_idx = (app_nomask_file_state.last_slot & 1U) ^ 1U;
+    const auto encoded = app_nomask::encode_table(
+        content, app_nomask_buf[next_idx], app_nomask::kTableCapacity);
+    const bool has_rule = encoded.mode == app_nomask::kModeSkipAll
+        || (encoded.mode != app_nomask::kModeDisabled && encoded.count > 0);
+    const uint32_t slot_word = has_rule ? ((encoded.mode << 1) | next_idx) : 0U;
+    app_nomask_active_slot.store(slot_word, std::memory_order_release);
+    app_nomask_file_state.mode = encoded.mode;
+    app_nomask_file_state.count = encoded.count;
+    app_nomask_file_state.last_slot = next_idx;
+    if (encoded.truncated) {
+        __android_log_print(ANDROID_LOG_WARN, kTag,
+            "App mask mode table truncated: loaded=%zu skipped=%zu (capacity=%zu)",
+            encoded.count, encoded.skipped, app_nomask::kTableCapacity);
+    }
+    __android_log_print(ANDROID_LOG_INFO, kTag,
+        "App mask mode list loaded: mode=%u entries=%zu", encoded.mode, encoded.count);
+    return encoded.mode;
+}
+
+struct ShortcutNoMaskFileState {
+    ConfigFileMeta meta{};
+    uint32_t mode = shortcut_nomask::kModeDisabled;
+    size_t count = 0;
+    uint32_t last_slot = 0;
+};
+ShortcutNoMaskFileState shortcut_nomask_file_state{};
+
+uint32_t sync_shortcut_nomask_config() {
+    static const std::string path = "/data/user/" + std::to_string(getuid() / 100000)
+        + "/com.miui.home/files/hyperchanger-shortcut-nomask";
+    std::string content;
+    const auto status = read_config_file_if_changed(
+        path, 65536U, "Shortcut mask mode list", shortcut_nomask_file_state.meta, content);
+    if (status == FileReadStatus::MissingOrEmpty) {
+        if (shortcut_nomask_file_state.meta.exists || shortcut_nomask_file_state.mode != shortcut_nomask::kModeDisabled) {
+            shortcut_nomask_active_slot.store(0, std::memory_order_release);
+            const uint32_t preserved_slot = shortcut_nomask_file_state.last_slot;
+            shortcut_nomask_file_state = {};
+            shortcut_nomask_file_state.last_slot = preserved_slot;
+            __android_log_print(ANDROID_LOG_INFO, kTag, "Shortcut mask mode list cleared");
+        }
+        return shortcut_nomask::kModeDisabled;
+    }
+    if (status == FileReadStatus::UnchangedOrTransientError) {
+        return shortcut_nomask_file_state.mode;
+    }
+
     const uint32_t next_idx = (shortcut_nomask_file_state.last_slot & 1U) ^ 1U;
-    const size_t count = shortcut_nomask::encode_table(
+    const auto encoded = shortcut_nomask::encode_table(
         content, shortcut_nomask_buf[next_idx], shortcut_nomask::kTableCapacity);
-    shortcut_nomask_active_slot.store(count > 0 ? (2U | next_idx) : 0U, std::memory_order_release);
-    shortcut_nomask_file_state = {true, inode, sec, nsec, sz, count, next_idx};
-    __android_log_print(ANDROID_LOG_INFO, kTag, "Shortcut no-mask list loaded: %zu entries", count);
-    return count > 0;
+    const bool has_rule = encoded.mode == shortcut_nomask::kModeSkipAll
+        || (encoded.mode != shortcut_nomask::kModeDisabled && encoded.count > 0);
+    const uint32_t slot_word = has_rule ? ((encoded.mode << 1) | next_idx) : 0U;
+    shortcut_nomask_active_slot.store(slot_word, std::memory_order_release);
+    shortcut_nomask_file_state.mode = encoded.mode;
+    shortcut_nomask_file_state.count = encoded.count;
+    shortcut_nomask_file_state.last_slot = next_idx;
+    if (encoded.truncated) {
+        __android_log_print(ANDROID_LOG_WARN, kTag,
+            "Shortcut mask mode table truncated: loaded=%zu skipped=%zu (capacity=%zu)",
+            encoded.count, encoded.skipped, shortcut_nomask::kTableCapacity);
+    }
+    __android_log_print(ANDROID_LOG_INFO, kTag,
+        "Shortcut mask mode list loaded: mode=%u entries=%zu",
+        encoded.mode, encoded.count);
+    return encoded.mode;
+}
+
+const std::string &shortcut_icons_dir_prefix() {
+    static const std::string dir_prefix = "/data/user/" + std::to_string(getuid() / 100000)
+        + "/com.miui.home/files/hyperchanger-shortcuts/";
+    return dir_prefix;
+}
+
+struct ShortcutIconFileState {
+    ConfigFileMeta meta{};
+    size_t count = 0;
+    size_t night_count = 0;
+    uint32_t last_slot = 0;
+};
+ShortcutIconFileState shortcut_icon_file_state{};
+
+bool sync_shortcut_icon_config() {
+    static const std::string path = shortcut_icons_dir_prefix() + "index.tsv";
+    std::string content;
+    const auto status = read_config_file_if_changed(
+        path, 131072U, "Shortcut icon index", shortcut_icon_file_state.meta, content);
+    if (status == FileReadStatus::MissingOrEmpty) {
+        if (shortcut_icon_file_state.meta.exists || shortcut_icon_file_state.count != 0) {
+            shortcut_icon_active_slot.store(0, std::memory_order_release);
+            for (auto &slot : shortcut_icon_pending) {
+                __atomic_store_n(&slot.path, nullptr, __ATOMIC_RELEASE);
+            }
+            const uint32_t preserved_slot = shortcut_icon_file_state.last_slot;
+            shortcut_icon_file_state = {};
+            shortcut_icon_file_state.last_slot = preserved_slot;
+            __android_log_print(ANDROID_LOG_INFO, kTag, "Shortcut icon index cleared");
+        }
+        return false;
+    }
+    if (status == FileReadStatus::UnchangedOrTransientError) {
+        return shortcut_icon_file_state.count > 0;
+    }
+
+    const uint32_t next_idx = (shortcut_icon_file_state.last_slot + 1U) & (shortcut_icon::kRingSlots - 1U);
+    const auto encoded = shortcut_icon::encode_table(
+        content, shortcut_icon_buf[next_idx], shortcut_icon::kTableCapacity);
+    const uint32_t slot_word = encoded.count > 0 ? (4U | next_idx) : 0U;
+    shortcut_icon_active_slot.store(slot_word, std::memory_order_release);
+    shortcut_icon_file_state.count = encoded.count;
+    shortcut_icon_file_state.night_count = encoded.night_count;
+    shortcut_icon_file_state.last_slot = next_idx;
+    if (encoded.truncated) {
+        __android_log_print(ANDROID_LOG_WARN, kTag,
+            "Shortcut icon table truncated: loaded=%zu skipped=%zu (capacity=%zu)",
+            encoded.count, encoded.skipped, shortcut_icon::kTableCapacity);
+    }
+    __android_log_print(ANDROID_LOG_INFO, kTag,
+        "Shortcut icon index loaded: entries=%zu night=%zu",
+        encoded.count, encoded.night_count);
+    return encoded.count > 0;
+}
+
+using FrbDispatcherFn = void (*)(int32_t, int64_t, uint8_t *, int32_t, int32_t);
+using FrbFreeVecFn = void (*)(uint8_t *, int32_t);
+using DartPostCObjectFn = bool (*)(int64_t, const void *);
+
+struct DartCObjectTypedData {
+    int32_t type;           // 7 = Dart_CObject_kTypedData
+    int32_t pad0;
+    int32_t td_type;        // 2 = Dart_TypedData_kUint8
+    int32_t pad1;
+    intptr_t length;
+    const uint8_t *values;
+    uint64_t pad2[2];
+};
+static_assert(sizeof(DartCObjectTypedData) == 48);
+
+std::atomic<FrbDispatcherFn> g_orig_frb_dispatcher{nullptr};
+std::atomic<FrbFreeVecFn> g_frb_free_vec{nullptr};
+std::atomic<std::atomic<void *> *> g_dart_post_slot{nullptr};
+std::atomic<bool> g_frb_hook_installed{false};
+std::atomic<bool> g_frb_hook_failed{false};
+uint64_t g_frb_first_miss_ms = 0;
+uint64_t g_frb_last_probe_ms = 0;
+std::map<std::string, std::optional<std::pair<uint64_t, uint64_t>>> launcher_zip_cache;
+
+uint64_t monotonic_ms() {
+    struct timespec ts{};
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return static_cast<uint64_t>(ts.tv_sec) * 1000ULL + static_cast<uint64_t>(ts.tv_nsec) / 1000000ULL;
+}
+
+void hooked_frb_pde_ffi_dispatcher_primary(
+    int32_t func_id,
+    int64_t port,
+    uint8_t *ptr,
+    int32_t rust_vec_len,
+    int32_t data_len) {
+    uint64_t cur_tid = 0;
+    asm volatile("mrs %0, tpidr_el0" : "=r"(cur_tid));
+    const size_t pending_idx = ((cur_tid >> 14) ^ (cur_tid >> 17) ^ (cur_tid >> 20))
+        & (shortcut_icon::kPendingSlots - 1U);
+    auto &pending_slot = shortcut_icon_pending[pending_idx];
+    const char *pending = __atomic_load_n(&pending_slot.path, __ATOMIC_ACQUIRE);
+    if (__builtin_expect(pending != nullptr, 0)) {
+        if (cur_tid == __atomic_load_n(&pending_slot.tid, __ATOMIC_RELAXED) &&
+            func_id == __atomic_load_n(&pending_slot.func_id, __ATOMIC_RELAXED)) {
+            const auto buf_begin = reinterpret_cast<uintptr_t>(&shortcut_icon_buf[0][0]);
+            const auto buf_end = reinterpret_cast<uintptr_t>(&shortcut_icon_buf[shortcut_icon::kRingSlots][0]);
+            const auto p_addr = reinterpret_cast<uintptr_t>(pending);
+
+            char rel_name[129];
+            size_t rel_len = 0;
+            if (p_addr >= buf_begin && p_addr < buf_end) {
+                const size_t slot_idx = (p_addr - buf_begin) / shortcut_icon::kTableCapacity;
+                const uintptr_t slot_end = buf_begin + (slot_idx + 1U) * shortcut_icon::kTableCapacity;
+                const size_t max_scan = std::min<size_t>(128U, static_cast<size_t>(slot_end - p_addr));
+                while (rel_len < max_scan && pending[rel_len] != '\0') {
+                    rel_name[rel_len] = pending[rel_len];
+                    ++rel_len;
+                }
+            }
+            rel_name[rel_len] = '\0';
+            const char *expected = pending;
+            __atomic_compare_exchange_n(
+                &pending_slot.path, &expected, nullptr, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+
+            const std::string_view rel_view(rel_name, rel_len);
+            const std::string &prefix = shortcut_icons_dir_prefix();
+            if (shortcut_icon::is_safe_png_basename(rel_view) && prefix.size() + rel_len <= 511U) {
+                char local_path[512];
+                std::memcpy(local_path, prefix.data(), prefix.size());
+                std::memcpy(local_path + prefix.size(), rel_name, rel_len);
+                const size_t path_len = prefix.size() + rel_len;
+                local_path[path_len] = '\0';
+
+                auto *slot = g_dart_post_slot.load(std::memory_order_acquire);
+                auto post_fn = slot != nullptr
+                    ? reinterpret_cast<DartPostCObjectFn>(slot->load(std::memory_order_acquire))
+                    : nullptr;
+                if (post_fn != nullptr && access(local_path, R_OK) == 0) {
+                    uint8_t sse_buf[9 + 512];
+                    sse_buf[0] = 0x00; // SimpleDecoder::ACTION_SUCCESS
+                    const uint32_t variant_file = 1U; // UriDrawable.File(String path)
+                    const uint32_t utf8_len = static_cast<uint32_t>(path_len);
+                    std::memcpy(sse_buf + 1, &variant_file, sizeof(variant_file));
+                    std::memcpy(sse_buf + 5, &utf8_len, sizeof(utf8_len));
+                    std::memcpy(sse_buf + 9, local_path, path_len);
+
+                    DartCObjectTypedData msg{};
+                    msg.type = 7;    // Dart_CObject_kTypedData
+                    msg.td_type = 2; // Dart_TypedData_kUint8
+                    msg.length = static_cast<intptr_t>(9U + path_len);
+                    msg.values = sse_buf;
+
+                    if (post_fn(port, &msg)) {
+                        if (ptr != nullptr && rust_vec_len > 0) {
+                            if (auto free_fn = g_frb_free_vec.load(std::memory_order_acquire)) {
+                                free_fn(ptr, rust_vec_len);
+                            }
+                        }
+                        shortcut_icon_hit.store(1U, std::memory_order_release);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    if (auto orig = g_orig_frb_dispatcher.load(std::memory_order_acquire)) {
+        orig(func_id, port, ptr, rust_vec_len, data_len);
+    }
+}
+
+struct NightIconFileState {
+    ConfigFileMeta meta{};
+    bool enabled = false;
+};
+NightIconFileState night_icon_file_state{};
+
+bool sync_night_icon_config() {
+    static const std::string path = "/data/user/" + std::to_string(getuid() / 100000)
+        + "/com.miui.home/files/hyperchanger-night-icons";
+    std::string content;
+    const auto status = read_config_file_if_changed(
+        path, 64U, "Night mode static icons config", night_icon_file_state.meta, content);
+    if (status == FileReadStatus::MissingOrEmpty) {
+        if (night_icon_file_state.meta.exists || night_icon_file_state.enabled) {
+            night_icon_enabled.store(0, std::memory_order_release);
+            night_icon_file_state = {};
+            __android_log_print(ANDROID_LOG_INFO, kTag, "Night mode static icons disabled");
+        }
+        return false;
+    }
+    if (status == FileReadStatus::UnchangedOrTransientError) {
+        return night_icon_file_state.enabled;
+    }
+    const bool enabled = !content.empty() && content[0] == '1';
+    night_icon_enabled.store(enabled ? 1U : 0U, std::memory_order_release);
+    night_icon_file_state.enabled = enabled;
+    __android_log_print(ANDROID_LOG_INFO, kTag,
+        "Night mode static icons config loaded: enabled=%d", enabled ? 1 : 0);
+    return enabled;
 }
 bool appearance_active() {
     if (shortcut_color_mode.load()) return true;
@@ -521,7 +926,11 @@ const AppearanceMap *appearance_map(const std::vector<nhk::ExecutableMapping> &m
         auto &code = buffers.emplace_back(bytes / 4);
         if (!nhk::safe_read(map.begin, std::as_writable_bytes(std::span(code)))) return nullptr;
         for (const auto *gates : {&menu_scene_gates, &menu_surface_gates, &menu_color_gates,
-                &shortcut_nomask_gates,
+                &shortcut_nomask_gates, &shortcut_icon_sc_gates, &shortcut_icon_bytes_gates,
+                &shortcut_icon_uri_gates, &shortcut_icon_persist_gates, &shortcut_icon_refresh_gates,
+                &app_nomask_theme_gates, &app_nomask_comp_gates,
+                &night_icon_prefix_gates, &night_icon_apply_gates,
+                &night_icon_collect_gates, &night_icon_v1_gates,
                 &icon_gates, &radius_gates, &recents_gates, &folder_edge_blur_gates,
                 &folder_fullscreen_blur_gates, &window_blur_gates, &native_gates, &widget_gates}) {
             for (const auto &gate : *gates) {
@@ -1081,7 +1490,10 @@ void update_effects(const std::vector<nhk::ExecutableMapping> &mappings,
     }
 }
 
-void update_shortcut_nomask(const std::vector<nhk::ExecutableMapping> &mappings, bool active) {
+void update_shortcut_nomask(const std::vector<nhk::ExecutableMapping> &mappings, uint32_t mode) {
+    const bool active = (mode == shortcut_nomask::kModeSkip
+        || mode == shortcut_nomask::kModeForce
+        || mode == shortcut_nomask::kModeSkipAll);
     for (auto &gate : shortcut_nomask_gates) {
         if (source_at(mappings, gate.address) == gate.source) {
             write_native_gate(gate, active);
@@ -1089,7 +1501,9 @@ void update_shortcut_nomask(const std::vector<nhk::ExecutableMapping> &mappings,
     }
     if (!active) return;
 
-    for (const auto &generation : nhk::runtime_generations(mappings)) {
+    const auto generations = nhk::runtime_generations(mappings);
+    if (generations.size() != 1) return;
+    for (const auto &generation : generations) {
         if (generation.empty()) continue;
         const bool already_installed = std::ranges::any_of(shortcut_nomask_gates, [&](const NativeGate &g) {
             return source_at(generation, g.address) == g.source;
@@ -1122,7 +1536,7 @@ void update_shortcut_nomask(const std::vector<nhk::ExecutableMapping> &mappings,
             if (read_ok && gen_tag && shortcut_nomask_missed_sources.size() < 16) {
                 shortcut_nomask_missed_sources.push_back(*gen_tag);
                 __android_log_print(ANDROID_LOG_WARN, kTag,
-                    "Shortcut no-mask gate: expected 1 site, found %zu", matches.size());
+                    "Shortcut mask gate: expected 1 site, found %zu", matches.size());
             }
             continue;
         }
@@ -1147,12 +1561,693 @@ void update_shortcut_nomask(const std::vector<nhk::ExecutableMapping> &mappings,
         shortcut_nomask_pkg_off.store(site.pkg_off, std::memory_order_release);
         shortcut_nomask_id_off.store(site.id_off, std::memory_order_release);
         shortcut_nomask_stock_delta.store(site.stock_delta, std::memory_order_release);
+        shortcut_nomask_force_delta.store(site.force_delta, std::memory_order_release);
         auto &gate = shortcut_nomask_gates.emplace_back(
             NativeGate{site.gate_addr, *source, site.orig_insn, *branch, 0, "shortcut_nomask"});
         if (write_native_gate(gate, true)) {
             __android_log_print(ANDROID_LOG_INFO, kTag,
-                "Shortcut no-mask gate installed at %p model_off=%d pkg_off=%d id_off=%d stock_delta=%d",
-                reinterpret_cast<void *>(site.gate_addr), site.model_off, site.pkg_off, site.id_off, site.stock_delta);
+                "Shortcut mask gate installed at %p model_off=%d pkg_off=%d id_off=%d stock_delta=%d force_delta=%d",
+                reinterpret_cast<void *>(site.gate_addr), site.model_off, site.pkg_off, site.id_off,
+                site.stock_delta, site.force_delta);
+        }
+    }
+}
+
+std::optional<shortcut_icon::DynamicSymbolView> find_launcher_elf_view() {
+    std::ifstream maps("/proc/self/maps");
+    const auto entries = nhk::parse_file_mappings(maps);
+    std::vector<nhk::ImageContainer> containers;
+    for (const auto &entry : entries) {
+        if (!entry.executable || entry.writable) continue;
+        const std::string path(nhk::strip_deleted(entry.path));
+        if (path.ends_with("/libapp_launcher.so")) {
+            containers.push_back({path, 0, UINT64_MAX});
+        } else if (path.ends_with(".apk")) {
+            auto cached = launcher_zip_cache.find(path);
+            if (cached == launcher_zip_cache.end()) {
+                cached = launcher_zip_cache.emplace(
+                    path, nhk::zip_stored_entry(path, "libapp_launcher.so")).first;
+            }
+            if (cached->second) {
+                const auto [start, size] = *cached->second;
+                const uint64_t view_begin = nhk::page_down(start);
+                const uint64_t view_end = nhk::page_up(start + size);
+                if (entry.file_offset >= view_begin && entry.file_offset < view_end) {
+                    containers.push_back({path, view_begin, view_end});
+                }
+            }
+        }
+    }
+    std::sort(containers.begin(), containers.end(), [](const auto &a, const auto &b) {
+        return a.path < b.path || (a.path == b.path && a.view_begin < b.view_begin);
+    });
+    containers.erase(std::unique(containers.begin(), containers.end(), [](const auto &a, const auto &b) {
+        return a.path == b.path && a.view_begin == b.view_begin && a.view_end == b.view_end;
+    }), containers.end());
+    if (containers.size() != 1) return {};
+
+    const auto &container = containers[0];
+    uintptr_t header_addr = 0;
+    for (const auto &entry : entries) {
+        if (entry.writable || nhk::strip_deleted(entry.path) != container.path) continue;
+        if (entry.file_offset == container.view_begin && (entry.end - entry.begin) >= 4096U) {
+            header_addr = entry.begin;
+            break;
+        }
+    }
+    if (header_addr == 0) return {};
+
+    std::array<std::byte, 4096> head{};
+    if (!nhk::safe_read(header_addr, head)) return {};
+    const auto segments = nhk::elf::parse_program_segments(head, /*require_arm64_dyn=*/true);
+    if (!segments) return {};
+    const auto view = nhk::image_view_from_segments_in_window(
+        entries, container.path, *segments, container.view_begin, container.view_end);
+    if (!view || view->load_base == 0) return {};
+
+    return shortcut_icon::parse_dynamic_symbol_view(
+        static_cast<uintptr_t>(view->load_base),
+        *segments,
+        [](uintptr_t addr, std::span<std::byte> out) { return nhk::safe_read(addr, out); });
+}
+
+bool ensure_shortcut_frb_hook(bool force_probe = false) {
+    if (g_frb_hook_installed.load(std::memory_order_acquire)) return true;
+    if (g_frb_hook_failed.load(std::memory_order_acquire)) return false;
+
+    // Throttle /proc/self/maps probes to at most once every 250 ms over a 20 s cold-start
+    // window while Flutter lazily dlopens libapp_launcher.so; `force_probe` bypasses the
+    // throttle when triggered directly by a library load callback.
+    const uint64_t now_ms = monotonic_ms();
+    if (!force_probe && g_frb_last_probe_ms != 0 && now_ms >= g_frb_last_probe_ms
+        && (now_ms - g_frb_last_probe_ms) < 250ULL) {
+        return false;
+    }
+    g_frb_last_probe_ms = now_ms;
+
+    // Resolve libapp_launcher.so purely via /proc/self/maps + ELF64 PT_DYNAMIC so we never call
+    // dlopen/dlsym/dl_iterate_phdr while holding observer_mutex (avoiding Bionic g_dl_mutex
+    // AB-BA deadlocks during launcher startup).
+    const auto sym_view = find_launcher_elf_view();
+    if (!sym_view) {
+        if (g_frb_first_miss_ms == 0) {
+            g_frb_first_miss_ms = now_ms;
+        } else if (now_ms >= g_frb_first_miss_ms && (now_ms - g_frb_first_miss_ms) >= 20000ULL) {
+            g_frb_hook_failed.store(true, std::memory_order_release);
+            __android_log_print(ANDROID_LOG_WARN, kTag,
+                "Shortcut FRB: libapp_launcher.so not mapped after 20s, disabling shortcut icon hook");
+        }
+        return false; // Retry on next throttled observer pass once libapp_launcher.so is mapped.
+    }
+
+    const auto read_fn = [](uintptr_t addr, std::span<std::byte> out) {
+        return nhk::safe_read(addr, out);
+    };
+    const auto disp_addr_opt = shortcut_icon::find_dynamic_symbol(
+        *sym_view, "frb_pde_ffi_dispatcher_primary", read_fn);
+    const auto store_addr_opt = shortcut_icon::find_dynamic_symbol(
+        *sym_view, "store_dart_post_cobject", read_fn);
+    auto free_addr_opt = shortcut_icon::find_dynamic_symbol(
+        *sym_view, "frb_rust_vec_u8_free", read_fn);
+    if (!free_addr_opt) {
+        free_addr_opt = shortcut_icon::find_dynamic_symbol(
+            *sym_view, "frb_free_wire_sync_rust2dart_sse", read_fn);
+    }
+    if (!disp_addr_opt || !store_addr_opt) {
+        g_frb_hook_failed.store(true, std::memory_order_release);
+        __android_log_print(ANDROID_LOG_WARN, kTag,
+            "Shortcut FRB symbols missing in libapp_launcher.so (disp=%d store=%d)",
+            disp_addr_opt.has_value() ? 1 : 0, store_addr_opt.has_value() ? 1 : 0);
+        return false;
+    }
+
+    uint32_t store_insns[5]{};
+    const uintptr_t store_addr = *store_addr_opt;
+    if (!nhk::safe_read(store_addr, std::as_writable_bytes(std::span(store_insns)))) {
+        g_frb_hook_failed.store(true, std::memory_order_release);
+        return false;
+    }
+    const auto post_slot_addr = shortcut_icon::decode_dart_post_cobject_slot(store_addr, store_insns);
+    if (!post_slot_addr
+        || !sym_view->addr_in_segment(
+            *post_slot_addr, sizeof(void *), nhk::elf::kFlagRead | nhk::elf::kFlagWrite)) {
+        g_frb_hook_failed.store(true, std::memory_order_release);
+        __android_log_print(ANDROID_LOG_WARN, kTag,
+            "Shortcut FRB: unexpected store_dart_post_cobject sequence (%08x %08x %08x %08x)",
+            store_insns[0], store_insns[1], store_insns[2], store_insns[3]);
+        return false;
+    }
+
+    uint32_t disp_insns[2]{};
+    const uintptr_t disp_entry = *disp_addr_opt;
+    if (!nhk::safe_read(disp_entry, std::as_writable_bytes(std::span(disp_insns)))) {
+        g_frb_hook_failed.store(true, std::memory_order_release);
+        return false;
+    }
+    // Support optional ARMv8.5 `bti c` (`0xd503245f`) preceding the 1-instruction tail jump.
+    const bool has_bti = (disp_insns[0] == 0xd503245fU);
+    const uintptr_t disp_addr = has_bti ? (disp_entry + 4U) : disp_entry;
+    const uint32_t first_insn = has_bti ? disp_insns[1] : disp_insns[0];
+
+    // Install a single 4-byte atomic B-island when `frb_pde_ffi_dispatcher_primary` is a
+    // 1-instruction tail-jump stub (adjacent to `frb_pde_ffi_dispatcher_sync` at +4 bytes).
+    const auto tail_target = shortcut_icon::decode_unconditional_branch_target(disp_addr, first_insn);
+    if (!tail_target
+        || !sym_view->addr_in_segment(
+            *tail_target, 4U, nhk::elf::kFlagRead | nhk::elf::kFlagExecute, nhk::elf::kFlagWrite)) {
+        g_frb_hook_failed.store(true, std::memory_order_release);
+        __android_log_print(ANDROID_LOG_WARN, kTag,
+            "Shortcut FRB: dispatcher at %p is not a 1-insn tail jump (insn=%08x)",
+            reinterpret_cast<void *>(disp_addr), first_insn);
+        return false;
+    }
+    if (has_bti) {
+        uint32_t target_first = 0;
+        const bool is_bti_pad = nhk::safe_read(
+                *tail_target, std::as_writable_bytes(std::span(&target_first, 1)))
+            && (target_first == 0xd503245fU     // bti c
+                || target_first == 0xd50324dfU  // bti jc
+                || target_first == 0xd503233fU  // paciasp
+                || target_first == 0xd503237fU); // pacibsp
+        if (!is_bti_pad) {
+            g_frb_hook_failed.store(true, std::memory_order_release);
+            __android_log_print(ANDROID_LOG_WARN, kTag,
+                "Shortcut FRB: BTI-enabled tail target %p lacks indirect-call landing pad (%08x)",
+                reinterpret_cast<void *>(*tail_target), target_first);
+            return false;
+        }
+    }
+
+    const auto branch = allocate_branch(
+        disp_addr, reinterpret_cast<uintptr_t>(&hooked_frb_pde_ffi_dispatcher_primary));
+    if (!branch) {
+        g_frb_hook_failed.store(true, std::memory_order_release);
+        return false;
+    }
+
+    uint32_t live_disp = 0;
+    if (!nhk::safe_read(disp_addr, std::as_writable_bytes(std::span(&live_disp, 1)))
+        || live_disp != first_insn) {
+        g_frb_hook_failed.store(true, std::memory_order_release);
+        return false;
+    }
+
+    g_frb_free_vec.store(
+        free_addr_opt ? reinterpret_cast<FrbFreeVecFn>(*free_addr_opt) : nullptr,
+        std::memory_order_release);
+    g_dart_post_slot.store(
+        reinterpret_cast<std::atomic<void *> *>(*post_slot_addr),
+        std::memory_order_release);
+    g_orig_frb_dispatcher.store(
+        reinterpret_cast<FrbDispatcherFn>(*tail_target),
+        std::memory_order_release);
+
+    const uintptr_t page = nhk::page_down(disp_addr);
+    const size_t page_size = nhk::host_page_size();
+    if (mprotect(reinterpret_cast<void *>(page), page_size, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+        g_frb_hook_failed.store(true, std::memory_order_release);
+        return false;
+    }
+    __atomic_store_n(reinterpret_cast<uint32_t *>(disp_addr), *branch, __ATOMIC_RELEASE);
+    __builtin___clear_cache(reinterpret_cast<char *>(disp_addr), reinterpret_cast<char *>(disp_addr + 4));
+    if (mprotect(reinterpret_cast<void *>(page), page_size, PROT_READ | PROT_EXEC) != 0) {
+        __android_log_print(ANDROID_LOG_ERROR, kTag,
+            "Shortcut FRB: failed to restore RX permissions on %p (errno=%d)",
+            reinterpret_cast<void *>(page), errno);
+    }
+    g_frb_hook_installed.store(true, std::memory_order_release);
+    __android_log_print(ANDROID_LOG_INFO, kTag,
+        "Shortcut FRB primary hook installed (lock-free ELF + 4-byte B-island) at %p -> orig=%p post_slot=%p",
+        reinterpret_cast<void *>(disp_addr), reinterpret_cast<void *>(*tail_target),
+        reinterpret_cast<void *>(*post_slot_addr));
+    return true;
+}
+
+void update_shortcut_icon(
+    const std::vector<nhk::ExecutableMapping> &mappings,
+    bool active,
+    bool force_frb_probe = false) {
+    for (auto *gates : {&shortcut_icon_sc_gates, &shortcut_icon_bytes_gates,
+            &shortcut_icon_uri_gates, &shortcut_icon_persist_gates, &shortcut_icon_refresh_gates}) {
+        for (auto &gate : *gates) {
+            if (source_at(mappings, gate.address) == gate.source) {
+                write_native_gate(gate, active);
+            }
+        }
+    }
+    if (!active || mappings.empty()) return;
+    if (!ensure_shortcut_frb_hook(force_frb_probe)) return;
+
+    const auto generations = nhk::runtime_generations(mappings);
+    if (generations.size() != 1) return;
+    for (const auto &generation : generations) {
+        if (generation.empty()) continue;
+        const bool already_installed = std::ranges::any_of(shortcut_icon_sc_gates, [&](const NativeGate &g) {
+            return source_at(generation, g.address) == g.source;
+        });
+        if (already_installed) continue;
+
+        const auto gen_tag = generation[0].source_at(generation[0].begin, sizeof(uint32_t));
+        if (gen_tag && std::ranges::find(shortcut_icon_missed_sources, *gen_tag) != shortcut_icon_missed_sources.end()) {
+            continue;
+        }
+
+        size_t total = 0;
+        for (const auto &mapping : generation) total += mapping.end - mapping.begin;
+        if (total > nhk::kMaxExecutableCodeBytes) continue;
+
+        bool read_ok = true;
+        std::optional<shortcut_icon::GateSites> resolved;
+        size_t resolved_count = 0;
+        for (const auto &mapping : generation) {
+            const size_t bytes = mapping.end - mapping.begin;
+            std::vector<uint32_t> code(bytes / sizeof(uint32_t));
+            if (!nhk::safe_read(mapping.begin, std::as_writable_bytes(std::span(code)))) {
+                read_ok = false;
+                resolved.reset();
+                resolved_count = 0;
+                break;
+            }
+            // Restore already-patched shortcut_nomask / night_icon words before scanning.
+            for (const auto *gates : {&shortcut_nomask_gates, &night_icon_prefix_gates,
+                    &night_icon_apply_gates, &night_icon_collect_gates, &night_icon_v1_gates}) {
+                for (const auto &gate : *gates) {
+                    if (mapping.source_at(gate.address, 4) != gate.source) continue;
+                    auto &word = code[(gate.address - mapping.begin) / 4];
+                    if (word == gate.replacement) word = gate.original;
+                }
+            }
+            if (auto r = shortcut_icon::resolve_sites(code, mapping.begin)) {
+                resolved = *r;
+                ++resolved_count;
+            }
+        }
+        if (resolved_count != 1 || !resolved) {
+            if (read_ok && gen_tag && shortcut_icon_missed_sources.size() < 16) {
+                shortcut_icon_missed_sources.push_back(*gen_tag);
+                __android_log_print(ANDROID_LOG_WARN, kTag,
+                    "Shortcut icon gates: expected 1 match, found %zu", resolved_count);
+            }
+            continue;
+        }
+        if (shortcut_icon_sc_gates.size() >= kMaxSlots
+            || shortcut_icon_bytes_gates.size() >= kMaxSlots
+            || shortcut_icon_uri_gates.size() >= kMaxSlots
+            || shortcut_icon_persist_gates.size() >= kMaxSlots) {
+            continue;
+        }
+
+        const auto &site = *resolved;
+        const auto fresh = inventory();
+        const auto sc_src = source_at(generation, site.sc_call_addr);
+        const auto bytes_src = source_at(generation, site.bytes_call_addr);
+        const auto uri_src = source_at(generation, site.uri_call_addr);
+        const auto persist_src = source_at(generation, site.persist_gate_addr);
+        if (!sc_src || !bytes_src || !uri_src || !persist_src
+            || source_at(fresh, site.sc_call_addr) != sc_src
+            || source_at(fresh, site.bytes_call_addr) != bytes_src
+            || source_at(fresh, site.uri_call_addr) != uri_src
+            || source_at(fresh, site.persist_gate_addr) != persist_src) {
+            continue;
+        }
+
+        uint32_t live_sc = 0, live_bytes = 0, live_uri = 0, live_persist = 0;
+        if (!nhk::safe_read(site.sc_call_addr, std::as_writable_bytes(std::span(&live_sc, 1)))
+            || live_sc != site.sc_call_orig_insn
+            || !nhk::safe_read(site.bytes_call_addr, std::as_writable_bytes(std::span(&live_bytes, 1)))
+            || live_bytes != site.bytes_call_orig_insn
+            || !nhk::safe_read(site.uri_call_addr, std::as_writable_bytes(std::span(&live_uri, 1)))
+            || live_uri != site.uri_call_orig_insn
+            || !nhk::safe_read(site.persist_gate_addr, std::as_writable_bytes(std::span(&live_persist, 1)))
+            || live_persist != site.persist_orig_insn) {
+            continue;
+        }
+
+        const auto sc_br = allocate_branch(
+            site.sc_call_addr, reinterpret_cast<uintptr_t>(shortcut_icon_sc_gate), site.sc_call_addr + 4);
+        const auto bytes_br = allocate_branch(
+            site.bytes_call_addr, reinterpret_cast<uintptr_t>(shortcut_icon_bytes_gate), site.bytes_call_addr + 4);
+        const auto uri_br = allocate_branch(
+            site.uri_call_addr, reinterpret_cast<uintptr_t>(shortcut_icon_uri_gate), site.uri_call_addr + 4);
+        const auto persist_br = allocate_branch(
+            site.persist_gate_addr, reinterpret_cast<uintptr_t>(shortcut_icon_persist_gate), site.persist_gate_addr + 4);
+        if (!sc_br || !bytes_br || !uri_br || !persist_br) continue;
+
+        const auto recheck = inventory();
+        if (source_at(recheck, site.sc_call_addr) != sc_src
+            || source_at(recheck, site.bytes_call_addr) != bytes_src
+            || source_at(recheck, site.uri_call_addr) != uri_src
+            || source_at(recheck, site.persist_gate_addr) != persist_src) {
+            continue;
+        }
+
+        for (auto &cid_slot : shortcut_icon_ctrl_cids) {
+            cid_slot.store(0, std::memory_order_release);
+        }
+        shortcut_icon_pkg_off.store(site.pkg_off, std::memory_order_release);
+        shortcut_icon_id_off.store(site.id_off, std::memory_order_release);
+        shortcut_icon_comp_off.store(site.comp_off, std::memory_order_release);
+        shortcut_icon_late_sentinel_off.store(site.late_sentinel_off, std::memory_order_release);
+        shortcut_icon_sc_model_off.store(site.sc_model_off, std::memory_order_release);
+        shortcut_icon_sc_this_off.store(site.sc_this_off, std::memory_order_release);
+        shortcut_icon_bytes_model_off.store(site.bytes_model_off, std::memory_order_release);
+        shortcut_icon_bytes_this_off.store(site.bytes_this_off, std::memory_order_release);
+        shortcut_icon_uri_model_off.store(site.uri_model_off, std::memory_order_release);
+        shortcut_icon_uri_this_off.store(site.uri_this_off, std::memory_order_release);
+        shortcut_icon_func_id_sc.store(site.func_id_sc, std::memory_order_release);
+        shortcut_icon_func_id_bytes.store(site.func_id_bytes, std::memory_order_release);
+        shortcut_icon_func_id_uri.store(site.func_id_uri, std::memory_order_release);
+        shortcut_icon_sc_target.store(site.sc_target_addr, std::memory_order_release);
+        shortcut_icon_bytes_target.store(site.bytes_target_addr, std::memory_order_release);
+        shortcut_icon_uri_target.store(site.uri_target_addr, std::memory_order_release);
+        shortcut_icon_persist_skip_delta.store(site.persist_skip_delta, std::memory_order_release);
+        shortcut_icon_thr_globals_off.store(site.thr_globals_off, std::memory_order_release);
+        shortcut_icon_night_global_off.store(site.night_global_off, std::memory_order_release);
+
+        auto &g_sc = shortcut_icon_sc_gates.emplace_back(
+            NativeGate{site.sc_call_addr, *sc_src, site.sc_call_orig_insn, *sc_br, 0, "shortcut_icon_sc"});
+        auto &g_bytes = shortcut_icon_bytes_gates.emplace_back(
+            NativeGate{site.bytes_call_addr, *bytes_src, site.bytes_call_orig_insn, *bytes_br, 0, "shortcut_icon_bytes"});
+        auto &g_uri = shortcut_icon_uri_gates.emplace_back(
+            NativeGate{site.uri_call_addr, *uri_src, site.uri_call_orig_insn, *uri_br, 0, "shortcut_icon_uri"});
+        auto &g_persist = shortcut_icon_persist_gates.emplace_back(
+            NativeGate{site.persist_gate_addr, *persist_src, site.persist_orig_insn, *persist_br, 0, "shortcut_icon_persist"});
+
+        const bool sc_ok = write_native_gate(g_sc, true);
+        const bool bytes_ok = write_native_gate(g_bytes, true);
+        const bool uri_ok = write_native_gate(g_uri, true);
+        const bool persist_ok = write_native_gate(g_persist, true);
+
+        bool refresh_ok = false;
+        if (site.has_live_refresh() && shortcut_icon_refresh_gates.size() < kMaxSlots) {
+            const auto inv = inventory();
+            const auto ref_src = source_at(generation, site.refresh_call_addr);
+            uint32_t live_ref = 0;
+            if (ref_src && source_at(inv, site.refresh_call_addr) == ref_src
+                && nhk::safe_read(site.refresh_call_addr, std::as_writable_bytes(std::span(&live_ref, 1)))
+                && live_ref == site.refresh_call_orig_insn) {
+                const auto ref_br = allocate_branch(
+                    site.refresh_call_addr,
+                    reinterpret_cast<uintptr_t>(shortcut_icon_refresh_gate),
+                    site.refresh_call_addr + 4);
+                if (ref_br && source_at(inventory(), site.refresh_call_addr) == ref_src) {
+                    shortcut_icon_ctrl_model_off.store(site.ctrl_model_off, std::memory_order_release);
+                    shortcut_icon_model_cid.store(site.shortcut_model_cid, std::memory_order_release);
+                    shortcut_icon_set_sc_fn.store(site.set_sc_fn_addr, std::memory_order_release);
+                    shortcut_icon_notify_fn.store(site.notify_fn_addr, std::memory_order_release);
+                    auto &g_ref = shortcut_icon_refresh_gates.emplace_back(
+                        NativeGate{site.refresh_call_addr, *ref_src, site.refresh_call_orig_insn, *ref_br, 0, "shortcut_icon_refresh"});
+                    refresh_ok = write_native_gate(g_ref, true);
+                }
+            }
+        }
+
+        if (sc_ok || bytes_ok || uri_ok) {
+            __android_log_print(ANDROID_LOG_INFO, kTag,
+                "Shortcut icon gates installed: sc=%d(fid=%d) bytes=%d(fid=%d) uri=%d(fid=%d) persist=%d refresh=%d(cid=0x%x)",
+                sc_ok ? 1 : 0, site.func_id_sc,
+                bytes_ok ? 1 : 0, site.func_id_bytes,
+                uri_ok ? 1 : 0, site.func_id_uri,
+                persist_ok ? 1 : 0, refresh_ok ? 1 : 0, site.shortcut_model_cid);
+        }
+    }
+}
+
+void update_app_nomask(const std::vector<nhk::ExecutableMapping> &mappings, uint32_t mode) {
+    const bool theme_active = (mode == app_nomask::kModeSkip
+        || mode == app_nomask::kModeForce
+        || mode == app_nomask::kModeSkipAll);
+    const bool comp_active = (mode == app_nomask::kModeSkip || mode == app_nomask::kModeSkipAll);
+    for (auto &gate : app_nomask_theme_gates) {
+        if (source_at(mappings, gate.address) == gate.source) {
+            write_native_gate(gate, theme_active);
+        }
+    }
+    for (auto &gate : app_nomask_comp_gates) {
+        if (source_at(mappings, gate.address) == gate.source) {
+            write_native_gate(gate, comp_active);
+        }
+    }
+    if (!theme_active) return;
+
+    const auto generations = nhk::runtime_generations(mappings);
+    if (generations.size() != 1) return;
+    for (const auto &generation : generations) {
+        if (generation.empty()) continue;
+        const bool already_installed = std::ranges::any_of(app_nomask_theme_gates, [&](const NativeGate &g) {
+            return source_at(generation, g.address) == g.source;
+        });
+        if (already_installed) continue;
+
+        const auto gen_tag = generation[0].source_at(generation[0].begin, sizeof(uint32_t));
+        if (gen_tag && std::ranges::find(app_nomask_missed_sources, *gen_tag) != app_nomask_missed_sources.end()) {
+            continue;
+        }
+
+        size_t total = 0;
+        for (const auto &mapping : generation) total += mapping.end - mapping.begin;
+        if (total > nhk::kMaxExecutableCodeBytes) continue;
+
+        bool read_ok = true;
+        std::vector<app_nomask::GateSites> matches;
+        for (const auto &mapping : generation) {
+            const size_t bytes = mapping.end - mapping.begin;
+            std::vector<uint32_t> code(bytes / sizeof(uint32_t));
+            if (!nhk::safe_read(mapping.begin, std::as_writable_bytes(std::span(code)))) {
+                read_ok = false;
+                matches.clear();
+                break;
+            }
+            app_nomask::scan_sites(code, mapping.begin, matches);
+            if (matches.size() > 1) break;
+        }
+        if (matches.size() != 1) {
+            if (read_ok && gen_tag && app_nomask_missed_sources.size() < 16) {
+                app_nomask_missed_sources.push_back(*gen_tag);
+                __android_log_print(ANDROID_LOG_WARN, kTag,
+                    "App mask gates: expected 1 site, found %zu", matches.size());
+            }
+            continue;
+        }
+        if (app_nomask_theme_gates.size() >= kMaxSlots || app_nomask_comp_gates.size() >= kMaxSlots) continue;
+
+        const auto &site = matches[0];
+        const auto fresh = inventory();
+        const auto theme_source = source_at(generation, site.theme_gate_addr);
+        const auto comp_source = source_at(generation, site.comp_gate_addr);
+        if (!theme_source || !comp_source
+            || source_at(fresh, site.theme_gate_addr) != theme_source
+            || source_at(fresh, site.comp_gate_addr) != comp_source) {
+            continue;
+        }
+
+        uint32_t live_theme = 0;
+        uint32_t live_comp = 0;
+        if (!nhk::safe_read(site.theme_gate_addr, std::as_writable_bytes(std::span(&live_theme, 1)))
+            || live_theme != site.theme_orig_insn
+            || !nhk::safe_read(site.comp_gate_addr, std::as_writable_bytes(std::span(&live_comp, 1)))
+            || live_comp != site.comp_orig_insn) {
+            continue;
+        }
+
+        const auto theme_branch = allocate_branch(
+            site.theme_gate_addr,
+            reinterpret_cast<uintptr_t>(theme_stylize_gate),
+            site.theme_gate_addr + 4);
+        const auto comp_branch = allocate_branch(
+            site.comp_gate_addr,
+            reinterpret_cast<uintptr_t>(composer_nomask_gate),
+            site.comp_gate_addr + 4);
+        if (!theme_branch || !comp_branch) continue;
+        const auto recheck = inventory();
+        if (source_at(recheck, site.theme_gate_addr) != theme_source
+            || source_at(recheck, site.comp_gate_addr) != comp_source) {
+            continue;
+        }
+
+        app_nomask_theme_ctx_off.store(site.theme_ctx_off, std::memory_order_release);
+        app_nomask_theme_pkg_off.store(site.theme_pkg_off, std::memory_order_release);
+        app_nomask_theme_act_off.store(site.theme_act_off, std::memory_order_release);
+        app_nomask_theme_apply_delta.store(site.theme_apply_delta, std::memory_order_release);
+        app_nomask_return_async.store(site.return_async_addr, std::memory_order_release);
+        app_nomask_comp_img_off.store(site.comp_img_off, std::memory_order_release);
+        app_nomask_comp_pkg_off.store(site.comp_pkg_off, std::memory_order_release);
+        app_nomask_comp_act_off.store(site.comp_act_off, std::memory_order_release);
+        app_nomask_comp_themed_delta.store(site.comp_themed_delta, std::memory_order_release);
+
+        auto &t_gate = app_nomask_theme_gates.emplace_back(
+            NativeGate{site.theme_gate_addr, *theme_source, site.theme_orig_insn, *theme_branch, 0, "app_mask_theme"});
+        auto &c_gate = app_nomask_comp_gates.emplace_back(
+            NativeGate{site.comp_gate_addr, *comp_source, site.comp_orig_insn, *comp_branch, 0, "app_mask_composer"});
+        const bool t_ok = write_native_gate(t_gate, theme_active);
+        const bool c_ok = write_native_gate(c_gate, comp_active);
+        if (t_ok || c_ok) {
+            __android_log_print(ANDROID_LOG_INFO, kTag,
+                "App mask gates installed: theme=%p(en=%d) comp=%p(en=%d) ret_async=%p",
+                reinterpret_cast<void *>(site.theme_gate_addr), theme_active ? 1 : 0,
+                reinterpret_cast<void *>(site.comp_gate_addr), comp_active ? 1 : 0,
+                reinterpret_cast<void *>(site.return_async_addr));
+        }
+    }
+}
+
+void update_night_icon(const std::vector<nhk::ExecutableMapping> &mappings, bool active) {
+    // Keep enable/disable ordering safe: enable collect & v1 before applyNightMode tail-call;
+    // disable applyNightMode tail-call before collect & v1.
+    if (!active) {
+        for (auto &gate : night_icon_apply_gates) {
+            if (source_at(mappings, gate.address) == gate.source) write_native_gate(gate, false);
+        }
+    }
+    for (auto &gate : night_icon_prefix_gates) {
+        if (source_at(mappings, gate.address) == gate.source) write_native_gate(gate, active);
+    }
+    for (auto &gate : night_icon_collect_gates) {
+        if (source_at(mappings, gate.address) == gate.source) write_native_gate(gate, active);
+    }
+    for (auto &gate : night_icon_v1_gates) {
+        if (source_at(mappings, gate.address) == gate.source) write_native_gate(gate, active);
+    }
+    if (active) {
+        for (auto &gate : night_icon_apply_gates) {
+            if (source_at(mappings, gate.address) == gate.source) write_native_gate(gate, true);
+        }
+    }
+    if (!active) return;
+
+    const auto generations = nhk::runtime_generations(mappings);
+    if (generations.size() != 1) return;
+    for (const auto &generation : generations) {
+        if (generation.empty()) continue;
+        const bool already_installed = std::ranges::any_of(night_icon_prefix_gates, [&](const NativeGate &g) {
+            return source_at(generation, g.address) == g.source;
+        });
+        if (already_installed) continue;
+
+        const auto gen_tag = generation[0].source_at(generation[0].begin, sizeof(uint32_t));
+        if (gen_tag && std::ranges::find(night_icon_missed_sources, *gen_tag) != night_icon_missed_sources.end()) {
+            continue;
+        }
+
+        size_t total = 0;
+        for (const auto &mapping : generation) total += mapping.end - mapping.begin;
+        if (total > nhk::kMaxExecutableCodeBytes) continue;
+
+        bool read_ok = true;
+        std::optional<night_icon::GateSites> resolved;
+        size_t resolved_count = 0;
+        for (const auto &mapping : generation) {
+            const size_t bytes = mapping.end - mapping.begin;
+            std::vector<uint32_t> code(bytes / sizeof(uint32_t));
+            if (!nhk::safe_read(mapping.begin, std::as_writable_bytes(std::span(code)))) {
+                read_ok = false;
+                resolved.reset();
+                resolved_count = 0;
+                break;
+            }
+            if (auto r = night_icon::resolve_sites(code, mapping.begin)) {
+                resolved = *r;
+                ++resolved_count;
+            }
+        }
+        if (resolved_count != 1 || !resolved) {
+            if (read_ok && gen_tag && night_icon_missed_sources.size() < 16) {
+                night_icon_missed_sources.push_back(*gen_tag);
+                __android_log_print(ANDROID_LOG_WARN, kTag,
+                    "Night mode icon gates: expected 1 match, found %zu", resolved_count);
+            }
+            continue;
+        }
+        if (night_icon_prefix_gates.size() >= kMaxSlots) continue;
+
+        const auto &site = *resolved;
+        const auto fresh = inventory();
+        const auto prefix_source = source_at(generation, site.prefix_gate_addr);
+        if (!prefix_source || source_at(fresh, site.prefix_gate_addr) != prefix_source) continue;
+
+        uint32_t live_prefix = 0;
+        if (!nhk::safe_read(site.prefix_gate_addr, std::as_writable_bytes(std::span(&live_prefix, 1)))
+            || live_prefix != site.prefix_orig_insn) {
+            continue;
+        }
+        const auto prefix_branch = allocate_branch(
+            site.prefix_gate_addr,
+            reinterpret_cast<uintptr_t>(night_icon_prefix_gate),
+            site.prefix_gate_addr + 4);
+        if (!prefix_branch || source_at(inventory(), site.prefix_gate_addr) != prefix_source) continue;
+
+        night_icon_wrapped_off.store(site.wrapped_off, std::memory_order_release);
+        night_icon_thr_globals_off.store(site.thr_globals_off, std::memory_order_release);
+        night_icon_global_off.store(site.night_global_off, std::memory_order_release);
+        night_icon_prefix_day_delta.store(site.prefix_day_delta, std::memory_order_release);
+
+        auto &p_gate = night_icon_prefix_gates.emplace_back(
+            NativeGate{site.prefix_gate_addr, *prefix_source, site.prefix_orig_insn, *prefix_branch, 0, "night_icon_prefix"});
+        const bool p_ok = write_native_gate(p_gate, true);
+
+        bool live_ok = false;
+        if (site.has_live_refresh()
+            && night_icon_apply_gates.size() < kMaxSlots
+            && night_icon_collect_gates.size() < kMaxSlots
+            && night_icon_v1_gates.size() < kMaxSlots) {
+            const auto inv = inventory();
+            const auto apply_src = source_at(generation, site.apply_epilogue_addr);
+            const auto col_src = source_at(generation, site.collect_gate_addr);
+            const auto v1_src = source_at(generation, site.v1_gate_addr);
+            uint32_t live_apply = 0, live_col = 0, live_v1 = 0;
+            if (apply_src && col_src && v1_src
+                && source_at(inv, site.apply_epilogue_addr) == apply_src
+                && source_at(inv, site.collect_gate_addr) == col_src
+                && source_at(inv, site.v1_gate_addr) == v1_src
+                && nhk::safe_read(site.apply_epilogue_addr, std::as_writable_bytes(std::span(&live_apply, 1)))
+                && live_apply == site.apply_epilogue_orig_insn
+                && nhk::safe_read(site.collect_gate_addr, std::as_writable_bytes(std::span(&live_col, 1)))
+                && live_col == site.collect_orig_insn
+                && nhk::safe_read(site.v1_gate_addr, std::as_writable_bytes(std::span(&live_v1, 1)))
+                && live_v1 == site.v1_orig_insn) {
+                const auto col_br = allocate_branch(
+                    site.collect_gate_addr,
+                    reinterpret_cast<uintptr_t>(night_refresh_collect_gate),
+                    site.collect_gate_addr + 4);
+                const auto v1_br = allocate_branch(
+                    site.v1_gate_addr,
+                    reinterpret_cast<uintptr_t>(night_refresh_v1_gate),
+                    site.v1_gate_addr + 4);
+                const auto apply_br = allocate_branch(
+                    site.apply_epilogue_addr,
+                    reinterpret_cast<uintptr_t>(night_icon_apply_epilogue_gate),
+                    site.apply_epilogue_addr + 4);
+                const auto inv2 = inventory();
+                if (col_br && v1_br && apply_br
+                    && source_at(inv2, site.apply_epilogue_addr) == apply_src
+                    && source_at(inv2, site.collect_gate_addr) == col_src
+                    && source_at(inv2, site.v1_gate_addr) == v1_src) {
+                    night_icon_empty_pool_off.store(site.empty_str_pool_off, std::memory_order_release);
+                    night_icon_collect_match_delta.store(site.collect_match_delta, std::memory_order_release);
+                    night_icon_collect_skip_delta.store(site.collect_skip_delta, std::memory_order_release);
+                    night_icon_v1_pkg_off.store(site.v1_pkg_off, std::memory_order_release);
+                    night_icon_v1_skip_delta.store(site.v1_skip_delta, std::memory_order_release);
+                    auto &c_gate = night_icon_collect_gates.emplace_back(
+                        NativeGate{site.collect_gate_addr, *col_src, site.collect_orig_insn, *col_br, 0, "night_icon_collect"});
+                    auto &v_gate = night_icon_v1_gates.emplace_back(
+                        NativeGate{site.v1_gate_addr, *v1_src, site.v1_orig_insn, *v1_br, 0, "night_icon_v1"});
+                    const bool c_ok = write_native_gate(c_gate, true);
+                    const bool v_ok = write_native_gate(v_gate, true);
+                    if (c_ok && v_ok) {
+                        auto &a_gate = night_icon_apply_gates.emplace_back(
+                            NativeGate{site.apply_epilogue_addr, *apply_src, site.apply_epilogue_orig_insn, *apply_br, 0, "night_icon_apply"});
+                        night_icon_refresh_fn.store(site.refresh_fn_addr, std::memory_order_release);
+                        live_ok = write_native_gate(a_gate, true);
+                    }
+                }
+            }
+        }
+
+        if (p_ok) {
+            __android_log_print(ANDROID_LOG_INFO, kTag,
+                "Night mode icon gates installed: prefix=%p wrapped=0x%x glob=0x%x live_refresh=%d",
+                reinterpret_cast<void *>(site.prefix_gate_addr),
+                site.wrapped_off, site.night_global_off, live_ok ? 1 : 0);
         }
     }
 }
@@ -1163,7 +2258,10 @@ void *worker(void *) {
     bool previous_glass = false;
     bool previous_dock = false;
     bool previous_native_dock = false;
-    bool previous_shortcut_nomask_active = false;
+    uint32_t previous_shortcut_nomask_mode = shortcut_nomask::kModeDisabled;
+    bool previous_shortcut_icon_active = false;
+    uint32_t previous_app_nomask_mode = app_nomask::kModeDisabled;
+    bool previous_night_icon_active = false;
     unsigned tick = 0;
     uint32_t previous_menu_request = 0, previous_menu_applied = 0, previous_menu_hit = 0;
     while (true) {
@@ -1188,22 +2286,64 @@ void *worker(void *) {
             previous = value;
             tick = 0;
         }
-        bool shortcut_nomask_active = false;
+        uint32_t shortcut_nomask_mode = shortcut_nomask::kModeDisabled;
         bool has_shortcut_nomask_gates = false;
         bool shortcut_nomask_has_missed = false;
+        bool shortcut_icon_active = false;
+        bool has_shortcut_icon_gates = false;
+        bool shortcut_icon_has_missed = false;
+        uint32_t app_nomask_mode = app_nomask::kModeDisabled;
+        bool has_app_nomask_gates = false;
+        bool app_nomask_has_missed = false;
+        bool night_icon_active = false;
+        bool has_night_icon_gates = false;
+        bool night_icon_has_missed = false;
         {
             const std::lock_guard lock(observer_mutex);
-            shortcut_nomask_active = sync_shortcut_nomask_config();
+            shortcut_nomask_mode = sync_shortcut_nomask_config();
             has_shortcut_nomask_gates = !shortcut_nomask_gates.empty();
             shortcut_nomask_has_missed = !shortcut_nomask_missed_sources.empty();
+            shortcut_icon_active = sync_shortcut_icon_config();
+            has_shortcut_icon_gates = !shortcut_icon_sc_gates.empty();
+            shortcut_icon_has_missed = !shortcut_icon_missed_sources.empty()
+                || g_frb_hook_failed.load(std::memory_order_acquire);
+            app_nomask_mode = sync_app_nomask_config();
+            has_app_nomask_gates = !app_nomask_theme_gates.empty();
+            app_nomask_has_missed = !app_nomask_missed_sources.empty();
+            night_icon_active = sync_night_icon_config();
+            has_night_icon_gates = !night_icon_prefix_gates.empty();
+            night_icon_has_missed = !night_icon_missed_sources.empty();
         }
-        const bool shortcut_nomask_changed = shortcut_nomask_active != previous_shortcut_nomask_active;
+        const bool shortcut_nomask_active = shortcut_nomask_mode != shortcut_nomask::kModeDisabled;
+        const bool shortcut_nomask_changed = shortcut_nomask_mode != previous_shortcut_nomask_mode;
         const bool shortcut_nomask_pending =
             shortcut_nomask_active && !has_shortcut_nomask_gates && !shortcut_nomask_has_missed;
         const bool shortcut_nomask_needs_inventory =
             shortcut_nomask_changed
             || shortcut_nomask_pending
             || (shortcut_nomask_active && has_shortcut_nomask_gates && tick % 20 == 0);
+        const bool shortcut_icon_changed = shortcut_icon_active != previous_shortcut_icon_active;
+        const bool shortcut_icon_pending =
+            shortcut_icon_active && !has_shortcut_icon_gates && !shortcut_icon_has_missed;
+        const bool shortcut_icon_needs_inventory =
+            shortcut_icon_changed
+            || shortcut_icon_pending
+            || (shortcut_icon_active && has_shortcut_icon_gates && tick % 20 == 0);
+        const bool app_nomask_active = app_nomask_mode != app_nomask::kModeDisabled;
+        const bool app_nomask_changed = app_nomask_mode != previous_app_nomask_mode;
+        const bool app_nomask_pending =
+            app_nomask_active && !has_app_nomask_gates && !app_nomask_has_missed;
+        const bool app_nomask_needs_inventory =
+            app_nomask_changed
+            || app_nomask_pending
+            || (app_nomask_active && has_app_nomask_gates && tick % 20 == 0);
+        const bool night_icon_changed = night_icon_active != previous_night_icon_active;
+        const bool night_icon_pending =
+            night_icon_active && !has_night_icon_gates && !night_icon_has_missed;
+        const bool night_icon_needs_inventory =
+            night_icon_changed
+            || night_icon_pending
+            || (night_icon_active && has_night_icon_gates && tick % 20 == 0);
         if (settings.enabled || !slots.empty() || material.enabled || material.dock_enabled
             || material.native_dock_enabled || snapshot.multi_split.enabled
             || snapshot.widgets || !widget_gates.empty()
@@ -1211,7 +2351,10 @@ void *worker(void *) {
             || snapshot.folder_fullscreen_blur != 0 || folder_fullscreen_blur.load(std::memory_order_relaxed) != 0
             || snapshot.folder_viewport != 0 || folder_viewport_flags.load(std::memory_order_relaxed) != 0
             || !effect_slots.empty() || !native_gates.empty()
-            || shortcut_nomask_needs_inventory) {
+            || shortcut_nomask_needs_inventory
+            || shortcut_icon_needs_inventory
+            || app_nomask_needs_inventory
+            || night_icon_needs_inventory) {
             const std::lock_guard lock(observer_mutex);
             const auto mappings = inventory();
             for (const auto &slot : slots) {
@@ -1228,11 +2371,24 @@ void *worker(void *) {
             update_widgets(mappings, snapshot.widgets, tick);
             update_home_appearance(mappings, snapshot.folder_fullscreen_blur, snapshot.folder_viewport, snapshot.appearance, snapshot.menu);
             update_effects(mappings, material, snapshot.multi_split, tick);
-            update_shortcut_nomask(mappings, shortcut_nomask_active);
+            update_shortcut_nomask(mappings, shortcut_nomask_mode);
+            update_shortcut_icon(mappings, shortcut_icon_active);
+            update_app_nomask(mappings, app_nomask_mode);
+            update_night_icon(mappings, night_icon_active);
             has_shortcut_nomask_gates = !shortcut_nomask_gates.empty();
             shortcut_nomask_has_missed = !shortcut_nomask_missed_sources.empty();
+            has_shortcut_icon_gates = !shortcut_icon_sc_gates.empty();
+            shortcut_icon_has_missed = !shortcut_icon_missed_sources.empty()
+                || g_frb_hook_failed.load(std::memory_order_acquire);
+            has_app_nomask_gates = !app_nomask_theme_gates.empty();
+            app_nomask_has_missed = !app_nomask_missed_sources.empty();
+            has_night_icon_gates = !night_icon_prefix_gates.empty();
+            night_icon_has_missed = !night_icon_missed_sources.empty();
         }
-        previous_shortcut_nomask_active = shortcut_nomask_active;
+        previous_shortcut_nomask_mode = shortcut_nomask_mode;
+        previous_shortcut_icon_active = shortcut_icon_active;
+        previous_app_nomask_mode = app_nomask_mode;
+        previous_night_icon_active = night_icon_active;
         const auto requested = snapshot.menu.color_mode;
         const auto applied = shortcut_color_mode.load(std::memory_order_acquire);
         if (requested != previous_menu_request || applied != previous_menu_applied) {
@@ -1247,13 +2403,31 @@ void *worker(void *) {
             __android_log_print(ANDROID_LOG_INFO, kTag, "Shortcut menu item used color mode=%u", hit);
             previous_menu_hit = hit;
         }
-        if (shortcut_nomask_hit.exchange(0, std::memory_order_acquire) != 0) {
-            __android_log_print(ANDROID_LOG_INFO, kTag, "Shortcut no-mask gate bypassed applyStyle");
+        const auto sc_mask_hit = shortcut_nomask_hit.exchange(0, std::memory_order_acquire);
+        if (sc_mask_hit != 0) {
+            __android_log_print(ANDROID_LOG_INFO, kTag, "Shortcut mask gate fired (mode=%u)", sc_mask_hit);
+        }
+        if (shortcut_icon_hit.exchange(0, std::memory_order_acquire) != 0) {
+            __android_log_print(ANDROID_LOG_INFO, kTag, "Shortcut icon FRB override served PNG");
+        }
+        if (shortcut_icon_refresh_hit.exchange(0, std::memory_order_acquire) != 0) {
+            __android_log_print(ANDROID_LOG_INFO, kTag, "Shortcut icon live Dark Mode refresh fired");
+        }
+        const auto app_hit = app_nomask_hit.exchange(0, std::memory_order_acquire);
+        if (app_hit != 0) {
+            __android_log_print(ANDROID_LOG_INFO, kTag, "App mask gate fired (hit=%u)", app_hit);
+        }
+        const auto night_hit = night_icon_hit.exchange(0, std::memory_order_acquire);
+        if (night_hit != 0) {
+            __android_log_print(ANDROID_LOG_INFO, kTag, "Night mode icon gate fired (hit=%u)", night_hit);
         }
         ++tick;
         const bool waiting_for_app = effect_slots.empty() && native_gates.empty()
             && folder_fullscreen_blur_gates.empty() && folder_edge_blur_gates.empty()
-            && !has_shortcut_nomask_gates && !shortcut_nomask_has_missed;
+            && !has_shortcut_nomask_gates && !shortcut_nomask_has_missed
+            && !has_shortcut_icon_gates && !shortcut_icon_has_missed
+            && !has_app_nomask_gates && !app_nomask_has_missed
+            && !has_night_icon_gates && !night_icon_has_missed;
         const useconds_t delay = (waiting_for_app && tick < 200) ? 2000
             : ((settings.enabled && slots.empty()) || (snapshot.multi_split.enabled && native_gates.empty())
                 || tick < 40 ? 50000 : 500000);
@@ -1266,17 +2440,26 @@ void *worker(void *) {
 void refresh_home_effects_on_load() {
     const std::lock_guard lock(observer_mutex);
     const auto snapshot = read_config();
-    const bool shortcut_nomask_active = sync_shortcut_nomask_config();
+    const uint32_t shortcut_nomask_mode = sync_shortcut_nomask_config();
+    const bool shortcut_icon_active = sync_shortcut_icon_config();
+    const uint32_t app_nomask_mode = sync_app_nomask_config();
+    const bool night_icon_active = sync_night_icon_config();
     if (snapshot.material.enabled || snapshot.material.dock_enabled || snapshot.material.native_dock_enabled
         || snapshot.multi_split.enabled || snapshot.widgets
         || snapshot.appearance.enabled() || snapshot.menu.enabled() || appearance_active()
             || snapshot.folder_fullscreen_blur != 0 || snapshot.folder_viewport != 0
-            || shortcut_nomask_active || !shortcut_nomask_gates.empty()) {
+            || shortcut_nomask_mode != shortcut_nomask::kModeDisabled || !shortcut_nomask_gates.empty()
+            || shortcut_icon_active || !shortcut_icon_sc_gates.empty()
+            || app_nomask_mode != app_nomask::kModeDisabled || !app_nomask_theme_gates.empty()
+            || night_icon_active || !night_icon_prefix_gates.empty()) {
         const auto mappings = inventory();
         update_widgets(mappings, snapshot.widgets, 0);
         update_home_appearance(mappings, snapshot.folder_fullscreen_blur, snapshot.folder_viewport, snapshot.appearance, snapshot.menu);
         update_effects(mappings, snapshot.material, snapshot.multi_split, 0);
-        update_shortcut_nomask(mappings, shortcut_nomask_active);
+        update_shortcut_nomask(mappings, shortcut_nomask_mode);
+        update_shortcut_icon(mappings, shortcut_icon_active, /*force_frb_probe=*/true);
+        update_app_nomask(mappings, app_nomask_mode);
+        update_night_icon(mappings, night_icon_active);
     }
 }
 

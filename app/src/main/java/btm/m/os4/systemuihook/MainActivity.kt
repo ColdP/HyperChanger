@@ -43,6 +43,7 @@ import android.media.MediaMetadataRetriever
 import android.os.Bundle
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import btm.m.os4.systemuihook.ModuleLog as Log
 import android.util.Base64
 import android.widget.Toast
@@ -266,6 +267,16 @@ import java.util.zip.ZipInputStream
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal const val ACTION_APPLY_ICON_PACK = "btm.m.os4.systemuihook.APPLY_ICON_PACK"
+internal const val EXTRA_ICON_PACK_PACKAGE = "packageName"
+internal const val EXTRA_TARGET_PAGE = "target_page"
+
+private data class ExternalIconPackJumpRequest(
+    val token: Long,
+    val targetPage: PageId,
+    val packageName: String?,
+)
+
 class MainActivity : ComponentActivity() {
     internal val sharedViewAnimations by lazy { SharedViewAnimationSettingsStore(this) }
     private val hookStore by lazy { HookSettingsStore(this) }
@@ -275,13 +286,77 @@ class MainActivity : ComponentActivity() {
     private val deviceProfileStore by lazy { DeviceProfileStore(this) }
     private val appearanceStore by lazy { SettingsAppearanceStore(this) }
     private val airDropStore by lazy { AirDropSettingsStore(this) }
+    private val externalIconPackJump = mutableStateOf<ExternalIconPackJumpRequest?>(null)
+    private var externalJumpToken = 0L
+
+    private fun nextExternalJumpToken(): Long {
+        val now = SystemClock.elapsedRealtimeNanos().coerceAtLeast(1L)
+        val next = if (now > externalJumpToken) now else externalJumpToken + 1L
+        externalJumpToken = next
+        return next
+    }
+
+    private fun dispatchExternalIconPackIntent(incoming: Intent?) {
+        incoming ?: return
+        if ((incoming.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        val action = incoming.action
+        val targetPageExtra = runCatching { incoming.getStringExtra(EXTRA_TARGET_PAGE) }
+            .getOrNull()
+            ?.trim()
+            .orEmpty()
+        val isIconPackJump = action == ACTION_APPLY_ICON_PACK ||
+            targetPageExtra == "DESKTOP_CUSTOM_ICON_PACKS" ||
+            targetPageExtra == "DESKTOP_CUSTOM_ICONS"
+        if (!isIconPackJump) return
+
+        val targetPage = when (targetPageExtra) {
+            "DESKTOP_CUSTOM_ICONS" -> PageId.DESKTOP_CUSTOM_ICONS
+            else -> PageId.DESKTOP_CUSTOM_ICON_PACKS
+        }
+        val requestedPkg = runCatching { incoming.getStringExtra(EXTRA_ICON_PACK_PACKAGE) }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { pkg ->
+                pkg.isNotEmpty() && pkg.matches(Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+"))
+            }
+        externalIconPackJump.value = ExternalIconPackJumpRequest(
+            token = nextExternalJumpToken(),
+            targetPage = targetPage,
+            packageName = requestedPkg,
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            dispatchExternalIconPackIntent(intent)
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
-        setContent { Root(hookStore, navigationStore, lockscreenCapsuleStore, cameraStore, deviceProfileStore, appearanceStore, airDropStore) }
+        setContent {
+            Root(
+                hookStore,
+                navigationStore,
+                lockscreenCapsuleStore,
+                cameraStore,
+                deviceProfileStore,
+                appearanceStore,
+                airDropStore,
+                externalIconPackJump = externalIconPackJump.value,
+                onConsumeExternalIconPackJump = { token ->
+                    if (externalIconPackJump.value?.token == token) {
+                        externalIconPackJump.value = null
+                    }
+                },
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchExternalIconPackIntent(intent)
     }
 
     override fun onStart() {
@@ -1111,6 +1186,8 @@ private fun Root(
     deviceProfiles: DeviceProfileStore,
     appearances: SettingsAppearanceStore,
     airDrop: AirDropSettingsStore,
+    externalIconPackJump: ExternalIconPackJumpRequest? = null,
+    onConsumeExternalIconPackJump: (Long) -> Unit = {},
 ) {
     val service by HookApplication.service.collectAsStateWithLifecycle()
     var settings by remember { mutableStateOf(hooks.settings) }
@@ -1959,6 +2036,8 @@ private fun Root(
                 }
             },
             onEnterOobe = { showOobe = true },
+            externalIconPackJump = externalIconPackJump,
+            onConsumeExternalIconPackJump = onConsumeExternalIconPackJump,
         )
         qrShareRequest?.let { request ->
             QrShareDialog(
@@ -2068,6 +2147,8 @@ private fun Shell(
     onColorModeAssetAction: (String, Boolean, Boolean) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onEnterOobe: () -> Unit,
+    externalIconPackJump: ExternalIconPackJumpRequest? = null,
+    onConsumeExternalIconPackJump: (Long) -> Unit = {},
 ) {
     val context = LocalContext.current
     val homeIconStyle = rememberModuleHomeIconStyle()
@@ -2122,6 +2203,9 @@ private fun Shell(
         }
     }
     val pageStack = remember { mutableStateListOf<PageId>() }
+    var lastHandledExternalJumpToken by rememberSaveable { mutableLongStateOf(0L) }
+    var externalIconPackPackage by remember { mutableStateOf<String?>(null) }
+    var externalIconPackToken by remember { mutableLongStateOf(0L) }
     val seamless = remember { SeamlessNavigationState() }
     val seamlessScope = rememberCoroutineScope()
     val seamlessEnabled = (context as MainActivity).sharedViewAnimations.enabled
@@ -2182,6 +2266,31 @@ private fun Shell(
                 pageStack += target
             }
             if (target == PageId.DISCLAIMER) disclaimerRead = true
+        }
+    }
+    LaunchedEffect(externalIconPackJump?.token) {
+        val req = externalIconPackJump ?: return@LaunchedEffect
+        if (req.token == lastHandledExternalJumpToken) {
+            onConsumeExternalIconPackJump(req.token)
+            return@LaunchedEffect
+        }
+        lastHandledExternalJumpToken = req.token
+        onConsumeExternalIconPackJump(req.token)
+        if (req.targetPage == PageId.DESKTOP_CUSTOM_ICON_PACKS && !req.packageName.isNullOrBlank()) {
+            externalIconPackPackage = req.packageName
+            externalIconPackToken = req.token
+        } else {
+            externalIconPackPackage = null
+            externalIconPackToken = 0L
+        }
+        closingOverlays.clear()
+        seamless.entries.clear()
+        ordinaryClosingIndex = -1
+        navigatingForward = true
+        pageStack.clear()
+        pageStack += PageId.DESKTOP_CUSTOM_ICONS
+        if (req.targetPage == PageId.DESKTOP_CUSTOM_ICON_PACKS) {
+            pageStack += PageId.DESKTOP_CUSTOM_ICON_PACKS
         }
     }
     LaunchedEffect(modulePresetImportPreview) {
@@ -2332,6 +2441,14 @@ private fun Shell(
                 updateScreenRecorder = updateScreenRecorder,
                 suggestedRestartTargets = suggestedRestartTargets,
                 onRestartedTargets = onRestartedTargets,
+                externalIconPackPackage = externalIconPackPackage,
+                externalIconPackToken = externalIconPackToken,
+                onConsumeExternalIconPack = { consumedToken ->
+                    if (externalIconPackToken == consumedToken) {
+                        externalIconPackPackage = null
+                        externalIconPackToken = 0L
+                    }
+                },
         )
         }
     }
@@ -7083,6 +7200,9 @@ private fun Detail(
     modulePresetImportPreview: ModulePresetCodec.Preview?,
     onConfirmModulePresetImport: () -> Unit,
     onCancelModulePresetImport: () -> Unit,
+    externalIconPackPackage: String? = null,
+    externalIconPackToken: Long = 0L,
+    onConsumeExternalIconPack: (Long) -> Unit = {},
 ) {
     when (page) {
         PageId.MODULE_SAFETY -> ModuleSafetyPage(
@@ -7114,7 +7234,12 @@ private fun Detail(
             openIconPackManager = { openPage(PageId.DESKTOP_CUSTOM_ICON_PACKS) },
             back = back,
         )
-        PageId.DESKTOP_CUSTOM_ICON_PACKS -> HomeIconPackManagerPage(back)
+        PageId.DESKTOP_CUSTOM_ICON_PACKS -> HomeIconPackManagerPage(
+            back = back,
+            initialPackPackage = externalIconPackPackage,
+            initialPackRequestToken = externalIconPackToken,
+            onConsumeInitialPack = onConsumeExternalIconPack,
+        )
         PageId.SHADE_PRESETS -> ShadePresets(settings, update, presetActions, back)
         PageId.SOFT_GLASS_PARAMETERS -> SoftGlassParametersPage(openPage, back)
         PageId.SOFT_GLASS_PRESETS -> SoftGlassPresetsPage(back)
