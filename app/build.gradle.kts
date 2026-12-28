@@ -16,7 +16,10 @@ val buildDate = LocalDate.now().toString().replace('-', '.')
 
 android {
     namespace = "btm.m.os4.systemuihook"
-    compileSdk = 37
+    // miuix 0.9.5-rc06 / Compose BOM 2026.08 require the 37.2 minor platform.
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
     ndkVersion = "30.0.16248370"
     ndkPath = rootProject.file(".build-tmp/android-ndk-r30").absolutePath
 

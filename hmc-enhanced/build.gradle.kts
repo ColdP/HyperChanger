@@ -13,9 +13,10 @@ plugins {
 
 android {
     namespace = "com.os4.musiccover"
-    // The host compiles against android-37.0. miuix rc06 / Compose BOM 2026.08 only raise
-    // the AAR metadata floor to 37.2; the metadata gate is disabled in the root build.
-    compileSdk = 37
+    // miuix 0.9.5-rc06 / Compose BOM 2026.08 require the 37.2 minor platform.
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         minSdk = 35
