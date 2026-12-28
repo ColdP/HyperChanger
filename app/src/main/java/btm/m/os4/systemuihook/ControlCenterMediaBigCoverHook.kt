@@ -2174,17 +2174,26 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
 
     private fun shouldUseBigCover(content: View): Boolean {
         if (!isVerticalEligible(content.context)) return false
+        // Leave a dedicated horizontal landscape detail content on the stock layout until it
+        // gets its own layout; only vertical containers receive the big cover.
         if (content is LinearLayout && content.orientation != LinearLayout.VERTICAL) return false
         return true
     }
 
     private fun isVerticalEligible(context: Context): Boolean {
         val config = context.resources.configuration
-        if (config.orientation == Configuration.ORIENTATION_LANDSCAPE) return false
         val metrics = context.resources.displayMetrics
         // Avoid tiny flip outer screens where a large vertical cover cannot fit.
         val heightDp = metrics.heightPixels / metrics.density.coerceAtLeast(1f)
         val widthDp = metrics.widthPixels / metrics.density.coerceAtLeast(1f)
+        if (config.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            // Phones in landscape (height usually 360-480dp) and small flip outer screens
+            // stay on the stock landscape layout. Large tablets / inner folds have enough
+            // height for the vertical card, so allow them through. The vertical-LinearLayout
+            // guard in shouldUseBigCover still leaves a dedicated horizontal landscape detail
+            // content untouched until it gets its own layout.
+            return heightDp >= 560f && widthDp >= 800f
+        }
         return heightDp >= 560f && widthDp >= 300f
     }
 
