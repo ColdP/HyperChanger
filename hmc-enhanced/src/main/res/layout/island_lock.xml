@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The lock island's padlock, inflated by SystemUI's Dynamic Island from a focus notification. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="114dp"
+    android:layout_height="114dp"
+    android:layout_gravity="center">
+
+    <ImageView
+        android:id="@+id/island_lock"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="center"
+        android:importantForAccessibility="no"
+        android:scaleType="fitCenter" />
+
+</FrameLayout>

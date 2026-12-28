@@ -32,6 +32,9 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
 
     override fun onCreate() {
         super.onCreate()
+        // Merged HyperMusicCover-Enhanced: install tablet activity-embedding split rules.
+        // Its self-updater / crash-update hook are intentionally not started in the host.
+        com.os4.musiccover.HmcAppBoot.install(this)
         ModuleLogger.attachApp(this)
         ModuleLogRepository.scheduleCleanup(this)
         Thread { runCatching { ModuleLogRepository(this).cleanup() } }.start()

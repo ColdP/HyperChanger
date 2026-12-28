@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A tablet held sideways opens a sub-page beside the main page, the way HyperOS Settings does.
+     Below 840dp wide (phones, the Flip, a tablet held upright) nothing splits. -->
+<resources xmlns:window="http://schemas.android.com/apk/res-auto">
+    <SplitPairRule
+        window:splitRatio="0.45"
+        window:splitMinWidthDp="840"
+        window:splitMinSmallestWidthDp="600"
+        window:finishPrimaryWithSecondary="never"
+        window:finishSecondaryWithPrimary="always"
+        window:clearTop="true">
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.MainActivity" window:secondaryActivityName="*/com.os4.musiccover.CreditsActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.MainActivity" window:secondaryActivityName="*/com.os4.musiccover.LicenseActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.MainActivity" window:secondaryActivityName="*/com.os4.musiccover.CoverActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.MainActivity" window:secondaryActivityName="*/com.os4.musiccover.ExtrasActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.MainActivity" window:secondaryActivityName="*/com.os4.musiccover.MediaCardActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.MainActivity" window:secondaryActivityName="*/com.os4.musiccover.FlipActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.MainActivity" window:secondaryActivityName="*/com.os4.musiccover.TabletActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.MainActivity" window:secondaryActivityName="*/com.os4.musiccover.TweaksActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.MainActivity" window:secondaryActivityName="*/com.os4.musiccover.DictionaryActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.MainActivity" window:secondaryActivityName="*/com.os4.musiccover.MiniPlayerActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.MainActivity" window:secondaryActivityName="*/com.os4.musiccover.ThemeActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.MainActivity" window:secondaryActivityName="*/com.os4.musiccover.DonateActivity" />
+        <!-- The launcher icon opens the same page under its alias name. -->
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.LauncherAlias" window:secondaryActivityName="*/com.os4.musiccover.CreditsActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.LauncherAlias" window:secondaryActivityName="*/com.os4.musiccover.LicenseActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.LauncherAlias" window:secondaryActivityName="*/com.os4.musiccover.CoverActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.LauncherAlias" window:secondaryActivityName="*/com.os4.musiccover.ExtrasActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.LauncherAlias" window:secondaryActivityName="*/com.os4.musiccover.MediaCardActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.LauncherAlias" window:secondaryActivityName="*/com.os4.musiccover.FlipActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.LauncherAlias" window:secondaryActivityName="*/com.os4.musiccover.TabletActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.LauncherAlias" window:secondaryActivityName="*/com.os4.musiccover.TweaksActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.LauncherAlias" window:secondaryActivityName="*/com.os4.musiccover.DictionaryActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.LauncherAlias" window:secondaryActivityName="*/com.os4.musiccover.MiniPlayerActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.LauncherAlias" window:secondaryActivityName="*/com.os4.musiccover.ThemeActivity" />
+        <SplitPairFilter window:primaryActivityName="*/com.os4.musiccover.LauncherAlias" window:secondaryActivityName="*/com.os4.musiccover.DonateActivity" />
+    </SplitPairRule>
+</resources>

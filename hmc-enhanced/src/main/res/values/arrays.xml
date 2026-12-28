@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="xposedscope">
+        <item>com.android.systemui</item>
+        <item>com.miui.miwallpaper</item>
+        <item>com.miui.aod</item>
+        <item>miui.systemui.plugin</item>
+        <item>com.apple.android.music</item>
+    </string-array>
+</resources>
