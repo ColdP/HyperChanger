@@ -957,13 +957,13 @@ private fun ClockGroup(
                 },
             )
             SwitchPreference(
-                title = stringResource(R.string.lock_clock_on_music),
-                summary = stringResource(R.string.lock_clock_on_music_summary),
-                checked = module.lockClockOnMusic,
+                title = stringResource(R.string.hide_clock_on_music),
+                summary = stringResource(R.string.hide_clock_on_music_summary),
+                checked = module.hideClockOnMusic,
                 enabled = enabled && module.lockCover,
                 onCheckedChange = {
-                    onChange(module.copy(lockClockOnMusic = it))
-                    ModuleBridge.setLockClockOnMusic(context, it)
+                    onChange(module.copy(hideClockOnMusic = it))
+                    ModuleBridge.setHideClockOnMusic(context, it)
                 },
             )
         }

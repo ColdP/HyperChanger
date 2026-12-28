@@ -58,13 +58,6 @@ final class ClockPageSize {
                        Predicate<Float> landscapeFits, Runnable refresh) {
         boolean compact = pageWantsNative();
         boolean inline = !Main.sClockBesideDate || !CoverBackdrop.blurredCompactPlayer();
-        // Bundled HC option: on the music lock screen keep the system large clock at its native
-        // size and position on both the cover and the lyrics page; the right action only swaps
-        // artwork and lyrics, so the clock never shrinks or moves beside the date mid-switch.
-        if (Main.sLockClockOnMusic && Main.coverModeOn()) {
-            compact = true;
-            inline = true;
-        }
         Bitmap art = CoverCardLayer.currentArt();
         boolean coverVisible = Main.effectiveCoverStyle().mode == CoverCardStyle.CARD
                 && !LockLyrics.wantsCompactArtwork()

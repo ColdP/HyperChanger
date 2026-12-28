@@ -1991,6 +1991,36 @@ final class ClockCollapse {
             if (v.getTranslationY() != 0f) v.setTranslationY(0f);
         }
         clearCompanions();
+        restoreClockAlpha();
+    }
+
+    /**
+     * Bundled HC option "hide the large clock on the music lock screen". While the cover or
+     * lyrics page is up on a lit keyguard, the time-digit group ({@code time_group}) is faded out
+     * but the date/weather line is kept. The view is never GONE, so the OEM clock layout and the
+     * geometry reads stay valid. Every other phase (exit, AOD, off) restores full opacity.
+     */
+    static void applyClockVisibility() {
+        applyClockVisibility(sPhase);
+    }
+
+    private static void applyClockVisibility(Phase phase) {
+        boolean hide = Main.sHideClockOnMusic && Main.coverModeOn()
+                && Main.keyguardShowing() && Main.screenOn()
+                && (phase == Phase.ENTER || phase == Phase.ON);
+        float want = hide ? 0f : 1f;
+        for (View root : Main.clockRoots()) {
+            View g = Main.clockTarget(root);
+            if (g == null) continue;
+            if (g.getAlpha() != want) g.setAlpha(want);
+        }
+    }
+
+    private static void restoreClockAlpha() {
+        for (View root : Main.clockRoots()) {
+            View g = Main.clockTarget(root);
+            if (g != null && g.getAlpha() != 1f) g.setAlpha(1f);
+        }
     }
 
     /** The dates writePose has moved since the clock was last given back. Weak: views go. */
@@ -2284,7 +2314,6 @@ final class ClockCollapse {
         companions(m, g);
         // Keep the authored arrangement when the date is part of a more complex clock face.
         m.inlineDate = Main.sClockBesideDate && date != null
-                && !(Main.sLockClockOnMusic && Main.coverModeOn())
                 && !containsView(g, date) && !containsView(date, g)
                 && (m.anchored || m.compN == 0 || m.compN == 1 && m.comp[0].v == date);
         if (m.inlineDate) {
@@ -2684,6 +2713,7 @@ final class ClockCollapse {
     private static void frame() {
         Phase phase = sPhase;
         if (phase == Phase.OFF) return;
+        applyClockVisibility(phase);
         // The cover holds the y, so the room is not asked while it is up: the yes/no the faces
         // are told is checked from here instead (NotifPresence).
         NotifPresence.recheck();

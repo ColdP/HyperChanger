@@ -442,7 +442,7 @@ public class Main extends XposedModule {
     static volatile float sClockSize = DEFAULT_CLOCK_SIZE;
     static volatile boolean sClockBesideDate;
     /** Bundled HC option: keep the system large clock on the music lock screen; the right key only swaps cover/lyrics. */
-    static volatile boolean sLockClockOnMusic = true;
+    static volatile boolean sHideClockOnMusic = true;
     /** Bundled HC option: hide the HMCE notes button beside the track title (the fixed action4 key replaces it). */
     static volatile boolean sHideTitleLyricsButton = true;
     /** The MIX Flip's outer screen: its clock beside the date, the status after it, the face icon at the left. */
@@ -2238,7 +2238,7 @@ public class Main extends XposedModule {
                     + "\nsplitlyrics=" + (SplitLyrics.sEnabled ? 1 : 0)
                     + "\ntabletislandleft=" + (TabletIslandLeft.sEnabled ? 1 : 0)
                     + "\ntablethibutton=" + (TabletHiButton.sEnabled ? 1 : 0)
-                    + "\nlockclockonmusic=" + (sLockClockOnMusic ? 1 : 0)
+                    + "\nhideclockonmusic=" + (sHideClockOnMusic ? 1 : 0)
                     + "\nhidetitlelyricsbutton=" + (sHideTitleLyricsButton ? 1 : 0)
                     + "\nhidefp=" + (sHideFp ? 1 : 0)
                     + SystemLiquidGlass.INSTANCE.state()
@@ -2436,7 +2436,7 @@ public class Main extends XposedModule {
                         // the screen now, see ClockCollapse.sizeUnit.
                         else if ("clocksize".equals(k)) setClockSize(Float.parseFloat(v));
                         else if ("clockbesidedate".equals(k)) sClockBesideDate = "1".equals(v);
-                        else if ("lockclockonmusic".equals(k)) sLockClockOnMusic = "1".equals(v);
+                        else if ("hideclockonmusic".equals(k)) sHideClockOnMusic = "1".equals(v);
                         else if ("hidetitlelyricsbutton".equals(k)) sHideTitleLyricsButton = "1".equals(v);
                         else if ("flipstatus".equals(k)) sFlipStatus = "1".equals(v);
                         else if ("flipfaceleft".equals(k)) sFlipFaceLeft = "1".equals(v);
@@ -3519,11 +3519,12 @@ public class Main extends XposedModule {
                         saveState();
                         CoverBackdrop.syncClock();
                         ClockCollapse.refresh();
-                    } else if ("lockclockonmusic".equals(op)) {
-                        sLockClockOnMusic = i.getBooleanExtra("on", true);
+                    } else if ("hideclockonmusic".equals(op)) {
+                        sHideClockOnMusic = i.getBooleanExtra("on", true);
                         saveState();
                         ClockCollapse.refresh();
-                        Xp.log(TAG + "HMCART lockClockOnMusic=" + sLockClockOnMusic);
+                        ClockCollapse.applyClockVisibility();
+                        Xp.log(TAG + "HMCART hideClockOnMusic=" + sHideClockOnMusic);
                     } else if ("hidetitlelyricsbutton".equals(op)) {
                         sHideTitleLyricsButton = i.getBooleanExtra("on", true);
                         saveState();
@@ -11424,6 +11425,9 @@ public class Main extends XposedModule {
     /** Explicit pill taps and scene restoration must bypass the automatic entry preference. */
     private static void onMediaUpdate(boolean explicitEntry) {
         MiniPlayerRuntime.refresh();
+        // A track/state change can rebind the clock view and reset its alpha; re-assert the
+        // hidden-large-clock state before the early-return guards.
+        ClockCollapse.applyClockVisibility();
         Xp.log(TAG + "HMCART onMediaUpdate enter auto=" + sAuto + " cardShowing=" + sCardShowing
                 + " cover=" + sCoverMode + " lock=" + sLockCover + " keyguard=" + keyguardShowing());
         if (!sAuto || !sCardShowing) {
@@ -11581,7 +11585,7 @@ public class Main extends XposedModule {
      * pulling the shade down handed us the card at its position in the panel, up in the corner,
      * and the preview then drew the lock screen's card up there too.
      */
-    private static boolean keyguardShowing() {
+    static boolean keyguardShowing() {
         refreshSysReads();
         return sSysLocked;
     }
