@@ -4359,6 +4359,16 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun rememberSoftGlassBaseline(view: View, method: Method, arguments: Array<Any?>) {
         if (softGlassRefreshing.get() == true) return
+        // When the main soft-glass feature is off and no retained surface (iOS notification
+        // clock glass / classic control-center shade) still owns this baseline store, do not
+        // keep recording new baselines after disable: it pollutes restoration data and wastes
+        // work. Replay + clearing on disable is handled by softGlassRefresh, whose replay
+        // already re-enters here with softGlassRefreshing set, so this gate never blocks restore.
+        val retainedByClock = iosNotificationClockGlassRuntime?.settings?.enabled == true &&
+            btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isHostedClockView(view)
+        val retainedByClassicShade = classicCcShadeRuntime?.settings?.enabled == true &&
+            isClassicCcShadeSurface(view)
+        if (softGlassRuntime?.settings?.enabled != true && !retainedByClock && !retainedByClassicShade) return
         synchronized(softGlassBaselines) { softGlassBaselines.getOrPut(view) { mutableMapOf() }[method] = arguments }
     }
 
