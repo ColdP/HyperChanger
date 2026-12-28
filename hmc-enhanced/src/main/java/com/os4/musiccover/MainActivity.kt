@@ -178,8 +178,15 @@ class MainActivity : ComponentActivity() {
         val savedSettings = AppSettings.load(this)
         getSharedPreferences(AppSettings.PREFS_NAME, MODE_PRIVATE)
             .registerOnSharedPreferenceChangeListener(prefsListener)
-        if (savedInstanceState == null && !SetupActivity.isDone(this)) {
-            startActivity(Intent(this, SetupActivity::class.java))
+        // Merged into HyperChanger (BuildConfig.LEGACY=false): the standalone setup wizard is
+        // not part of the host flow. Mark it done so the embedded settings open directly; the
+        // wizard Activity stays available from inside HMCE pages if ever needed.
+        if (com.os4.musiccover.BuildConfig.LEGACY) {
+            if (savedInstanceState == null && !SetupActivity.isDone(this)) {
+                startActivity(Intent(this, SetupActivity::class.java))
+            }
+        } else if (savedInstanceState == null) {
+            runCatching { SetupActivity.markDone(this) }
         }
 
         // Two halves of the same fix for the white flash on launch: paint the window with the

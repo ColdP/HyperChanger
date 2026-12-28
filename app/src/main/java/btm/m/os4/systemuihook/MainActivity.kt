@@ -18410,48 +18410,89 @@ private fun MusicEnginePreference() {
         }
     }
 
+    // HMCE and HyperTransitIsland ship inside this APK as libraries, so their settings
+    // Activities are launched in-process (same package/task). Detect a leftover standalone
+    // install to guide removal and avoid two competing hook sets.
+    val standaloneApps = remember(context) {
+        val pm = context.packageManager
+        listOf(
+            "top.yzc26623.HMCEnhanced",
+            "com.yzc26623.HyperMusicCoverEnhanced",
+            "io.github.amadeusssssss.hypertransit",
+        ).mapNotNull { pkg ->
+            runCatching {
+                val appInfo = pm.getApplicationInfo(pkg, 0)
+                pkg to pm.getApplicationLabel(appInfo).toString()
+            }.getOrNull()
+        }
+    }
+
+    fun openEmbeddedSettings(component: String, label: String) {
+        runCatching {
+            val intent = android.content.Intent()
+                .setClassName(context.packageName, component)
+                .addFlags(
+                    android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                        android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                )
+            context.startActivity(intent)
+        }.onFailure { error ->
+            android.widget.Toast.makeText(
+                context,
+                "无法打开$label：${error.message}",
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
     Group(tr("musicEngine", "音乐引擎")) {
         SwitchPreference(
-            title = tr("hmcEngineEnhanced", "HyperMusicCover-Enhanced 增强引擎"),
+            title = tr("hmcEngineEnhanced", "增强音乐引擎（HMCE，已内置）"),
             summary = tr(
                 "hmcEngineEnhancedSummary",
-                "开启后由 HMCE 接管锁屏与控制中心音乐、平板适配及小米沉浸歌词（Misans520）；关闭使用经典引擎。切换后需手动重启“系统界面”生效；若增强模式异常，回到此处切回经典引擎即可。",
+                "开启后由内置 HMCE 接管锁屏与控制中心音乐、平板适配及小米沉浸歌词（Misans520），无需另装模块；关闭使用经典引擎。切换后需手动重启“系统界面”生效；若增强模式异常，回到此处切回经典引擎即可。",
             ),
             checked = enhanced,
             onCheckedChange = { persist(it) },
         )
-        if (enhanced) {
+        SharedViewArrowPreference(
+            title = tr("hmcEngineOpenSettings", "HMCE 增强设置（内置）"),
+            summary = if (enhanced) {
+                tr("hmcEngineOpenSettingsSummary", "配置平板布局、沉浸歌词字体与封面样式；修改后重启系统界面生效")
+            } else {
+                tr("hmcEngineOpenSettingsSummaryOff", "当前为经典引擎；可先在此配置，开启上方增强引擎并重启系统界面后生效")
+            },
+            onClick = { openEmbeddedSettings("com.os4.musiccover.MainActivity", "HMCE 设置") },
+        )
+        SharedViewArrowPreference(
+            title = tr("htTransitOpenSettings", "导航岛设置（内置）"),
+            summary = if (enhanced) {
+                tr("htTransitOpenSettingsSummary", "高德导航超级岛、步行导航与骑行退出；修改后重启系统界面生效")
+            } else {
+                tr("htTransitOpenSettingsSummaryOff", "需先开启上方增强引擎并重启系统界面；此处可预先配置高德导航超级岛、步行导航与骑行退出")
+            },
+            onClick = { openEmbeddedSettings("io.github.amadeusssssss.hypertransit.MainActivity", "导航岛设置") },
+        )
+        standaloneApps.forEach { (pkg, label) ->
             SharedViewArrowPreference(
-                title = tr("hmcEngineOpenSettings", "打开 HMCE 增强设置"),
-                summary = tr("hmcEngineOpenSettingsSummary", "配置平板布局、沉浸歌词字体与封面样式"),
+                title = tr("hmcUninstallStandalone", "卸载独立版：$label"),
+                summary = tr(
+                    "hmcUninstallStandaloneSummary",
+                    "增强功能已内置在 HyperChanger，无需保留独立模块。建议先在 LSPosed 停用该独立模块，再点此卸载，避免与内置引擎重复 Hook。",
+                ),
                 onClick = {
                     runCatching {
-                        val intent = android.content.Intent()
-                            .setClassName(context.packageName, "com.os4.musiccover.MainActivity")
-                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                        context.startActivity(intent)
+                        context.startActivity(
+                            android.content.Intent(
+                                android.content.Intent.ACTION_DELETE,
+                                android.net.Uri.parse("package:$pkg"),
+                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
                     }.onFailure { error ->
                         android.widget.Toast.makeText(
                             context,
-                            "无法打开 HMCE 设置：${error.message}",
-                            android.widget.Toast.LENGTH_LONG,
-                        ).show()
-                    }
-                },
-            )
-            SharedViewArrowPreference(
-                title = tr("htTransitOpenSettings", "打开导航岛设置"),
-                summary = tr("htTransitOpenSettingsSummary", "高德导航超级岛、步行导航与骑行退出（增强引擎）"),
-                onClick = {
-                    runCatching {
-                        val intent = android.content.Intent()
-                            .setClassName(context.packageName, "io.github.amadeusssssss.hypertransit.MainActivity")
-                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                        context.startActivity(intent)
-                    }.onFailure { error ->
-                        android.widget.Toast.makeText(
-                            context,
-                            "无法打开导航岛设置：${error.message}",
+                            "无法打开卸载页：${error.message}",
                             android.widget.Toast.LENGTH_LONG,
                         ).show()
                     }

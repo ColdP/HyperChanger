@@ -116,6 +116,12 @@ object UpdateInstaller {
 
     /** [apkUrl] is the release asset's own URL; the hosts to try it through are worked out here. */
     fun start(context: Context, apkUrl: String, fileName: String, expectedPackage: String = context.packageName, reuseCached: Boolean = false, pinnedSigner: String? = null): Job? {
+        // Merged HyperChanger build: updates ship with the host APK. Never download or install the
+        // standalone HMCE APK from inside the embedded settings page.
+        if (!UpdateApi.enabled(context)) {
+            lastOutcome = InstallOutcome.Failed("updates are bundled with HyperChanger; update the host app instead")
+            return null
+        }
         // Locked like migrationDownload: the UI and UpdateJob can call this at the same moment.
         synchronized(UpdateInstaller) {
             if (inFlight || PackageMigration.state.value.running) return null

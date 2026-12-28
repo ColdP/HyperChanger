@@ -245,7 +245,7 @@ fun HomePageView(
         // Above everything: on the Nightly channel the next update may be a test build.
         if (nightly) item { NightlyCard() }
         if (BuildConfig.LEGACY) item { MigrationCard() }
-        if (update.update != null) {
+        if (update.update != null && com.os4.musiccover.updater.UpdateApi.enabled(context)) {
             item { UpdateCard(update, moduleVersion) }
         }
         if (missingScopes.isNotEmpty()) {
