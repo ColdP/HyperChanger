@@ -12965,6 +12965,9 @@ private fun MusicLockscreenPage(
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
+                MusicEnginePreference()
+            }
+            item {
                 Group(tr("musicMaster", "音乐锁屏总开关")) {
                     SwitchPreference(
                         title = tr("musicMaster", "音乐锁屏总开关"),
@@ -18350,6 +18353,93 @@ internal fun detectAppearanceMime(context: android.content.Context, uri: Uri): S
         name.endsWith(".xml") -> "application/xml"
         reported.isNotBlank() -> reported
         else -> "application/octet-stream"
+    }
+}
+
+/**
+ * Chooses which music runtime owns the lock-screen / control-centre media surfaces.
+ *
+ * - LEGACY (default): the original HyperChanger music engine, unchanged behaviour.
+ * - ENHANCED: the merged HyperMusicCover-Enhanced engine (tablet adaptation, MiSans520
+ *   immersive lyrics and its own cover/island features). The legacy entry points and the
+ *   runtime bridge are gated by [com.os4.musiccover.EngineGate] so the two never hook the
+ *   same surfaces at once. The choice is stored in the host remote-preferences group and
+ *   only takes effect after the user restarts SystemUI manually.
+ */
+@Composable
+private fun MusicEnginePreference() {
+    val context = LocalContext.current
+    val service by HookApplication.service.collectAsStateWithLifecycle()
+    val enginePrefs = remember(context) {
+        context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, android.content.Context.MODE_PRIVATE)
+    }
+    var enhanced by remember {
+        mutableStateOf(
+            enginePrefs.getString(
+                com.os4.musiccover.EngineGate.KEY,
+                com.os4.musiccover.EngineGate.LEGACY,
+            ) == com.os4.musiccover.EngineGate.ENHANCED,
+        )
+    }
+
+    LaunchedEffect(service) {
+        service?.let { svc ->
+            runCatching {
+                val remote = svc.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+                remote.getString(com.os4.musiccover.EngineGate.KEY, null)?.let { value ->
+                    enhanced = value == com.os4.musiccover.EngineGate.ENHANCED
+                    enginePrefs.edit().putString(com.os4.musiccover.EngineGate.KEY, value).apply()
+                }
+            }
+        }
+    }
+
+    fun persist(value: Boolean) {
+        val mode = if (value) {
+            com.os4.musiccover.EngineGate.ENHANCED
+        } else {
+            com.os4.musiccover.EngineGate.LEGACY
+        }
+        enhanced = value
+        enginePrefs.edit().putString(com.os4.musiccover.EngineGate.KEY, mode).apply()
+        service?.let { svc ->
+            runCatching {
+                svc.getRemotePreferences(REMOTE_PREFERENCE_GROUP).edit()
+                    .putString(com.os4.musiccover.EngineGate.KEY, mode).apply()
+            }
+        }
+    }
+
+    Group(tr("musicEngine", "音乐引擎")) {
+        SwitchPreference(
+            title = tr("hmcEngineEnhanced", "HyperMusicCover-Enhanced 增强引擎"),
+            summary = tr(
+                "hmcEngineEnhancedSummary",
+                "开启后由 HMCE 接管锁屏与控制中心音乐、平板适配及小米沉浸歌词（Misans520）；关闭使用经典引擎。切换后需手动重启“系统界面”生效；若增强模式异常，回到此处切回经典引擎即可。",
+            ),
+            checked = enhanced,
+            onCheckedChange = { persist(it) },
+        )
+        if (enhanced) {
+            SharedViewArrowPreference(
+                title = tr("hmcEngineOpenSettings", "打开 HMCE 增强设置"),
+                summary = tr("hmcEngineOpenSettingsSummary", "配置平板布局、沉浸歌词字体与封面样式"),
+                onClick = {
+                    runCatching {
+                        val intent = android.content.Intent()
+                            .setClassName(context.packageName, "com.os4.musiccover.MainActivity")
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(intent)
+                    }.onFailure { error ->
+                        android.widget.Toast.makeText(
+                            context,
+                            "无法打开 HMCE 设置：${error.message}",
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                },
+            )
+        }
     }
 }
 

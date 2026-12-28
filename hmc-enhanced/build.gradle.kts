@@ -22,10 +22,12 @@ android {
         minSdk = 35
 
         // The standalone app injected these via buildConfigField; the library keeps the same
-        // BuildConfig shape so merged sources compile unchanged. APPLICATION_ID is the original
-        // standalone package: runtime component/resource lookups must instead use
-        // context.packageName (the host applicationId) and are fixed in a follow-up.
-        buildConfigField("String", "APPLICATION_ID", "\"top.yzc26623.HMCEnhanced\"")
+        // BuildConfig shape so merged sources compile unchanged. APPLICATION_ID is set to the
+        // HOST applicationId on purpose: every runtime "self package" lookup (the PROBE broadcast
+        // sender allow-list in ProbeGuard, RemoteViews package, explicit intents, URI scheme and
+        // signature self-checks) must resolve to the merged identity btm.m.os4.systemuihook.
+        // HMCE self-update is disabled separately in UpdateApi.enabled().
+        buildConfigField("String", "APPLICATION_ID", "\"btm.m.os4.systemuihook\"")
         buildConfigField("String", "VERSION_NAME", "\"1.2.0\"")
         buildConfigField("int", "VERSION_CODE", "10200000")
         buildConfigField("boolean", "LEGACY", "false")

@@ -1091,12 +1091,16 @@ public class Main extends XposedModule {
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
         Xp.attach(this);
+        // The legacy host music runtime owns these surfaces unless the user explicitly switched
+        // the engine to HMCE. Fail safe to legacy when remote preferences are unavailable.
+        if (EngineGate.isLegacy(Xp.api())) return;
     }
 
     /** Only with the system scope, which the MIX Flip page asks for: the rear screen's backlight. */
     @Override
     public void onSystemServerStarting(SystemServerStartingParam param) {
         Xp.attach(this);
+        if (EngineGate.isLegacy(Xp.api())) return;
         String d = android.os.Build.DEVICE;
         if ("ruyi".equals(d) || "bixi".equals(d)) {
             RearBacklight.INSTANCE.install(param.getClassLoader());
@@ -1113,6 +1117,7 @@ public class Main extends XposedModule {
     @Override
     public void onPackageLoaded(PackageLoadedParam param) {
         Xp.attach(this);
+        if (EngineGate.isLegacy(Xp.api())) return;
         String pkg = param.getPackageName();
         if ("com.miui.miwallpaper".equals(pkg)) {
             installModuleUpdateReceiver();

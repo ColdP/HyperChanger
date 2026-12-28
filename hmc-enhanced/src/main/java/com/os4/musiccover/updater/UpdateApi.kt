@@ -188,8 +188,10 @@ object UpdateApi {
      * update at all, which is exactly the build an update is being tested on. The signature
      * question moved to [isOurs], where the file it is about actually exists.
      */
-    fun enabled(context: Context): Boolean =
-        context.packageName == BuildConfig.APPLICATION_ID
+    // Merged into HyperChanger as a library: updates ship through HyperChanger's own release
+    // channel. Never check/download/install the standalone HMCE APK from this merged build, even
+    // though BuildConfig.APPLICATION_ID now equals the host package.
+    fun enabled(context: Context): Boolean = false
 
     /**
      * The certificate the project publishes releases under.
