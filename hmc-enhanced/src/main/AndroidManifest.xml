@@ -1,0 +1,236 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Telegram deep links require visibility so resolveActivity can find installed clients. -->
+    <!--
+        The self-updater. INTERNET is install-time and never prompted. The APK is handed to an
+        installer app rather than installed here, but REQUEST_INSTALL_PACKAGES is still declared:
+        the system's own installer refuses a request from an app that does not declare it (AOSP
+        InstallStart, "needs to declare permission"), and without it there is no 安装未知应用
+        switch for this app for the user to turn on. It grants nothing until they do.
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="com.yzc26623.HyperCanvas.permission.MANAGE_EXTENSION" />
+    <uses-permission android:name="com.yzc26623.HyperImmersive.permission.MANAGE_EXTENSION" />
+    <uses-permission android:name="com.yzc26623.HyperRear.permission.MANAGE_EXTENSION" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- UpdateJob: the update notification, its 12-hour check surviving a reboot, and its
+         network constraint (scheduling one without ACCESS_NETWORK_STATE throws). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- SendService: an upload that outlives the app being left. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+    <queries>
+        <package android:name="com.yzc26623.HyperMusicCoverEnhanced" />
+        <package android:name="top.yzc26623.HMCEnhanced" />
+        <package android:name="org.lsposed.manager" />
+        <!-- The module's own scopes: the home page's missing-scope card only names ones installed. -->
+        <package android:name="com.android.systemui" />
+        <package android:name="com.miui.miwallpaper" />
+        <package android:name="com.miui.aod" />
+        <package android:name="miui.systemui.plugin" />
+        <package android:name="com.yzc26623.HyperCanvas" />
+        <package android:name="com.yzc26623.HyperImmersive" />
+        <package android:name="com.yzc26623.HyperRear" />
+        <package android:name="com.puhboo.hyperstanza" />
+        <package android:name="com.yzc26623.HyperMask" />
+        <!-- HyperCanvas's card says whether the app it needs is there. -->
+        <package android:name="com.spotify.music" />
+        <!-- Whether a lyric provider module is installed, for the notice on the lyrics page.
+             Declared because package visibility is filtered from Android 11 on: without this the
+             lookup throws NameNotFound even when the package is there. -->
+        <package android:name="com.lidesheng.lyricinfo" />
+        <package android:name="com.lidesheng.lyricinfo.lite" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="tg" />
+        </intent>
+        <!--
+            The APK intent, so the updater can tell a device with no installer at all apart from
+            one that took the file. No installer is named: which app handles this is the user's
+            choice, made in Settings.
+        -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+    </queries>
+
+    <!-- Merged into HyperChanger: application-level identity, theme, icon, backup and
+         cleartext settings are owned by the host manifest. Only components, permissions,
+         queries and the window split property below are merged. -->
+    <application>
+        <property
+            android:name="android.window.PROPERTY_ACTIVITY_EMBEDDING_SPLITS_ENABLED"
+            android:value="true" />
+
+        <!-- Host (HyperChanger) owns the single MODULE_SETTINGS entry and desktop icon.
+             The HMCE settings UI is opened from the host settings via MainActivity. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:theme="@style/Theme.HyperMusicCover"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Kept as a component because LauncherIcon.kt toggles it, but without a LAUNCHER
+             filter so the host has the only desktop icon. -->
+        <activity-alias
+            android:name=".LauncherAlias"
+            android:exported="true"
+            android:targetActivity=".MainActivity">
+            <!-- The long-press menu: Settings (Features page) and Send logs. -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+
+        <activity
+            android:name=".SendLogsActivity"
+            android:taskAffinity=""
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- The other way back in while the icon is hidden: dial *#*#HMCENHANCED#*#* (46236426233). Both actions,
+             as InstallerX Revived registers them; the dialler decides which one it sends. -->
+        <receiver
+            android:name=".updater.UpdateReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".SendService"
+            android:foregroundServiceType="dataSync"
+            android:exported="false" />
+
+        <service
+            android:name=".updater.UpdateJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+
+        <receiver
+            android:name=".SecretCodeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.telephony.action.SECRET_CODE" />
+                <data
+                    android:scheme="android_secret_code"
+                    android:host="46236426233" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SECRET_CODE" />
+                <data
+                    android:scheme="android_secret_code"
+                    android:host="46236426233" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name=".LicenseActivity"
+            android:exported="false"
+            android:label="@string/third_party_licenses_title"
+            android:theme="@style/Theme.HyperMusicCover" />
+
+        <!-- The credits, opened from the About page's row under the licence list. -->
+        <activity
+            android:name=".CreditsActivity"
+            android:exported="false"
+            android:label="@string/about_credits"
+            android:theme="@style/Theme.HyperMusicCover" />
+
+        <!-- The features tab's two sub-screens, declared exactly like the licence list above:
+             an Activity each, so the platform supplies the transition and the back handling
+             rather than the features page imitating both. -->
+        <activity
+            android:name=".CoverActivity"
+            android:exported="false"
+            android:label="@string/features_cover_title"
+            android:theme="@style/Theme.HyperMusicCover" />
+
+        <activity
+            android:name=".ExtrasActivity"
+            android:exported="false"
+            android:label="@string/extras_section"
+            android:theme="@style/Theme.HyperMusicCover" />
+
+        <activity android:name=".MediaCardActivity" android:exported="false" />
+        <activity
+            android:name=".SentActivity"
+            android:exported="false"
+            android:theme="@style/Theme.HyperMusicCover" />
+        <activity
+            android:name=".FlipActivity"
+            android:exported="false"
+            android:label="@string/flip_title"
+            android:theme="@style/Theme.HyperMusicCover" />
+        <activity
+            android:name=".TabletActivity"
+            android:exported="false"
+            android:label="@string/tablet_title"
+            android:theme="@style/Theme.HyperMusicCover" />
+        <activity
+            android:name=".GlassActivity"
+            android:exported="false"
+            android:label="@string/glass_settings"
+            android:theme="@style/Theme.HyperMusicCover" />
+        <activity
+            android:name=".TweaksActivity"
+            android:exported="false"
+            android:label="@string/features_tweaks_title"
+            android:theme="@style/Theme.HyperMusicCover" />
+        <activity
+            android:name=".DictionaryActivity"
+            android:exported="false"
+            android:label="@string/lyrics_dictionaries"
+            android:theme="@style/Theme.HyperMusicCover" />
+
+        <activity
+            android:name=".MiniPlayerActivity"
+            android:exported="false"
+            android:label="@string/features_mini_title"
+            android:theme="@style/Theme.HyperMusicCover" />
+
+        <!-- The theme settings, opened from the settings page's interface section. Declared like
+             every other sub-screen above: an Activity, so the platform supplies the transition
+             and the back handling - gesture, button and predictive back - rather than the
+             settings page imitating all three. -->
+        <activity
+            android:name=".SetupActivity"
+            android:exported="false"
+            android:theme="@style/Theme.HyperMusicCover" />
+        <activity
+            android:name=".ThemeActivity"
+            android:exported="false"
+            android:label="@string/settings_theme"
+            android:theme="@style/Theme.HyperMusicCover" />
+
+        <!-- The payment codes, opened from the home page's donate card. -->
+        <activity
+            android:name=".DonateActivity"
+            android:exported="false"
+            android:label="@string/donate_title"
+            android:theme="@style/Theme.HyperMusicCover" />
+
+        <!-- Classic xposed meta-data removed on merge: the host owns META-INF/xposed and its
+             xposeddescription, and the HMCE entry (com.os4.musiccover.Main) is registered in
+             the host java_init.list. The static scope is the host scope.list. -->
+
+        <!--
+            Serves the downloaded release to an installer app, and a log to the share sheet when
+            it could not be uploaded. Not exported; both paths are cache directories.
+        -->
+        <provider
+            android:name=".HmcFileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+</manifest>

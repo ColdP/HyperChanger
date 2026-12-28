@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand name is not localized. The merged HMCE library ships a localized
+         app_name in values-zh that otherwise overrides the host default label on
+         Chinese locales, so pin it here at the app-module priority (highest). -->
+    <string name="app_name">HyperChanger</string>
+</resources>

@@ -2249,10 +2249,8 @@ private fun Shell(
     )
     val backdrop = rememberLayerBackdrop()
     val rootMiuixSurface = MiuixTheme.colorScheme.surface
-    val rootMiuixBackdrop = rememberMiuixLayerBackdrop {
-        drawRect(rootMiuixSurface)
-        drawContent()
-    }
+    // miuix 0.9.5-rc06: backgroundColor is painted before the auto-recorded content.
+    val rootMiuixBackdrop = rememberMiuixLayerBackdrop(backgroundColor = rootMiuixSurface)
     var homeSearchActive by remember { mutableStateOf(false) }
     var homeSearchExpanded by remember { mutableStateOf(false) }
     var homeSearchProgress by remember { mutableFloatStateOf(0f) }
@@ -12166,6 +12164,7 @@ private fun Lock(
         ScopeApplication.AOD,
     ),
 ) { p, scroll ->
+    val context = LocalContext.current
     AppList(p, scroll, 28) {
         item {
             Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
@@ -12180,6 +12179,17 @@ private fun Lock(
                 SharedViewArrowPreference(
                     title = tr("\u901a\u77e5\u4e0e\u8d85\u7ea7\u5c9b", "\u901a\u77e5\u4e0e\u8d85\u7ea7\u5c9b"),
                     onClick = { open(PageId.LOCK_NOTIFICATION_ISLAND) },
+                )
+                SharedViewArrowPreference(
+                    title = tr("htTransitOpenSettings", "导航岛设置"),
+                    summary = tr("htTransitOpenSettingsSummary", "高德导航超级岛、步行导航与骑行退出；修改后重启系统界面生效"),
+                    onClick = {
+                        openBundledSettings(
+                            context,
+                            "io.github.amadeusssssss.hypertransit.MainActivity",
+                            "导航岛设置",
+                        )
+                    },
                 )
                 SharedViewArrowPreference(
                     title = tr("lockscreenMediaFeatures", "锁屏媒体"),
@@ -12973,13 +12983,16 @@ private fun MusicLockscreenPage(
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
+                MusicEnginePreference()
+            }
+            item {
                 Group(tr("musicMaster", "音乐锁屏总开关")) {
                     SwitchPreference(
                         title = tr("musicMaster", "音乐锁屏总开关"),
                         summary = when {
-                            conflicts.musicBlocked -> tr("musicHmcAllConflict", "检测到 HMC 已启用音乐锁屏和歌词，已自动停用对应功能")
-                            conflicts.coverConflict -> tr("musicHmcCoverConflict", "检测到 HMC 已启用音乐锁屏，已停用本模块封面和壁纸替换")
-                            conflicts.lyricsConflict -> tr("musicHmcLyricsConflict", "检测到 HMC 已启用锁屏歌词，已停用本模块锁屏歌词")
+                            conflicts.musicBlocked -> tr("musicHmcAllConflict", "检测到增强引擎已启用音乐锁屏和歌词，已自动停用对应功能")
+                            conflicts.coverConflict -> tr("musicHmcCoverConflict", "检测到增强引擎已启用音乐锁屏，已停用本模块封面和壁纸替换")
+                            conflicts.lyricsConflict -> tr("musicHmcLyricsConflict", "检测到增强引擎已启用锁屏歌词，已停用本模块锁屏歌词")
                             else -> tr("musicMasterSummary", "统一控制音乐锁屏和锁屏歌词；关闭后隐藏下方设置")
                         },
                         checked = visible,
@@ -13003,7 +13016,7 @@ private fun MusicLockscreenPage(
                         Group(tr("音乐锁屏", "音乐锁屏")) {
                             SwitchPreference(
                                 title = tr("音乐锁屏", "音乐锁屏"),
-                                summary = if (conflicts.coverConflict) tr("musicHmcCoverConflict", "检测到 HMC 已启用音乐锁屏，已停用本模块封面和壁纸替换")
+                                summary = if (conflicts.coverConflict) tr("musicHmcCoverConflict", "检测到增强引擎已启用音乐锁屏，已停用本模块封面和壁纸替换")
                                     else tr("需要同时重启“系统界面”和“壁纸”应用", "需要同时重启“系统界面”和“壁纸”应用"),
                                 checked = s.lockscreenMusicLockscreenEnabled && !conflicts.coverConflict,
                                 enabled = !conflicts.coverConflict,
@@ -13020,7 +13033,7 @@ private fun MusicLockscreenPage(
                         Group(tr("锁屏歌词", "锁屏歌词")) {
                             SwitchPreference(
                                 title = tr("锁屏歌词", "锁屏歌词"),
-                                summary = if (conflicts.lyricsConflict) tr("musicHmcLyricsConflict", "检测到 HMC 已启用锁屏歌词，已停用本模块锁屏歌词")
+                                summary = if (conflicts.lyricsConflict) tr("musicHmcLyricsConflict", "检测到增强引擎已启用锁屏歌词，已停用本模块锁屏歌词")
                                     else tr("hmcLyricsSummary", "支持歌词库、播放器歌词、词幕和在线歌词"),
                                 checked = s.lockscreenMusicLyricsEnabled && !conflicts.lyricsConflict,
                                 enabled = !conflicts.lyricsConflict,
@@ -17078,6 +17091,20 @@ private fun openProjects() = listOf(
     OpenProject("AndroidX", tr("\u591a\u4e2a\u7ec4\u4ef6", "\u591a\u4e2a\u7ec4\u4ef6"), tr("Activity\u3001Lifecycle\u3001Core \u7b49 Android \u57fa\u7840\u5e93", "Activity\u3001Lifecycle\u3001Core \u7b49 Android \u57fa\u7840\u5e93"), "https://github.com/androidx/androidx"),
     OpenProject(tr("HyperMusicCover", "HyperMusicCover"), tr("hmcSnapshot", "源码快照 2026-10-30"), tr("hmcAttribution", "音乐锁屏、歌词与锁屏胶囊；保留旧通知中心实现"), "https://github.com/zyl6932/HyperMusicCover", tr("hmcLicense", "AGPL-3.0-only；部分代码为 Apache-2.0 / GPL-3.0")),
     OpenProject(
+        tr("hmcEnhancedName", "HyperMusicCover-Enhanced"),
+        tr("hmcEnhancedVersion", "1.2.0（内置）"),
+        tr("hmcEnhancedAttribution", "增强音乐引擎：平板适配、小米沉浸歌词、锁屏封面/胶囊/播放器自定义与液态玻璃等，在 HyperChanger 内以增强引擎提供。"),
+        "https://github.com/Lewewe/HyperMusicCover-Enhanced",
+        tr("hmcEnhancedLicense", "AGPL-3.0-only"),
+    ),
+    OpenProject(
+        tr("htiName", "HyperTransitIsland"),
+        tr("htiVersion", "0.2.0（内置）"),
+        tr("htiAttribution", "高德地图导航超级岛、步行/骑行导航退出与背屏卡片，以“导航岛设置”内置提供。"),
+        "https://github.com/Amadeusssssss/HyperTransitIsland",
+        tr("htiLicense", "AGPL-3.0-only"),
+    ),
+    OpenProject(
         tr("HyperCeiler", "HyperCeiler"),
         tr("hyperCeilerVersions", "多个版本"),
         tr("hyperCeilerAttribution", "省电与电池、视频工具箱温控去除相关代码"),
@@ -17155,10 +17182,8 @@ internal fun AppPage(
     val scroll = MiuixScrollBehavior()
     val backdrop = rememberLayerBackdrop()
     val surface = MiuixTheme.colorScheme.surface
-    val progressiveBackdrop = rememberMiuixLayerBackdrop {
-        drawRect(surface)
-        drawContent()
-    }
+    // miuix 0.9.5-rc06: backgroundColor is painted before the auto-recorded content.
+    val progressiveBackdrop = rememberMiuixLayerBackdrop(backgroundColor = surface)
     val collapsedFraction = scroll.state.collapsedFraction.coerceIn(0f, 1f)
     val topBarMaterialProgress by animateFloatAsState(
         targetValue = collapsedFraction,
@@ -18360,6 +18385,104 @@ internal fun detectAppearanceMime(context: android.content.Context, uri: Uri): S
         name.endsWith(".xml") -> "application/xml"
         reported.isNotBlank() -> reported
         else -> "application/octet-stream"
+    }
+}
+
+/**
+ * Chooses which music runtime owns the lock-screen / control-centre media surfaces.
+ *
+ * - LEGACY (default): the original HyperChanger music engine, unchanged behaviour.
+ * - ENHANCED: the merged HyperMusicCover-Enhanced engine (tablet adaptation, MiSans520
+ *   immersive lyrics and its own cover/island features). The legacy entry points and the
+ *   runtime bridge are gated by [com.os4.musiccover.EngineGate] so the two never hook the
+ *   same surfaces at once. The choice is stored in the host remote-preferences group and
+ *   only takes effect after the user restarts SystemUI manually.
+ */
+@Composable
+private fun MusicEnginePreference() {
+    val context = LocalContext.current
+    val service by HookApplication.service.collectAsStateWithLifecycle()
+    val enginePrefs = remember(context) {
+        context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, android.content.Context.MODE_PRIVATE)
+    }
+    var enhanced by remember {
+        mutableStateOf(
+            enginePrefs.getString(
+                com.os4.musiccover.EngineGate.KEY,
+                com.os4.musiccover.EngineGate.LEGACY,
+            ) == com.os4.musiccover.EngineGate.ENHANCED,
+        )
+    }
+
+    LaunchedEffect(service) {
+        service?.let { svc ->
+            runCatching {
+                val remote = svc.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+                remote.getString(com.os4.musiccover.EngineGate.KEY, null)?.let { value ->
+                    enhanced = value == com.os4.musiccover.EngineGate.ENHANCED
+                    enginePrefs.edit().putString(com.os4.musiccover.EngineGate.KEY, value).apply()
+                }
+            }
+        }
+    }
+
+    fun persist(value: Boolean) {
+        val mode = if (value) {
+            com.os4.musiccover.EngineGate.ENHANCED
+        } else {
+            com.os4.musiccover.EngineGate.LEGACY
+        }
+        enhanced = value
+        enginePrefs.edit().putString(com.os4.musiccover.EngineGate.KEY, mode).apply()
+        service?.let { svc ->
+            runCatching {
+                svc.getRemotePreferences(REMOTE_PREFERENCE_GROUP).edit()
+                    .putString(com.os4.musiccover.EngineGate.KEY, mode).apply()
+            }
+        }
+    }
+
+    Group(tr("musicEngine", "音乐引擎")) {
+        SwitchPreference(
+            title = tr("hmcEngineEnhanced", "增强音乐引擎"),
+            summary = tr(
+                "hmcEngineEnhancedSummary",
+                "开启后由内置增强引擎接管锁屏与控制中心音乐、平板适配及小米沉浸歌词，无需另装模块；关闭使用经典引擎。切换后需手动重启“系统界面”生效；若增强模式异常，回到此处切回经典引擎即可。",
+            ),
+            checked = enhanced,
+            onCheckedChange = { persist(it) },
+        )
+        SharedViewArrowPreference(
+            title = tr("hmcEngineOpenSettings", "音乐锁屏增强设置"),
+            summary = if (enhanced) {
+                tr("hmcEngineOpenSettingsSummary", "配置平板布局、沉浸歌词字体与封面样式；修改后重启系统界面生效")
+            } else {
+                tr("hmcEngineOpenSettingsSummaryOff", "当前为经典引擎；可先在此配置，开启上方增强引擎并重启系统界面后生效")
+            },
+            onClick = { openBundledSettings(context, "com.os4.musiccover.MainActivity", "音乐锁屏增强设置") },
+        )
+    }
+}
+
+private fun openBundledSettings(context: android.content.Context, component: String, label: String) {
+    runCatching {
+        com.os4.musiccover.HostEmbed.embedded = true
+        val intent = android.content.Intent()
+            .setClassName(context.packageName, component)
+            .putExtra(com.os4.musiccover.HostEmbed.EXTRA_EMBEDDED, true)
+            // Keep the bundled screen in HyperChanger's task; NEW_TASK made it look like a
+            // separately installed app in the recent-apps list.
+            .addFlags(
+                android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
+        context.startActivity(intent)
+    }.onFailure { error ->
+        android.widget.Toast.makeText(
+            context,
+            "无法打开$label：${error.message}",
+            android.widget.Toast.LENGTH_LONG,
+        ).show()
     }
 }
 

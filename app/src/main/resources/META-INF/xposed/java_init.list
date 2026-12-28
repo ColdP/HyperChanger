@@ -1,8 +1,10 @@
 btm.m.os4.systemuihook.HyperSystemUiModule
 btm.m.os4.systemuihook.hypermusiccover.Main
+com.os4.musiccover.Main
 btm.m.os4.systemuihook.LeicaUnlockHook
 btm.m.os4.systemuihook.SettingsDeviceModule
 btm.m.os4.systemuihook.SystemUpdateModule
 btm.m.os4.systemuihook.ScreenRecorderModule
 btm.m.os4.systemuihook.RearScreenThemeApplyModule
 btm.m.os4.systemuihook.RearScreenWallpaperLimitModule
+io.github.amadeusssssss.hypertransit.Main

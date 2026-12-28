@@ -1169,10 +1169,9 @@ internal fun GlassProgressiveBlurBottomSheet(
     val light = MiuixTheme.colorScheme.surface.luminance() > .5f
     val sheetBaseColor = if (light) Color(0xFFF5F5F5) else Color(0xFF202022)
     val density = LocalDensity.current
-    val progressiveBackdrop = rememberMiuixLayerBackdrop {
-        drawRect(sheetBaseColor)
-        drawContent()
-    }
+    // miuix 0.9.5-rc06 removed the content-drawing lambda: backgroundColor is painted before
+    // the captured content, which the backdrop records itself (see LayerBackdropModifier).
+    val progressiveBackdrop = rememberMiuixLayerBackdrop(backgroundColor = sheetBaseColor)
     val glassBottomBackdrop = rememberLayerBackdrop {
         drawRect(sheetBaseColor)
         drawContent()
