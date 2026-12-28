@@ -1621,6 +1621,16 @@ final class CoverPush {
 
     private static volatile int sMissingArtworkGen = -1;
 
+    // Automatic track changes (a song ending and the player advancing itself) do not go through
+    // TransportControls.skipToNext, so noteSkip()/pushPredictedArtwork() never run and there is no
+    // predicted cover to bridge the gap. Some players publish the new session bitmap or the card
+    // thumbnail a few seconds after the title; the normal 14x120ms retry window can expire while
+    // the previous song's picture is still the only one available. A bounded grace window then
+    // re-reads every source instead of confirming the old fingerprint as the new track's cover.
+    private static volatile int sLateArtRounds;
+    private static final int LATE_ART_ROUNDS = 2;
+    private static final long LATE_ART_DELAY_MS = 1200L;
+
     private static boolean artworkRefreshActive() {
         return Main.sCoverMode;
     }
@@ -1651,6 +1661,34 @@ final class CoverPush {
     static void refreshArtworkQuality() {
         Main.worker().removeCallbacks(sQualityRefresh);
         Main.worker().post(sQualityRefresh);
+    }
+
+    /** Whether the cover currently published belongs to this track identity. */
+    static boolean artworkBelongsTo(String key) {
+        return Main.sameTrack(key, sArtKey);
+    }
+
+    private static volatile long sLastMetadataRetryMs;
+
+    /**
+     * Called on every metadata update that resolves to the same track as the one already known.
+     * Normally this only upgrades the artwork quality. But after an automatic track change whose
+     * first reads still returned the previous song's picture (or no bitmap at all), the published
+     * cover is not yet attributed to the new key; a later metadata update can carry the real
+     * artwork, so restart a bounded fresh read instead of the quality-only upgrade that would
+     * reject it on the key mismatch. Throttled so a metadata storm cannot restart the retry chain.
+     */
+    static void onMetadataMaybeRefresh(String key) {
+        if (!Main.sCoverMode) return;
+        if (artworkBelongsTo(key)) {
+            refreshArtworkQuality();
+            return;
+        }
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - sLastMetadataRetryMs < 2000L) return;
+        sLastMetadataRetryMs = now;
+        Xp.log(Main.TAG + "metadata refresh for a track without its cover yet, re-reading artwork");
+        pushArtAsync(true, true);
     }
 
     static void watchMetadataArtwork() {
@@ -1753,6 +1791,8 @@ final class CoverPush {
         final Context ctx = Main.sAppCtx;
         if (ctx == null) return;
         final int gen = ++Main.sPushGen;
+        // A fresh push is a real track change; the late-artwork grace window starts over.
+        if (fresh) sLateArtRounds = 0;
         if (!on) {
             sArtPrint = 0;
             sArtPixels = null;
@@ -1864,10 +1904,37 @@ final class CoverPush {
                     return;
                 }
                 if (stale) {
-                    // The next track off the same album really does have the same cover.
-                    Xp.log(Main.TAG + "same artwork as the last track, wallpaper left alone");
-                    sArtKey = Main.sTrackKey;
-                    startArtworkQualityWatch(ctx, gen, sArtKey);
+                    if (Main.sameTrack(key, sArtKey)) {
+                        // The next track off the same album really does have the same cover.
+                        Xp.log(Main.TAG + "same artwork as the last track, wallpaper left alone");
+                        sArtKey = Main.sTrackKey;
+                        startArtworkQualityWatch(ctx, gen, sArtKey);
+                        return;
+                    }
+                    // The track identity changed but the only picture still matches the previous
+                    // song: the source is lagging, not an album repeat. Do not relabel the old
+                    // bitmap with the new key and do not leave the lock screen on it forever;
+                    // re-run the read after a short delay, a bounded number of times.
+                    if (sLateArtRounds < LATE_ART_ROUNDS && gen == Main.sPushGen
+                            && Main.sameTrack(key, Main.sTrackKey)) {
+                        sLateArtRounds++;
+                        final int lateGen = gen;
+                        final String lateKey = key;
+                        Xp.log(Main.TAG + "track changed but artwork is still the previous one, "
+                                + "late retry " + sLateArtRounds + "/" + LATE_ART_ROUNDS);
+                        Main.worker().postDelayed(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (Main.sCoverMode && lateGen == Main.sPushGen
+                                        && Main.sameTrack(lateKey, Main.sTrackKey)) {
+                                    tryPushArt(ctx, 0, true, lateGen);
+                                }
+                            }
+                        }, LATE_ART_DELAY_MS);
+                    } else {
+                        Xp.log(Main.TAG + "late artwork window exhausted for the new track; "
+                                + "waiting for the next metadata/URI refresh");
+                    }
                     return;
                 }
                 if (worse) {

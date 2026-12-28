@@ -11436,7 +11436,7 @@ public class Main extends XposedModule {
             // against - each payload once, three per track. Cheap enough to reach from a path
             // that a title-in-the-metadata player runs on every sung line.
             LockLyrics.onTrack(key, sWatched);
-            CoverPush.refreshArtworkQuality();
+            CoverPush.onMetadataMaybeRefresh(key);
             return;
         }
         sTrackKey = key;
