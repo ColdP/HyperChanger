@@ -92,6 +92,54 @@ internal object LockscreenClockTiltRenderer {
         }
     }
 
+    /** 跟随组件（mTextArea 日期行 / mSignatureTextContainer 签名行）的 3D 世界矩阵；
+     *  由父容器 drawChild 变换整个子 View（含背景/裁剪），与时钟数字同一套世界矩阵。 */
+    private val componentRowMatrix = Collections.synchronizedMap(WeakHashMap<View, Matrix>())
+    private val componentRowWorld = Collections.synchronizedMap(WeakHashMap<View, Matrix>())
+    private val lastClockRect = Collections.synchronizedMap(WeakHashMap<View, RectF>())
+    private val lastClockParams = Collections.synchronizedMap(WeakHashMap<View, ClockTilt3dParams>())
+
+    fun getComponentRowMatrix(row: View): Matrix? = componentRowMatrix[row]
+    fun getComponentRowWorld(row: View): Matrix? = componentRowWorld[row]
+    fun clearAllFollowRows() {
+        componentRowMatrix.clear()
+        componentRowWorld.clear()
+    }
+    fun recordClockTilt(clockRoot: View, rect: RectF, params: ClockTilt3dParams) {
+        lastClockRect[clockRoot] = RectF(rect)
+        lastClockParams[clockRoot] = params
+    }
+    fun clearClockTilt(clockRoot: View) {
+        lastClockRect.remove(clockRoot)
+        lastClockParams.remove(clockRoot)
+    }
+    fun lastClockTilt(clockRoot: View): Pair<RectF, ClockTilt3dParams>? {
+        val r = lastClockRect[clockRoot] ?: return null
+        val p = lastClockParams[clockRoot] ?: return null
+        return RectF(r) to p
+    }
+
+    /**
+     * 组件行跟随时钟 3D 形变：用与时钟数字完全相同的 frontWorld 矩阵，
+     * 并存一份「行局部坐标」版本（buildLocalMatrix(world, row.left, row.top)），
+     * 使整个容器（文字 + 背景 + 裁剪）一起斜，且斜率严格贴着时钟上边。
+     */
+    fun applyComponentRowTilt(
+        row: View,
+        clockRect: RectF,
+        canvasW: Float,
+        params: ClockTilt3dParams,
+    ) {
+        val world = buildWorldMatrix(clockRect, canvasW, params.normalized())
+        componentRowWorld[row] = world
+        componentRowMatrix[row] = buildLocalMatrix(world, row.left.toFloat(), row.top.toFloat())
+    }
+
+    fun clearComponentRowTilt(row: View) {
+        componentRowMatrix.remove(row)
+        componentRowWorld.remove(row)
+    }
+
     fun tiltKeySuffix(view: View): String {
         val sig = viewTiltSig[view] ?: return ""
         return "#tilt:$sig"
@@ -242,6 +290,30 @@ internal object LockscreenClockTiltRenderer {
                 matrix.postScale(safeScale, safeScale, cx, cy)
             }
         }
+        // 3D 透视（Camera.rotateY）会让投影包围盒中心偏离旋转中心
+        //（真机 1440 宽、yaw=24°：投影中心 656.6 vs 屏幕中心 719，左偏 62px）。
+        // 按投影包围盒中心补一次水平平移，保证收窄后仍居中排版。
+        if (canvasW > 64f && zOffsetWorldPx == 0f && extraBiasX == 0f && extraBiasY == 0f) {
+            val corners = floatArrayOf(
+                clockRect.left, clockRect.top,
+                clockRect.right, clockRect.top,
+                clockRect.right, clockRect.bottom,
+                clockRect.left, clockRect.bottom,
+            )
+            matrix.mapPoints(corners)
+            var minX = Float.POSITIVE_INFINITY
+            var maxX = Float.NEGATIVE_INFINITY
+            for (i in 0 until 4) {
+                val x = corners[i * 2]
+                if (!x.isFinite()) return matrix
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+            }
+            val projectedCenter = (minX + maxX) / 2f
+            val desiredCenter = canvasW / 2f
+            val dx = desiredCenter - projectedCenter
+            if (abs(dx) > 0.5f) matrix.postTranslate(dx, 0f)
+        }
         return matrix
     }
 
@@ -306,7 +378,7 @@ internal object LockscreenClockTiltRenderer {
         return min(leftOverflow, rightOverflow).coerceIn(0.65f, 1f)
     }
 
-    private fun buildLocalMatrix(worldMatrix: Matrix, offsetX: Float, offsetY: Float): Matrix =
+    fun buildLocalMatrix(worldMatrix: Matrix, offsetX: Float, offsetY: Float): Matrix =
         Matrix(worldMatrix).apply {
             preTranslate(offsetX, offsetY)
             postTranslate(-offsetX, -offsetY)
