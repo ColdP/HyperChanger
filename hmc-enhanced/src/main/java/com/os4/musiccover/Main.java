@@ -11425,8 +11425,8 @@ public class Main extends XposedModule {
     /** Explicit pill taps and scene restoration must bypass the automatic entry preference. */
     private static void onMediaUpdate(boolean explicitEntry) {
         MiniPlayerRuntime.refresh();
-        // A track/state change can rebind the clock view and reset its alpha; re-assert the
-        // hidden-large-clock state before the early-return guards.
+        // A track/state change can rebind the clock view; clear any stale alpha=0 left by an
+        // older build and ask the collapse frame to re-apply the compact top-clock pose.
         ClockCollapse.applyClockVisibility();
         Xp.log(TAG + "HMCART onMediaUpdate enter auto=" + sAuto + " cardShowing=" + sCardShowing
                 + " cover=" + sCoverMode + " lock=" + sLockCover + " keyguard=" + keyguardShowing());
@@ -11999,8 +11999,8 @@ public class Main extends XposedModule {
             return;
         }
         if (!LockLyrics.hasDisplayContent()) {
+            // Bundled HC: stay silent when this track has no displayable lyrics; keep the cover.
             Xp.log(TAG + "HMCART page-toggle: no display content");
-            toastMusic("当前歌曲暂无可显示的歌词");
             return;
         }
         boolean fromPlayer = LockLyrics.playerChosen();

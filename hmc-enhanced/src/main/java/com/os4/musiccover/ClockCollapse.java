@@ -791,6 +791,8 @@ final class ClockCollapse {
     private static final Live ARTWORK_FIT = new Live();
     private static final float INLINE_CLOCK_GAP_DP = 8f;
     private static final float INLINE_CLOCK_MARGIN_DP = 16f;
+    /** Gap between the date/weather row and the compact top time in the bundled HC mode. */
+    private static final float TOP_SMALL_GAP_DP = 6f;
 
     private static float inlineUnit(Live m) {
         float d = Main.density();
@@ -803,6 +805,30 @@ final class ClockCollapse {
 
     private static float inlineTop(Live m, float dateTop, float unit) {
         return dateTop + m.dateInk.centerY() - m.box.height() * unit / m.unit / 2f;
+    }
+
+    /**
+     * Bundled HC "small top clock": scale the time digits to roughly the date/weather row's
+     * height (clamped to a readable dp range), so date and time stack as a compact top block
+     * instead of the oversized lock-screen clock. Returns the pose unit (see {@link #writePose}),
+     * where drawn ink height is {@code m.box.height() * unit / m.unit}.
+     */
+    private static float topSmallUnit(Live m, float nativeUnit) {
+        float d = Main.density();
+        float targetInk = m.dateH > 0 ? m.dateH * 0.92f : 17f * d;
+        targetInk = Math.max(14f * d, Math.min(22f * d, targetInk));
+        float unit = m.box.height() > 0f
+                ? m.unit * targetInk / m.box.height()
+                : m.unit * 0.22f;
+        if (nativeUnit > 0f) unit = Math.min(unit, nativeUnit);
+        return Math.max(unit, m.unit * 0.12f);
+    }
+
+    /** Music cover/lyrics page on a lit keyguard: the compact two-line top clock is wanted. */
+    static boolean topSmallClockActive(Phase phase) {
+        return Main.sHideClockOnMusic && Main.coverModeOn()
+                && Main.keyguardShowing() && Main.screenOn()
+                && (phase == Phase.ENTER || phase == Phase.ON);
     }
 
     private static float artworkClockTop(Live m, float unit) {
@@ -1995,25 +2021,13 @@ final class ClockCollapse {
     }
 
     /**
-     * Bundled HC option "hide the large clock on the music lock screen". While the cover or
-     * lyrics page is up on a lit keyguard, the time-digit group ({@code time_group}) is faded out
-     * but the date/weather line is kept. The view is never GONE, so the OEM clock layout and the
-     * geometry reads stay valid. Every other phase (exit, AOD, off) restores full opacity.
+     * Bundled HC "small top clock on the music lock screen" setting changed. The compact pose is
+     * applied every frame in {@link #frame()}; here we only make sure an older build that faded
+     * the time group to alpha 0 does not leave it hidden, and ask for a fresh frame.
      */
     static void applyClockVisibility() {
-        applyClockVisibility(sPhase);
-    }
-
-    private static void applyClockVisibility(Phase phase) {
-        boolean hide = Main.sHideClockOnMusic && Main.coverModeOn()
-                && Main.keyguardShowing() && Main.screenOn()
-                && (phase == Phase.ENTER || phase == Phase.ON);
-        float want = hide ? 0f : 1f;
-        for (View root : Main.clockRoots()) {
-            View g = Main.clockTarget(root);
-            if (g == null) continue;
-            if (g.getAlpha() != want) g.setAlpha(want);
-        }
+        restoreClockAlpha();
+        invalidate();
     }
 
     private static void restoreClockAlpha() {
@@ -2713,7 +2727,7 @@ final class ClockCollapse {
     private static void frame() {
         Phase phase = sPhase;
         if (phase == Phase.OFF) return;
-        applyClockVisibility(phase);
+        restoreClockAlpha();
         // The cover holds the y, so the room is not asked while it is up: the yes/no the faces
         // are told is checked from here instead (NotifPresence).
         NotifPresence.recheck();
@@ -2877,6 +2891,17 @@ final class ClockCollapse {
             coverDate = coverDateY(m.date) + offset;
             coverTop += (inlineTop(m, coverDate, besideUnit) - coverTop) * inline;
             coverUnit += (besideUnit - coverUnit) * inline;
+        }
+
+        // Bundled HC: compact two-line top clock (date/weather row, then a small time centred
+        // under it). Applied before the room clamp so the small pose never triggers an upward
+        // overflow shift; EXIT/AOD skip it and hand the full-size clock back to the OEM.
+        if (topSmallClockActive(phase)) {
+            float smallUnit = topSmallUnit(m, nativeUnit);
+            coverUnit = smallUnit;
+            float dateBase = !Float.isNaN(coverDate) ? coverDate
+                    : (!Float.isNaN(m.dateTop) ? m.dateTop : coverDateY(null));
+            coverTop = dateBase + m.dateH + TOP_SMALL_GAP_DP * d;
         }
 
         // Notifications. The OEM squeezes its full clock out of their way - down to its minimum

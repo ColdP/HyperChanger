@@ -23,8 +23,8 @@
     <string name="cover_glow_style_mesh">网格渐变</string>
     <string name="clock_size">大封面时的时钟大小</string>
     <string name="clock_beside_date">时钟显示在日期旁</string>
-    <string name="hide_clock_on_music">音乐锁屏隐藏大时钟</string>
-    <string name="hide_clock_on_music_summary">进入专辑封面或歌词页时隐藏大时间数字（保留日期与天气），右侧按键只在封面与歌词之间切换。</string>
+    <string name="hide_clock_on_music">音乐锁屏顶部小时钟</string>
+    <string name="hide_clock_on_music_summary">进入专辑封面或歌词页时，把大时间数字缩小并居中显示在日期/天气行下方（日期、时间分两行）；退出后恢复大时钟。</string>
     <string name="clock_beside_date_summary">参考 iOS 27，展开大封面或全屏歌词时，时钟缩小并移到日期左侧，最大化显示区域。\n仅适用于日期独立显示的时钟样式。</string>
     <string name="clock_force_colon">时钟强制显示冒号</string>
     <string name="clock_force_colon_summary">部分样式不生效</string>
