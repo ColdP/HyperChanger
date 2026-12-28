@@ -19,6 +19,20 @@ android {
 
     defaultConfig {
         minSdk = 35
+
+        // The standalone app injected these via buildConfigField; the library keeps the same
+        // BuildConfig shape so merged sources compile unchanged. APPLICATION_ID is the original
+        // standalone package: runtime component/resource lookups must instead use
+        // context.packageName (the host applicationId) and are fixed in a follow-up.
+        buildConfigField("String", "APPLICATION_ID", "\"top.yzc26623.HMCEnhanced\"")
+        buildConfigField("String", "VERSION_NAME", "\"1.2.0\"")
+        buildConfigField("int", "VERSION_CODE", "10200000")
+        buildConfigField("boolean", "LEGACY", "false")
+        buildConfigField(
+            "String",
+            "UPDATE_API_URL",
+            "\"https://api.github.com/repos/Lewewe/HyperMusicCover-Enhanced/releases\"",
+        )
     }
 
     compileOptions {

@@ -67,31 +67,20 @@
             android:name="android.window.PROPERTY_ACTIVITY_EMBEDDING_SPLITS_ENABLED"
             android:value="true" />
 
+        <!-- Host (HyperChanger) owns the single MODULE_SETTINGS entry and desktop icon.
+             The HMCE settings UI is opened from the host settings via MainActivity. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:theme="@style/Theme.HyperMusicCover"
-            android:windowSoftInputMode="adjustResize">
-            <!-- What LSPosed looks for before it falls back to the launcher entry, so the manager
-                 can still open the app while the icon below is hidden. -->
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
-            </intent-filter>
-        </activity>
+            android:windowSoftInputMode="adjustResize" />
 
-        <!--
-            The desktop icon lives on an alias rather than on MainActivity, so hiding it disables
-            only this entry point and never the activity itself.
-        -->
+        <!-- Kept as a component because LauncherIcon.kt toggles it, but without a LAUNCHER
+             filter so the host has the only desktop icon. -->
         <activity-alias
             android:name=".LauncherAlias"
             android:exported="true"
             android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <!-- The long-press menu: Settings (Features page) and Send logs. -->
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity-alias>
