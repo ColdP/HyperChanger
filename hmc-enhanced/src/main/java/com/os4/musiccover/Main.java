@@ -12009,7 +12009,12 @@ public class Main extends XposedModule {
             Xp.log(TAG + "HMCART page-toggle: split-lyrics route showing=" + showing);
             if (!showing) SplitLyrics.side(true);
             onTwoFingerTap(false);
-            applyMediaCard();
+            // Same mid-animation re-entrancy as the phone route: the SplitLyrics spring and the
+            // card guard own the artwork/width. A full applyMediaCard() re-walked the tree and
+            // reset the artwork scale baseline while the cover was sliding, which read as a
+            // stutter before the cover settled. The morph-only channel runs the same conditional
+            // assertMediaCard() without the full rebind / guard reinstall.
+            refreshMediaCardForMorph();
             return;
         }
         boolean lyricsNow = LockLyrics.lyricsShowing()
@@ -12028,7 +12033,15 @@ public class Main extends XposedModule {
                 beginCompactArtworkMorph(to == CoverMorphRoute.COVER);
             }
         }
-        if (LockLyrics.setLyricsPage(open, sTrackKey, sWatched)) applyMediaCard();
+        if (LockLyrics.setLyricsPage(open, sTrackKey, sWatched)) {
+            // The cover<->lyrics morph owns card sync while it flies: CoverMorphLayer.run() and
+            // doFrame() call refreshMediaCardForMorph() + CoverCardLayer.refresh() on every frame.
+            // The heavy applyMediaCard() re-walks the view tree, resets the artwork scale baseline
+            // and reinstalls the card guard mid-flight; that re-entry stalled the handoff and let
+            // the real cover scale a second time after the morph had landed ("pause, then zoom").
+            // Use the morph-only channel. The action4 glyph re-asserts itself on every pre-draw.
+            refreshMediaCardForMorph();
+        }
     }
 
     private static void toastMusic(String msg) {

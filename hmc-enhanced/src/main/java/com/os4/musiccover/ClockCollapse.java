@@ -826,9 +826,15 @@ final class ClockCollapse {
 
     /** Music cover/lyrics page on a lit keyguard: the compact two-line top clock is wanted. */
     static boolean topSmallClockActive(Phase phase) {
-        return Main.sHideClockOnMusic && Main.coverModeOn()
-                && Main.keyguardShowing() && Main.screenOn()
-                && (phase == Phase.ENTER || phase == Phase.ON);
+        if (!Main.sHideClockOnMusic || !Main.coverModeOn()) return false;
+        // ENTER only runs on the lit keyguard cover path: the AOD branch returns before reaching
+        // this point. On a wake predraw screenOn()/keyguardShowing() can still be stale for the
+        // very first frame, so gate ENTER on cover mode alone and apply the compact pose from
+        // frame one (together with the start-pose pin in frame()); otherwise the clock is drawn
+        // oversized for a frame and snaps down, the "first light-up looks too big then settles"
+        // split. The steady ON state keeps the strict keyguard/screen gate.
+        if (phase == Phase.ENTER) return true;
+        return phase == Phase.ON && Main.keyguardShowing() && Main.screenOn();
     }
 
     private static float artworkClockTop(Live m, float unit) {
@@ -2936,6 +2942,18 @@ final class ClockCollapse {
                     if (!Float.isNaN(coverDate)) coverDate -= overflow;
                 }
             }
+        }
+
+        // Bundled HC: with the compact two-line top clock as the target, a wake from AOD must
+        // not play the oversized doze clock shrinking into it (the "first light-up looks too
+        // big, then snaps to normal" split). Pin the ENTER start pose to the final compact pose
+        // so the first lit frame already carries the unified size and place; the card/glass
+        // entry below still animates. EXIT re-captures from the live view via exit()->
+        // captureFrom(), so handing the full-size clock back is unaffected.
+        if (phase == Phase.ENTER && topSmallClockActive(phase)) {
+            sFromUnit = coverUnit;
+            sFromTop = coverTop;
+            if (!Float.isNaN(coverDate)) sFromDate = coverDate;
         }
 
         float top, unit, date, card, glass;
