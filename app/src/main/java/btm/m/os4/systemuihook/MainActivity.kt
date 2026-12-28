@@ -17073,6 +17073,20 @@ private fun openProjects() = listOf(
     OpenProject("AndroidX", tr("\u591a\u4e2a\u7ec4\u4ef6", "\u591a\u4e2a\u7ec4\u4ef6"), tr("Activity\u3001Lifecycle\u3001Core \u7b49 Android \u57fa\u7840\u5e93", "Activity\u3001Lifecycle\u3001Core \u7b49 Android \u57fa\u7840\u5e93"), "https://github.com/androidx/androidx"),
     OpenProject(tr("HyperMusicCover", "HyperMusicCover"), tr("hmcSnapshot", "源码快照 2026-10-30"), tr("hmcAttribution", "音乐锁屏、歌词与锁屏胶囊；保留旧通知中心实现"), "https://github.com/zyl6932/HyperMusicCover", tr("hmcLicense", "AGPL-3.0-only；部分代码为 Apache-2.0 / GPL-3.0")),
     OpenProject(
+        tr("hmcEnhancedName", "HyperMusicCover-Enhanced"),
+        tr("hmcEnhancedVersion", "1.2.0（内置）"),
+        tr("hmcEnhancedAttribution", "增强音乐引擎：平板适配、小米沉浸歌词（Misans520）、锁屏封面/胶囊/播放器自定义与液态玻璃等，在 HyperChanger 内以增强引擎提供。"),
+        "https://github.com/Lewewe/HyperMusicCover-Enhanced",
+        tr("hmcEnhancedLicense", "AGPL-3.0-only"),
+    ),
+    OpenProject(
+        tr("htiName", "HyperTransitIsland"),
+        tr("htiVersion", "0.2.0（内置）"),
+        tr("htiAttribution", "高德地图导航超级岛、步行/骑行导航退出与背屏卡片，以“导航岛设置”内置提供。"),
+        "https://github.com/Amadeusssssss/HyperTransitIsland",
+        tr("htiLicense", "AGPL-3.0-only"),
+    ),
+    OpenProject(
         tr("HyperCeiler", "HyperCeiler"),
         tr("hyperCeilerVersions", "多个版本"),
         tr("hyperCeilerAttribution", "省电与电池、视频工具箱温控去除相关代码"),
@@ -18429,11 +18443,14 @@ private fun MusicEnginePreference() {
 
     fun openEmbeddedSettings(component: String, label: String) {
         runCatching {
+            com.os4.musiccover.HostEmbed.embedded = true
             val intent = android.content.Intent()
                 .setClassName(context.packageName, component)
+                .putExtra(com.os4.musiccover.HostEmbed.EXTRA_EMBEDDED, true)
+                // Stay in HyperChanger's task. NEW_TASK made the bundled screen surface as a
+                // second recent-apps card that looked like a separately installed app.
                 .addFlags(
-                    android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
-                        android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
                         android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP,
                 )
             context.startActivity(intent)

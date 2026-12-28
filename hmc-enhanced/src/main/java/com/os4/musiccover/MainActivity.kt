@@ -178,6 +178,9 @@ class MainActivity : ComponentActivity() {
         val savedSettings = AppSettings.load(this)
         getSharedPreferences(AppSettings.PREFS_NAME, MODE_PRIVATE)
             .registerOnSharedPreferenceChangeListener(prefsListener)
+        com.os4.musiccover.HostEmbed.embedded =
+            intent?.getBooleanExtra(com.os4.musiccover.HostEmbed.EXTRA_EMBEDDED, false) == true
+
         // Merged into HyperChanger (BuildConfig.LEGACY=false): the standalone setup wizard is
         // not part of the host flow. Mark it done so the embedded settings open directly; the
         // wizard Activity stays available from inside HMCE pages if ever needed.
@@ -308,8 +311,11 @@ private fun MainScreen(
     // The A/B tab only exists once unlocked from About (ExperimentsUnlock).
     val abUnlocked by remember { ExperimentsUnlock.state(context) }.collectAsState()
     val pageCount = if (abUnlocked == true) 6 else 5
-    val pagerState = rememberPagerState(initialPage = startPage, pageCount = { pageCount })
-    var selectedIndex by remember { mutableIntStateOf(startPage) }
+    val embedded = com.os4.musiccover.HostEmbed.embedded
+    // Embedded in HyperChanger: land on Features (page 1); standalone keeps its action default.
+    val initialPage = if (embedded) 1 else startPage
+    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { pageCount })
+    var selectedIndex by remember { mutableIntStateOf(initialPage) }
     var isNavigating by remember { mutableStateOf(false) }
     var navJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val scope = rememberCoroutineScope()
@@ -324,7 +330,7 @@ private fun MainScreen(
         rear.release.refreshLocal(context)
         alive.release.refreshLocal(context)
     }
-    val items = listOf(
+    val allItems = listOf(
         stringResource(R.string.tab_home),
         stringResource(R.string.tab_features),
         stringResource(R.string.tab_extensions),
@@ -333,11 +339,19 @@ private fun MainScreen(
         stringResource(R.string.tab_experiments),
     ).take(pageCount)
     // Remembered: a symbol is turned into a vector path by toImageVector, not looked up.
-    val icons = remember {
+    val allIcons = remember {
         listOf(MiuixIcons.Symbol.HomeScreen, MiuixIcons.Symbol.Tune, MiuixIcons.Symbol.GridView,
             MiuixIcons.Symbol.Settings, MiuixIcons.Symbol.Info, MiuixIcons.Symbol.VerticalSplit)
             .map { it.toImageVector() }
     }.take(pageCount)
+    // HyperChanger embedded mode exposes only Features (1) and Settings (3). Home holds donation /
+    // update / migration cards, Extensions downloads add-ons and About holds credits/license; those
+    // remain available in the standalone app. The pager keeps its original page indices, so the
+    // navigation bars map their visible position back through [visiblePages].
+    val visiblePages = if (embedded) listOf(1, 3) else allItems.indices.toList()
+    val items = visiblePages.map { allItems[it] }
+    val icons = visiblePages.map { allIcons[it] }
+    val navSelected = visiblePages.indexOf(selectedIndex).coerceAtLeast(0)
 
     /**
      * One flag per page rather than one counter shared by all pages.
@@ -411,7 +425,17 @@ private fun MainScreen(
     // only off the first page, so on the first one the system handles it as usual. Going through
     // goToPage rather than the pager directly means back and tapping the tab are the same
     // action, down to the refresh the pages do when they come to the front.
-    BackHandler(enabled = selectedIndex != 0) { goToPage(0) }
+    // Embedded mode only ever sits on Features(1)/Settings(3), so it is always off the hidden
+    // Home page and the handler stays enabled. On Features it finishes back to HyperChanger; on
+    // Settings it first returns to Features. Standalone keeps the original Home-first behaviour.
+    BackHandler(enabled = selectedIndex != 0) {
+        if (embedded) {
+            if (pagerState.currentPage == 3) goToPage(1)
+            else (context as? android.app.Activity)?.finish()
+        } else {
+            goToPage(0)
+        }
+    }
 
     // A tablet held sideways gets the side rail HyperOS's own tablet apps use; anything else keeps the bottom bar.
     // Asks the screen, not this window, so the rail stays when a sub-page splits the window in half.
@@ -421,13 +445,14 @@ private fun MainScreen(
     val useRail = screen.width() > screen.height() && minOf(screen.width(), screen.height()) / density >= 600
     val railItems: @Composable () -> Unit = {
         items.forEachIndexed { index, label ->
+            val page = visiblePages[index]
             NavigationRailItem(
-                selected = selectedIndex == index,
-                onClick = { goToPage(index) },
+                selected = navSelected == index,
+                onClick = { goToPage(page) },
                 icon = icons[index],
                 label = label,
                 // miuix's rail draws every item alike; dim the others the way the bottom bar does.
-                modifier = Modifier.alpha(if (selectedIndex == index) 1f else .5f),
+                modifier = Modifier.alpha(if (navSelected == index) 1f else .5f),
             )
         }
     }
@@ -448,11 +473,11 @@ private fun MainScreen(
                 mode = navBarMode,
                 items = items,
                 icons = icons,
-                selectedIndex = selectedIndex,
+                selectedIndex = navSelected,
                 backdrop = backdrop,
                 glass = glass,
                 blurActive = isBlurEnabled,
-                onItemSelected = { index -> goToPage(index) },
+                onItemSelected = { index -> goToPage(visiblePages[index]) },
             )
         }
     ) { globalPadding ->
@@ -474,6 +499,8 @@ private fun MainScreen(
                 state = pagerState,
                 beyondViewportPageCount = 1,
                 overscrollEffect = null,
+                // Embedded mode hides Home/Extensions/About; block swipe so they cannot be reached.
+                userScrollEnabled = !embedded,
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
                 Box(Modifier.padding(start = if (page == 4) 0.dp else railPad)) {
@@ -551,8 +578,8 @@ private fun MainScreen(
         if (navBarMode == 2) IosLiquidGlassNavigationBar(
             vertical = true,
             items = List(items.size) { i -> NavigationItem(items[i], icons[i]) },
-            selectedIndex = selectedIndex,
-            onItemClick = { goToPage(it) },
+            selectedIndex = navSelected,
+            onItemClick = { pos -> goToPage(visiblePages[pos]) },
             backdrop = glass,
             isBlurActive = isBlurEnabled,
         ) else Column(
@@ -575,7 +602,7 @@ private fun MainScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             items.forEachIndexed { index, label ->
-                GlassRailItem(selectedIndex == index, { goToPage(index) }, icons[index], label)
+                GlassRailItem(navSelected == index, { goToPage(visiblePages[index]) }, icons[index], label)
             }
         }
     }

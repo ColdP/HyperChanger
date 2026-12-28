@@ -200,6 +200,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        com.os4.musiccover.HostEmbed.embedded =
+            intent?.getBooleanExtra(com.os4.musiccover.HostEmbed.EXTRA_EMBEDDED, false) == true
         enabled = appPrefs.getBoolean(TransitContract.KEY_ENABLED, true)
         waitCountdown = appPrefs.getBoolean(TransitContract.KEY_WAIT_COUNTDOWN, false)
         rearCard = appPrefs.getBoolean(TransitContract.KEY_REAR_CARD, false)
@@ -699,6 +701,8 @@ private fun TransitSettingsScreen(
     onToggleAutoCheckUpdate: (Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
 ) {
+    val embedded = com.os4.musiccover.HostEmbed.embedded
+    val hostContext = androidx.compose.ui.platform.LocalContext.current
     val scrollBehavior = MiuixScrollBehavior()
     var confirmRestart by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
@@ -727,8 +731,15 @@ private fun TransitSettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = stringResource(R.string.ht_app_name),
+                title = if (embedded) "导航岛" else stringResource(R.string.ht_app_name),
                 scrollBehavior = scrollBehavior,
+                navigationIcon = {
+                    if (embedded) {
+                        IconButton(onClick = { (hostContext as? android.app.Activity)?.finish() }) {
+                            Text("‹", fontSize = 30.sp)
+                        }
+                    }
+                },
                 actions = {
                     IconButton(onClick = onRefresh) {
                         RefreshGlyph(color = MiuixTheme.colorScheme.onSurface)
@@ -922,7 +933,7 @@ private fun TransitSettingsScreen(
             }
 
             // 2. Custom v7 Super Island Hero Animation
-            item(key = "hero_anim") {
+            if (!embedded) item(key = "hero_anim") {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     TransitHeroAnimation()
                 }
@@ -964,7 +975,7 @@ private fun TransitSettingsScreen(
             }
 
             // 4. HMC Coexistence (prominent when installed, compact note otherwise)
-            item(key = "coexist") {
+            if (!embedded) item(key = "coexist") {
                 SmallTitle(text = stringResource(R.string.section_coexist))
                 Card(modifier = Modifier.fillMaxWidth()) {
                     if (hmcInstalled) {
@@ -984,7 +995,7 @@ private fun TransitSettingsScreen(
             }
 
             // 5. 13-Step Showcase & Maintenance
-            item(key = "demo") {
+            if (!embedded) item(key = "demo") {
                 SmallTitle(text = stringResource(R.string.section_demo))
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column {
@@ -1074,7 +1085,7 @@ private fun TransitSettingsScreen(
             }
 
             // 6. About & Open-Source Credits
-            item(key = "about") {
+            if (!embedded) item(key = "about") {
                 SmallTitle(text = stringResource(R.string.section_about))
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column {
