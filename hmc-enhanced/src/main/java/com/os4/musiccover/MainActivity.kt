@@ -348,7 +348,9 @@ private fun MainScreen(
     // update / migration cards, Extensions downloads add-ons and About holds credits/license; those
     // remain available in the standalone app. The pager keeps its original page indices, so the
     // navigation bars map their visible position back through [visiblePages].
-    val visiblePages = if (embedded) listOf(1, 3) else allItems.indices.toList()
+    // Host mode ships the Features page only: the Settings tab and its global prefs are hidden
+    // (theme/language follow the host/system); each feature still opens its own sub-screen.
+    val visiblePages = if (embedded) listOf(1) else allItems.indices.toList()
     val items = visiblePages.map { allItems[it] }
     val icons = visiblePages.map { allIcons[it] }
     val navSelected = visiblePages.indexOf(selectedIndex).coerceAtLeast(0)
@@ -460,7 +462,7 @@ private fun MainScreen(
     Box(Modifier.fillMaxSize()) {
     // Both rails sit over the pages rather than beside them, so a page's own background (About's)
     // can run under them; every other page keeps clear of the rail with this much at its start.
-    val railPad = if (!useRail) 0.dp else if (floatingRail) 100.dp else 81.dp
+    val railPad = if (embedded || !useRail) 0.dp else if (floatingRail) 100.dp else 81.dp
     CompositionLocalProvider(
         LocalHasPopupHost provides true,
         LocalPopupBackdrop provides if (isBlurEnabled) backdrop else null,
@@ -469,7 +471,7 @@ private fun MainScreen(
     Scaffold(
         modifier = Modifier.weight(1f),
         bottomBar = {
-            if (!useRail) BottomNavigationBar(
+            if (!embedded && !useRail) BottomNavigationBar(
                 mode = navBarMode,
                 items = items,
                 icons = icons,
@@ -497,7 +499,7 @@ private fun MainScreen(
         ) {
             HorizontalPager(
                 state = pagerState,
-                beyondViewportPageCount = 1,
+                beyondViewportPageCount = if (embedded) 0 else 1,
                 overscrollEffect = null,
                 // Embedded mode hides Home/Extensions/About; block swipe so they cannot be reached.
                 userScrollEnabled = !embedded,
@@ -515,7 +517,7 @@ private fun MainScreen(
                     1 -> FeaturesPageView(
                         isBlurEnabled = isBlurEnabled,
                         extraBottomPadding = navBarHeight,
-                        onSettingsTab = { goToPage(3) },
+                        onSettingsTab = { if (!embedded) goToPage(3) },
                     )
 
                     2 -> ExtensionsPageView(
@@ -559,7 +561,7 @@ private fun MainScreen(
     }
     }
     // miuix's NavigationRail scrolls its items from the top; this one centres them.
-    if (useRail && !floatingRail) Row(Modifier.fillMaxHeight()) {
+    if (!embedded && useRail && !floatingRail) Row(Modifier.fillMaxHeight()) {
         Column(
             Modifier.fillMaxHeight().width(80.dp),
             verticalArrangement = Arrangement.Center,
@@ -570,7 +572,7 @@ private fun MainScreen(
     // The floating bar on a tablet: a pill on the left, centred top to bottom. Drawn over the
     // page's backdrop, as the bottom bar is, so the glass has the page's surface behind it and
     // not the window's empty edge, which the lens pulled in as a black rim.
-    if (floatingRail) Box(
+    if (!embedded && floatingRail) Box(
         Modifier.fillMaxHeight().padding(start = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
