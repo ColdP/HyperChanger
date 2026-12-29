@@ -873,4 +873,6 @@
     <string name="hypermask_remove_failed">&#26080;&#27861;&#31227;&#38500; HyperMask&#65292;&#35831;&#26816;&#26597; root &#26435;&#38480;&#21518;&#37325;&#35797;&#12290;</string>
     <string name="hypermask_style_title">&#20999;&#27468;&#21160;&#30011;</string>
     <string name="hypermask_style_deck">&#21345;&#29260;</string>
+    <string name="amap_map">锁屏高德导航地图</string>
+    <string name="amap_map_summary">用高德步行或骑行导航时，在锁屏上全屏显示地图。\n锁屏状态下，拿到手机的人都能看到你的位置。</string>
 </resources>

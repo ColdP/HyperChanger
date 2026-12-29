@@ -32,7 +32,9 @@ final class LockHold {
         /** The album cover. Its entry fades the card on the clock's spring. */
         COVER(true),
         /** Canvas keeps the native-size clock at the top while its player stays expanded. */
-        CANVAS(false);
+        CANVAS(false),
+        /** AMap's navigation map: the cover's small clock, and nothing of the card. */
+        MAP(false);
 
         /**
          * Taking the lock screen re-runs the clock's entry even when another owner already has

@@ -62,6 +62,7 @@ object SettingsBackup {
     private const val KEY_ISLAND_ROUND_PERCENT = "islandRoundPercent"
     private const val KEY_ISLAND_RIM = "islandRim"
     private const val KEY_CLOCK_FULL_DEPTH = "clockFullDepth"
+    private const val KEY_AMAP_MAP = "amapMap"
     private const val KEY_LOCK_WIDGETS = "lockWidgets"
     private const val KEY_LOCK_WIDGETS_TOP = "lockWidgetsTop"
     private const val KEY_LOCK_WIDGET_SPEC = "lockWidgetSpec"
@@ -157,6 +158,7 @@ object SettingsBackup {
         json.put(KEY_ISLAND_ROUND_PERCENT, module.islandRoundPercent)
         json.put(KEY_ISLAND_RIM, module.islandRim)
         json.put(KEY_CLOCK_FULL_DEPTH, module.clockFullDepth)
+        json.put(KEY_AMAP_MAP, module.amapMap)
         json.put(KEY_LOCK_WIDGETS, module.lockWidgets)
         json.put(KEY_LOCK_WIDGETS_TOP, module.lockWidgetsTop)
         json.put(KEY_LOCK_WIDGET_SPEC, module.lockWidgetSpec)
@@ -319,6 +321,9 @@ object SettingsBackup {
             }
             if (obj.has(KEY_CLOCK_FULL_DEPTH)) {
                 ModuleBridge.setClockFullDepth(context, obj.getBoolean(KEY_CLOCK_FULL_DEPTH))
+            }
+            if (obj.has(KEY_AMAP_MAP)) {
+                ModuleBridge.setAmapMap(context, obj.getBoolean(KEY_AMAP_MAP))
             }
             // KEY_ISLAND_ROUND_ENDS: backups made while this was a switch.
             if (obj.has(KEY_ISLAND_ROUND_PERCENT)) {

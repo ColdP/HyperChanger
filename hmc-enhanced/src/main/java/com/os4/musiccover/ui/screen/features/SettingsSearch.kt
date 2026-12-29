@@ -99,7 +99,7 @@ private val PAGES = listOf(
     SearchPage(TabletActivity::class.java, 0, listOf(R.string.tablet_title),
         listOf(R.string.tablet_split_lyrics, R.string.tablet_capsule_left)),
     SearchPage(TweaksActivity::class.java, 0, listOf(R.string.features_tweaks_title, R.string.tweaks_lock_screen),
-        listOf(R.string.depth_open, R.string.clock_full_depth, R.string.hide_fingerprint, R.string.fod_after_face, R.string.fp_sink)),
+        listOf(R.string.depth_open, R.string.clock_full_depth, R.string.amap_map, R.string.hide_fingerprint, R.string.fod_after_face, R.string.fp_sink)),
     SearchPage(TweaksActivity::class.java, 1, listOf(R.string.features_tweaks_title, R.string.tweaks_tab_capsule),
         listOf(R.string.island_round_ends, R.string.island_rim, R.string.island_length)),
     SearchPage(TweaksActivity::class.java, 2, listOf(R.string.features_tweaks_title, R.string.tweaks_tab_iphone),
