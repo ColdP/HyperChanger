@@ -220,6 +220,7 @@ object ModuleBridge {
         val islandRim: Boolean = false,
         val islandLength: Int = 0,
     val clockFullDepth: Boolean = false,
+        val amapMap: Boolean = false,
         val lockWidgets: Boolean = false,
         val lockWidgetsTop: Boolean = true,
         val lockWidgetSpec: String = LockWidgetSpec.DEFAULT,
@@ -755,6 +756,9 @@ object ModuleBridge {
     fun setClockFullDepth(context: Context, on: Boolean) =
         send(context, "clockfulldepth") { putExtra("on", on) }
 
+    fun setAmapMap(context: Context, on: Boolean) =
+        send(context, "amapmap") { putExtra("on", on) }
+
     fun setIslandLength(context: Context, dp: Int) =
         send(context, "islandlength") { putExtra("v", IslandGesturePolicy.extraLength(dp)) }
 
@@ -1157,6 +1161,7 @@ object ModuleBridge {
             islandRim = b.getBoolean("islandrim", false),
             islandLength = IslandGesturePolicy.extraLength(b.getInt("islandlength", 0)),
             clockFullDepth = b.getBoolean("clockfulldepth", false),
+            amapMap = b.getBoolean("amapmap", false),
             lockWidgets = b.getBoolean("lockwidgets", false),
             lockWidgetsTop = b.getBoolean("lockwidgetstop", true),
             lockWidgetSpec = b.getString("lockwidgetspec") ?: LockWidgetSpec.DEFAULT,
