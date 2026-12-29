@@ -54,6 +54,12 @@ public final class AmapNav {
     private static boolean sShown;
     /** Shades the top of the map so the small clock reads over a light one. */
     private static View sScrim;
+    /** Holds map + scrim + AOD veil together, at the bottom of the keyguard root. */
+    private static FrameLayout sSlot;
+    /** Black dimmer over the map in a full-screen AOD doze. */
+    private static View sVeil;
+    /** Full-screen AOD detection and doze frame lifts. */
+    private static AodKeep sAod;
 
     public static boolean wanted() {
         return sEnabled;
@@ -110,28 +116,51 @@ public final class AmapNav {
         View c = Main.sContainer;
         View root = c == null ? null : c.getRootView();
         if (!(root instanceof ViewGroup) || !genuine(root.getContext())) return;
-        SurfaceView view = new SurfaceView(root.getContext());
+        Context ctx = root.getContext();
+        FrameLayout slot = new FrameLayout(ctx);
+        slot.setId(View.generateViewId());
+        slot.setTranslationZ(-10f);
+        ((ViewGroup) root).addView(slot, 0, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        SurfaceView view = new SurfaceView(ctx);
         // With an id: a view without one in a ConstraintLayout crashes SystemUI.
         view.setId(View.generateViewId());
         view.getHolder().setFormat(PixelFormat.TRANSLUCENT);
         view.setVisibility(View.INVISIBLE);
         view.setTranslationZ(-10f);
-        ((ViewGroup) root).addView(view, 0, new FrameLayout.LayoutParams(
+        slot.addView(view, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        View scrim = new View(root.getContext());
+
+        View scrim = new View(ctx);
         scrim.setId(View.generateViewId());
         scrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xB3000000, 0x66000000, 0}));
         scrim.setVisibility(View.INVISIBLE);
         scrim.setTranslationZ(-10f);
-        ((ViewGroup) root).addView(scrim, 1, new FrameLayout.LayoutParams(
+        slot.addView(scrim, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 Math.round(root.getResources().getDisplayMetrics().heightPixels * 0.4f)));
+
+        // Over the map, under the system clock (the slot sits below every keyguard view): dims
+        // the surface to the full-AOD brightness. It stays transparent in the lit lock screen,
+        // and the map is never shown in the plain AOD, so the veil is only ever used in a doze.
+        View veil = new View(ctx);
+        veil.setId(View.generateViewId());
+        veil.setBackgroundColor(0xFF000000);
+        veil.setAlpha(0f);
+        slot.addView(veil, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        sSlot = slot;
+        sVeil = veil;
         sScrim = scrim;
         sView = view;
+        sAod = new AodKeep(ctx, veil, () -> MAIN.post(AmapNav::applyVisibility));
+        sAod.start();
         sObserver = root.getViewTreeObserver();
         sObserver.addOnPreDrawListener(PRE_DRAW);
-        bind(root.getContext());
+        bind(ctx);
     }
 
     private static boolean genuine(Context ctx) {
@@ -178,19 +207,48 @@ public final class AmapNav {
             data.putBinder("hostToken", view.getHostToken());
             send(MSG_BIND, data);
         }
-        // The cover owns the backdrop while music's scene is up.
-        boolean show = !Main.sCoverMode && Main.onKeyguardNow() && Main.keyguardShowing()
-                && Main.screenOn() && !Main.bouncerShown();
+        applyVisibility();
+        return true;
+    };
+
+    /**
+     * Lit lock screen, or a FULL-SCREEN AOD doze (the dimmed lock screen still up). The plain AOD
+     * - a clock on black - hides the map: the panel is frozen and the keyguard views are dimmed
+     * away, so a third-party surface cannot be shown there. Called every pre-draw while lit and
+     * from the display listener while dozing (no frames are produced then).
+     */
+    private static void applyVisibility() {
+        SurfaceView view = sView;
+        if (view == null) return;
+        boolean locked = !Main.sCoverMode && Main.onKeyguardNow() && Main.keyguardShowing()
+                && !Main.bouncerShown();
+        boolean doze = sAod != null && sAod.isDozing();
+        boolean fullAod = sAod != null && sAod.isFullAod();
+        boolean show = doze ? (locked && fullAod) : (locked && Main.screenOn());
+
         if (show != sShown) {
             sShown = show;
             view.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
-            sScrim.setVisibility(view.getVisibility());
+            if (sScrim != null) sScrim.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
             Bundle data = extras(view);
             data.putInt("state", show ? 1 : 2);
             send(MSG_STATE, data);
+            Xp.log(TAG + "visibility " + (show ? "show" : "hide")
+                    + (doze ? " (full-aod)" : "") + " "
+                    + (sAod == null ? "no-aod" : sAod.stateText()));
         }
-        return true;
-    };
+
+        if (sVeil != null) {
+            float target = (doze && show) ? AodKeep.DOZE_VEIL : 0f;
+            if (doze) {
+                // No frames are produced in DOZE_SUSPEND: set the dim immediately, no animation.
+                sVeil.setAlpha(target);
+            } else if (sVeil.getAlpha() != target) {
+                sVeil.animate().alpha(target).setDuration(300L).start();
+            }
+        }
+        if (sAod != null) sAod.setBeat(doze && show);
+    }
 
     private static Bundle extras(SurfaceView view) {
         int w = view.getWidth(), h = view.getHeight();
@@ -258,13 +316,24 @@ public final class AmapNav {
                 // Never connected.
             }
         }
+        if (sAod != null) {
+            sAod.release();
+            sAod = null;
+        }
         LockHold.give(LockHold.Owner.MAP, Main.screenOnCached());
         view.clearChildSurfacePackage();
-        ViewGroup scrimParent = (ViewGroup) sScrim.getParent();
-        if (scrimParent != null) scrimParent.removeView(sScrim);
+        if (sSlot != null) {
+            ViewGroup slotParent = (ViewGroup) sSlot.getParent();
+            if (slotParent != null) slotParent.removeView(sSlot);
+        } else {
+            ViewGroup scrimParent = sScrim == null ? null : (ViewGroup) sScrim.getParent();
+            if (scrimParent != null) scrimParent.removeView(sScrim);
+            ViewGroup parent = (ViewGroup) view.getParent();
+            if (parent != null) parent.removeView(view);
+        }
+        sSlot = null;
+        sVeil = null;
         sScrim = null;
-        ViewGroup parent = (ViewGroup) view.getParent();
-        if (parent != null) parent.removeView(view);
         sView = null;
         sObserver = null;
         sConnection = null;
