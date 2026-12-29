@@ -29,7 +29,7 @@ import android.widget.FrameLayout;
  * map and hands SystemUI the surface, and its navigation notification says when to ask for it.
  * The surface sits under the shade window, so it takes no touches.
  */
-final class AmapNav {
+public final class AmapNav {
     private AmapNav() {}
 
     private static final String TAG = "[MCAmap] ";
@@ -55,7 +55,7 @@ final class AmapNav {
     /** Shades the top of the map so the small clock reads over a light one. */
     private static View sScrim;
 
-    static boolean wanted() {
+    public static boolean wanted() {
         return sEnabled;
     }
 
