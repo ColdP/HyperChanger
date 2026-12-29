@@ -821,6 +821,13 @@ final class CoverCardLayer extends View implements Choreographer.FrameCallback {
      * card - and is eased. Under a finger the card moves a few dozen px a frame.
      */
     private static final float CARRY_MAX = 0.25f;
+    /**
+     * Bundled HC: a lyrics<->cover switch re-lays-out the clock/media bounds and can change the
+     * square's side by a few dozen px in one frame. A side change beyond this (dp) is treated as a
+     * programmatic re-layout and eased instead of hard-carried; finger drags only translate and
+     * keep the side constant, so they never reach it.
+     */
+    private static final float SIDE_JUMP_DP = 2f;
     /** The last place the lit lock screen gave it - what the doze keeps. */
     private CoverCardStyle.Rect lockPlace;
     private CoverCardStyle.Rect bigCoverPlace;
@@ -1099,9 +1106,24 @@ final class CoverCardLayer extends View implements Choreographer.FrameCallback {
     /** Moves the drawn place by however far the goal moved since it was last seen. */
     private void carry(CoverCardStyle.Rect goal, boolean follow) {
         if (follow && !Float.isNaN(goalX) && !Float.isNaN(drawX)) {
+            float dx = goal.x - goalX;
             float dy = goal.y - goalY, ds = goal.side - goalSide;
-            if (Math.abs(dy) + Math.abs(ds) < goal.side * CARRY_MAX) {
-                drawX += goal.x - goalX;
+            float sideJumpPx = SIDE_JUMP_DP * getResources().getDisplayMetrics().density;
+            // A side change is a room re-layout (clock/media bounds settling after a page switch),
+            // not a finger drag. Do not hard-apply the whole rect jump here: leave draw at its old
+            // place and let followPlace's exponential ease glide x/y/side to the new goal, which
+            // removes the "pause then suddenly grow" cut. Tablet side lyrics own their spring.
+            boolean layoutResize = Math.abs(ds) >= sideJumpPx && !SplitLyrics.moving();
+            if (layoutResize) {
+                Xp.log("[MCCard] HMCART cover-resize side " + Math.round(goalSide) + "->"
+                        + Math.round(goal.side) + " y " + Math.round(goalY) + "->"
+                        + Math.round(goal.y) + " x " + Math.round(goalX) + "->" + Math.round(goal.x)
+                        + " draw=" + Math.round(drawX) + "," + Math.round(drawY) + ","
+                        + Math.round(drawSide) + " op=" + opacity + " scale=" + scale.value
+                        + " phase=" + ClockCollapse.phase()
+                        + " morph=" + CoverMorphLayer.active());
+            } else if (Math.abs(dy) + Math.abs(ds) < goal.side * CARRY_MAX) {
+                drawX += dx;
                 drawY += dy;
                 drawSide += ds;
             }
