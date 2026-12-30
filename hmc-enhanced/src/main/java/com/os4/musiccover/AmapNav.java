@@ -351,7 +351,23 @@ public final class AmapNav {
      * away, so a third-party surface cannot be shown there. Called every pre-draw while lit and
      * from the display listener while dozing (no frames are produced then).
      */
+    /**
+     * Keep the clock's MAP owner across sleeps, AOD and wakes so LockHold.clockHeld() never drops
+     * to false mid-navigation. Released only on unlock (keyguard no longer showing), navigation
+     * end, or when the user switches to the music page.
+     */
+    private static void syncMapClockHold() {
+        boolean want = sEnabled && sNavigating && sMapPageSelected && Main.keyguardShowing();
+        boolean has = LockHold.heldBy(LockHold.Owner.MAP);
+        if (want && !has) {
+            LockHold.take(LockHold.Owner.MAP, true, "amap");
+        } else if (!want && has) {
+            LockHold.give(LockHold.Owner.MAP, Main.screenOnCached());
+        }
+    }
+
     private static void applyVisibility() {
+        syncMapClockHold();
         SurfaceView view = sView;
         if (view == null) return;
         boolean locked = Main.onKeyguardNow() && Main.keyguardShowing() && !Main.bouncerShown();
@@ -373,11 +389,6 @@ public final class AmapNav {
         if (sScrim != null && sScrim.getVisibility() != wantVis) sScrim.setVisibility(wantVis);
         if (show != sShown) {
             sShown = show;
-            if (show) {
-                LockHold.take(LockHold.Owner.MAP, Main.screenOnCached(), "amap");
-            } else if (!locked || !sNavigating) {
-                if (LockHold.heldBy(LockHold.Owner.MAP)) LockHold.give(LockHold.Owner.MAP, Main.screenOnCached());
-            }
             Bundle data = extras(view);
             data.putInt("state", show ? 1 : 2);
             send(MSG_STATE, data);
@@ -385,8 +396,6 @@ public final class AmapNav {
                     + (doze ? " (doze)" : "") + " "
                     + (sAod == null ? "no-aod" : sAod.stateText()));
         }
-        if (!locked && LockHold.heldBy(LockHold.Owner.MAP)) LockHold.give(LockHold.Owner.MAP, Main.screenOnCached());
-
         if (sVeil != null) {
             float target = (show && (doze || !Main.screenOn())) ? AodKeep.DOZE_VEIL : 0f;
             if (sVeil.getAlpha() != target) sVeil.setAlpha(target);
@@ -534,6 +543,8 @@ public final class AmapNav {
             positionPill(sBackToMapPill);
             if (mapOverlayActive()) {
                 positionNavCard();
+            }
+            if (sMapPageSelected && sEnabled && sNavigating) {
                 enforceHiddenCardsOnMap();
             }
         } catch (Throwable ignored) {}
@@ -600,8 +611,8 @@ public final class AmapNav {
                 }
             }
             if (!sTransitioning) {
-                if (sHiddenCardParent != null && sHiddenCardParent.getAlpha() != 0f) sHiddenCardParent.setAlpha(0f);
-                if (sHiddenCard != null && sHiddenCard.getAlpha() != 0f) sHiddenCard.setAlpha(0f);
+                clipZero(sHiddenCardParent);
+                clipZero(sHiddenCard);
             }
         } else if (!sTransitioning) {
             restoreMediaCard();
@@ -623,20 +634,41 @@ public final class AmapNav {
     }
 
     private static void restoreMediaCard() {
-        if (sHiddenCard != null) {
-            sHiddenCard.setAlpha(1f);
-            sHiddenCard = null;
-        }
-        if (sHiddenCardParent != null) {
-            sHiddenCardParent.setAlpha(1f);
-            sHiddenCardParent = null;
-        }
         restoreForeignMapCards();
+        unclipView(sHiddenCard);
+        sHiddenCard = null;
+        unclipView(sHiddenCardParent);
+        sHiddenCardParent = null;
     }
 
-    // --- Suppress native focus-notification / transit RemoteViews card while map page is shown ---
+    // --- Suppress native focus-notification / transit RemoteViews card via empty clipBounds ---
+    // Clipping to a 0x0 rect hides background, text and arrow inside the RenderNode without
+    // touching alpha, so OEM pre-draw alpha animations can never fight us (no per-frame flicker).
+    private static final android.graphics.Rect ZERO_CLIP = new android.graphics.Rect(0, 0, 0, 0);
     private static final List<View> sHiddenForeign = new ArrayList<>();
-    private static final List<Float> sHiddenForeignAlpha = new ArrayList<>();
+    private static final java.util.Map<View, android.graphics.Rect> sOrigClips =
+            new java.util.HashMap<>();
+
+    private static void clipZero(View v) {
+        if (v == null || !v.isAttachedToWindow()) return;
+        if (!sOrigClips.containsKey(v)) {
+            android.graphics.Rect cur = v.getClipBounds();
+            sOrigClips.put(v, cur != null ? new android.graphics.Rect(cur) : null);
+        }
+        android.graphics.Rect cb = v.getClipBounds();
+        if (cb == null || !cb.isEmpty()) v.setClipBounds(ZERO_CLIP);
+    }
+
+    private static void unclipView(View v) {
+        if (v == null || !sOrigClips.containsKey(v)) return;
+        android.graphics.Rect orig = sOrigClips.remove(v);
+        try {
+            if (v.isAttachedToWindow()) {
+                android.graphics.Rect cb = v.getClipBounds();
+                if (cb != null && cb.isEmpty()) v.setClipBounds(orig);
+            }
+        } catch (Throwable ignored) {}
+    }
 
     private static void suppressForeignMapCards(boolean mapPage) {
         if (!mapPage) {
@@ -657,45 +689,28 @@ public final class AmapNav {
             boolean keep = false;
             for (View f : found) if (f == v) { keep = true; break; }
             if (!keep || v == null || !v.isAttachedToWindow()) {
-                if (v != null && v.isAttachedToWindow() && v.getAlpha() == 0f) {
-                    float old = sHiddenForeignAlpha.get(i);
-                    v.setAlpha(old > 0.01f ? old : 1f);
-                }
+                unclipView(v);
                 sHiddenForeign.remove(i);
-                sHiddenForeignAlpha.remove(i);
             }
         }
         for (View v : found) {
-            if (v == null || sHiddenForeign.contains(v)) continue;
-            sHiddenForeign.add(v);
-            float cur = v.getAlpha();
-            sHiddenForeignAlpha.add(cur > 0.01f ? cur : 1f);
-            v.setAlpha(0f);
+            if (v == null) continue;
+            if (!sHiddenForeign.contains(v)) sHiddenForeign.add(v);
+            clipZero(v);
         }
         enforceHiddenCardsOnMap();
     }
 
     private static void restoreForeignMapCards() {
-        for (int i = 0; i < sHiddenForeign.size(); i++) {
-            View v = sHiddenForeign.get(i);
-            float old = sHiddenForeignAlpha.get(i);
-            if (v != null && v.isAttachedToWindow() && v.getAlpha() == 0f) {
-                v.setAlpha(old > 0.01f ? old : 1f);
-            }
-        }
+        for (View v : sHiddenForeign) unclipView(v);
         sHiddenForeign.clear();
-        sHiddenForeignAlpha.clear();
     }
 
     private static void enforceHiddenCardsOnMap() {
         try {
-            if (sHiddenCard != null && sHiddenCard.getAlpha() != 0f) sHiddenCard.setAlpha(0f);
-            if (sHiddenCardParent != null && sHiddenCardParent.getAlpha() != 0f) {
-                sHiddenCardParent.setAlpha(0f);
-            }
-            for (View v : sHiddenForeign) {
-                if (v != null && v.isAttachedToWindow() && v.getAlpha() != 0f) v.setAlpha(0f);
-            }
+            clipZero(sHiddenCard);
+            clipZero(sHiddenCardParent);
+            for (View v : sHiddenForeign) clipZero(v);
         } catch (Throwable ignored) {}
     }
 
@@ -870,6 +885,8 @@ public final class AmapNav {
             if (sBackToMapPill != null && sBackToMapPill.getVisibility() != View.GONE) {
                 sBackToMapPill.setVisibility(View.GONE);
             }
+            sPillPlaced = false;
+            Main.reserveCardTitleRight(0);
             return;
         }
         if (sBackToMapPill == null || sBackToMapPill.getParent() != root) {
@@ -883,9 +900,11 @@ public final class AmapNav {
             pill.setTextSize(13f);
             pill.setTypeface(pill.getTypeface(), android.graphics.Typeface.BOLD);
             pill.setGravity(Gravity.CENTER);
-            pill.setBackground(roundBg(0xB31E2733, 16f, 0x66FFFFFF));
-            pill.setElevation(dp(8f));
-            pill.setPadding(dp(13), dp(7), dp(13), dp(7));
+            // Same frosted-white chip language as the map page "♪ 音乐" button, so it blends
+            // into the translucent music card instead of reading as a separate dark solid block.
+            pill.setBackground(roundBg(0x33FFFFFF, 18f, 0x40FFFFFF));
+            pill.setElevation(dp(2f));
+            pill.setPadding(dp(12), dp(6), dp(12), dp(6));
             pill.setClickable(true);
             pill.setOnClickListener(v -> {
                 Xp.log(TAG + "map page selected from nav pill (blur transition)");
@@ -907,7 +926,9 @@ public final class AmapNav {
         positionPill(pill);
     }
 
-    /** Place the nav switch pill inside the top-right corner of the music media card. */
+    private static boolean sPillPlaced;
+
+    /** Place the nav switch pill inside the title row at the top-right of the music media card. */
     private static void positionPill(TextView pill) {
         if (pill == null || pill.getVisibility() != View.VISIBLE || !(pill.getParent() instanceof View)) return;
         View parent = (View) pill.getParent();
@@ -919,11 +940,19 @@ public final class AmapNav {
         if (card != null && card.getHeight() > dp(80) && card.getWidth() > 0) {
             int[] cxy = new int[2];
             card.getLocationOnScreen(cxy);
-            px = (cxy[0] - pxy[0]) + card.getWidth() - pill.getWidth() - dp(14f);
-            py = (cxy[1] - pxy[1]) + dp(10f);
+            px = (cxy[0] - pxy[0]) + card.getWidth() - pill.getWidth() - dp(12f);
+            py = (cxy[1] - pxy[1]) + dp(12f);
+            sPillPlaced = true;
+            // Reserve the title's trailing space so the song name never runs under the pill.
+            Main.reserveCardTitleRight(pill.getWidth() + dp(22f));
         } else {
-            px = parent.getWidth() - pill.getWidth() - dp(20f);
-            py = parent.getHeight() * 0.58f;
+            // The card is temporarily missing (rebind): never float at 58% height, which is the
+            // lyric zone. Hide until the card is back; keep the last good position otherwise.
+            if (!sPillPlaced) {
+                pill.setVisibility(View.GONE);
+                Main.reserveCardTitleRight(0);
+            }
+            return;
         }
         if (Math.abs(pill.getX() - px) > 0.5f || Math.abs(pill.getY() - py) > 0.5f) {
             pill.setX(px);
@@ -1046,6 +1075,8 @@ public final class AmapNav {
                 ((ViewGroup) sBackToMapPill.getParent()).removeView(sBackToMapPill);
             }
             sBackToMapPill = null;
+            sPillPlaced = false;
+            Main.reserveCardTitleRight(0);
         }
         sTapAt = 0L;
         MAIN.removeCallbacks(SYNC_LOOP);

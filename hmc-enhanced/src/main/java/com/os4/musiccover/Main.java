@@ -7717,11 +7717,9 @@ public class Main extends XposedModule {
      * the display is off, or nothing was taken over - it is handed back in one frame.
      */
     private static void exitCoverMode(boolean animate) {
-        if (AmapNav.navigationActive() && onKeyguardNow() && keyguardShowing()) {
-            Xp.log(TAG + "exitCoverMode held on map page while navigation is active");
-            AmapNav.ensureMapPage();
-            return;
-        }
+        // Internal cover cleanup (track gone, sleep, session change) must run; while the MAP
+        // owner is held in LockHold the clock stays small and the map overlay keeps the lock
+        // screen covered. User-initiated exits are blocked in exitFromTap/exitBigCoverToNormalLock.
         CoverCardLayer.leaving();
         sCoverMode = false;
         TinyTemplate.sync();
@@ -10578,6 +10576,27 @@ public class Main extends XposedModule {
         } catch (Throwable ignored) {}
         String k = sCardKey;
         return sCardPresent && k != null && !k.isEmpty() && !k.contains("autonavi");
+    }
+
+    private static View sTitleReserveView;
+    private static int sTitleOrigPaddingRight = -1;
+
+    /**
+     * Reserves trailing padding on the lockscreen media title so the navigation pill never
+     * overlaps the song name. Re-applied every pre-draw while the pill is visible; restored to
+     * the OEM value when it hides. Survives card rebinds by re-capturing the new title view.
+     */
+    static void reserveCardTitleRight(int extraPx) {
+        View t = sCardTitle;
+        if (!(t instanceof TextView)) return;
+        if (t != sTitleReserveView) {
+            sTitleReserveView = t;
+            sTitleOrigPaddingRight = t.getPaddingRight();
+        }
+        int target = sTitleOrigPaddingRight + Math.max(0, extraPx);
+        if (t.getPaddingRight() != target) {
+            t.setPadding(t.getPaddingLeft(), t.getPaddingTop(), target, t.getPaddingBottom());
+        }
     }
 
     private static void exitBigCoverToNormalLock() {
