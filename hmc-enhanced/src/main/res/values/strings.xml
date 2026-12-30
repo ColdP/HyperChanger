@@ -374,6 +374,8 @@
     <string name="lyrics_search_extended">Extended</string>
     <string name="lyrics_search_original_summary">Uses the original source priority and lyric parser.</string>
     <string name="lyrics_search_extended_summary">Uses extended source search and enhanced parsing, with provider settings below.</string>
+    <string name="lyrics_search_hybrid">Hybrid</string>
+    <string name="lyrics_search_hybrid_summary">Combines original and extended matching across all 6 sources, converts Traditional lyrics to Simplified, and falls back to line-timed lyrics.</string>
     <string name="lyrics_display_section">Display</string>
     <string name="lyrics_behavior_section">Behavior</string>
     <string name="lyrics_tab_sources">Sources</string>

@@ -12185,6 +12185,7 @@ private fun Lock(
                         )
                     },
                 )
+                LockNavMapSwitch()
                 SharedViewArrowPreference(
                     title = tr("lockscreenMediaFeatures", "锁屏媒体"),
                     onClick = { open(PageId.LOCK_MEDIA) },
@@ -12200,6 +12201,47 @@ private fun Lock(
             }
         }
     }
+}
+
+@Composable
+private fun LockNavMapSwitch() {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var state by remember { mutableStateOf<com.os4.musiccover.ModuleBridge.State?>(null) }
+    LaunchedEffect(Unit) {
+        val queried = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { com.os4.musiccover.ModuleBridge.query(context) }.getOrNull()
+        }
+        if (queried != null) state = queried
+    }
+    val current = state
+    val alive = current?.alive == true
+    SwitchPreference(
+        title = tr("hcLockNavMapTitle", "锁屏导航地图"),
+        summary = when {
+            current == null -> tr("hcLockNavMapLoading", "正在读取音乐增强模块状态…")
+            !alive -> tr(
+                "hcLockNavMapDead",
+                "需开启“锁屏媒体 → 增强音乐引擎”并重启系统界面后可用；也可进入音乐锁屏增强设置开启。",
+            )
+            current.amapMap -> tr(
+                "hcLockNavMapOnSummary",
+                "步行/骑行导航时由高德直接把地图投到锁屏并保持锁屏；无需 Hook 高德主体（导航岛仍需 Hook）。",
+            )
+            else -> tr(
+                "hcLockNavMapOffSummary",
+                "通过高德 Messenger 协议由高德自投地图画面到锁屏 SurfaceView，配合 LockHold 保持锁屏，免 Hook 高德主体。",
+            )
+        },
+        checked = current?.amapMap == true,
+        enabled = alive,
+        onCheckedChange = { on ->
+            state = current?.copy(amapMap = on)
+            scope.launch {
+                runCatching { com.os4.musiccover.ModuleBridge.setAmapMap(context, on) }
+            }
+        },
+    )
 }
 
 @Composable

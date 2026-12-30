@@ -1104,6 +1104,18 @@ class HyperSystemUiModule : XposedModule() {
                 applyMiniPlayerMaterial(view, miniPlayerAppearance(getRemotePreferences(REMOTE_PREFERENCE_GROUP)), loader)
             }
         }.onFailure { HookModuleLogger.log(this, android.util.Log.ERROR, "HyperMusicCover", "Runtime installation failed in ${param.packageName}", it) }
+        if (param.packageName == "com.xiaomi.smarthome") {
+            runCatching {
+                MiHomeWidgetGlassHooks.install(
+                    this,
+                    param.defaultClassLoader,
+                    getRemotePreferences(REMOTE_PREFERENCE_GROUP),
+                )
+            }.onFailure {
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, android.util.Log.ERROR, TAG, "Could not install MiHome widget glass hooks", it)
+            }
+            return
+        }
         if (param.packageName == "com.xiaomi.trustservice") {
             val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
             if (preferences.isEnvironmentDetectionEnabled() && preferences.getBoolean(KEY_TRUSTSERVICE_DIAGNOSTICS, false)) {
@@ -1632,6 +1644,11 @@ class HyperSystemUiModule : XposedModule() {
                         othersHooks.installPersonalAssistantWallpaperHooks(param.defaultClassLoader, preferences)
                         othersHooks.installWidgetCapabilityHooks(param.defaultClassLoader, preferences)
                         othersHooks.installWidgetGlassHooks(param.defaultClassLoader, preferences)
+                        runCatching {
+                            MiHomeWidgetGlassHooks.installPersonalAssistant(this, preferences)
+                        }.onFailure {
+                            HookModuleLogger.log(this, android.util.Log.ERROR, TAG, "Could not install PA MiHome glass hooks", it)
+                        }
                     }
                     // The app-card store and its catalog filters are process-local data
                     // preparation, not an optional visual tweak. Install them even when an

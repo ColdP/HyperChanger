@@ -706,7 +706,7 @@ final class NcmLyrics {
      * artists searched separately through aliases. Album ownership still checks all credits.
      */
     static String firstArtist(String artist) {
-        if (LockLyrics.sSearchMode != LockLyrics.SEARCH_EXTENDED) {
+        if (LockLyrics.sSearchMode == LockLyrics.SEARCH_ORIGINAL) {
             int slash = artist.indexOf('/');
             return (slash > 0 ? artist.substring(0, slash) : artist).trim();
         }
@@ -896,7 +896,8 @@ final class NcmLyrics {
      * credit cannot prove an album belongs to this artist.
      */
     private static boolean byArtist(String wanted, org.json.JSONObject s) {
-        if (LockLyrics.sSearchMode != LockLyrics.SEARCH_EXTENDED) return byArtistOriginal(wanted, s);
+        if (LockLyrics.sSearchMode == LockLyrics.SEARCH_ORIGINAL) return byArtistOriginal(wanted, s);
+        if (LockLyrics.sSearchMode == LockLyrics.SEARCH_HYBRID && byArtistOriginal(wanted, s)) return true;
         org.json.JSONArray ar = s.optJSONArray("artists");
         if (ar == null || ar.length() == 0) return false;
         for (int i = 0; i < ar.length(); i++) {

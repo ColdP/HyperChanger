@@ -589,7 +589,7 @@ public class Main extends XposedModule {
      * this long before believing it: long enough to absorb that pair, short enough that
      * dismissing the card by hand still feels immediate.
      */
-    private static final long CARD_GONE_MS = 600L;
+    private static final long CARD_GONE_MS = 1500L;
     /** What the pushed wallpaper currently shows, so a metadata storm pushes it only once. */
     static volatile String sTrackKey = "";
     private static MediaSessionManager sMsm;
@@ -8303,6 +8303,10 @@ public class Main extends XposedModule {
                     clockBottom,
                     ClockCollapse.unzoomY(layer, mediaTop) - xy[1], aspect);
         }
+        if (entering && !SplitLyrics.splitTarget()) {
+            CoverMorphMotion.Box settled = CoverCardLayer.settledMorphBox(aspect);
+            if (settled != null) return settled;
+        }
         r = CoverCardLayer.foldTarget(layer, r, clockBottom, aspect);
         // Side lyrics: the flight aims straight at where the card will rest, left of the middle.
         float split = SplitLyrics.splitTarget() ? layer.getWidth() / 4f : 0f;
@@ -9850,6 +9854,10 @@ public class Main extends XposedModule {
             sArtSwallow = false;
             long held = android.os.SystemClock.uptimeMillis() - sArtDownAt;
             if (held < ART_TAP_MS && artRectContains(ev.getRawX(), ev.getRawY())) {
+                if (sCoverMode && !AmapNav.mapOverlayActive()) {
+                    exitBigCoverToNormalLock();
+                    return true;
+                }
                 // The same rectangle is both the way in and the way out, and which one it is
                 // is read at UP rather than at DOWN: a cover that came up under the finger
                 // during the gesture (the OEM can re-lay the card out at any point) would
@@ -10554,6 +10562,25 @@ public class Main extends XposedModule {
         return sToggleCost.toString();
     }
 
+    private static void exitBigCoverToNormalLock() {
+        Xp.log(TAG + "big cover tapped -> exit cover mode back to normal lock screen");
+        try {
+            exitFromTap("artwork tap back to normal lock screen");
+        } catch (Throwable t) {
+            setCoverEnabled(false, true);
+        }
+        try { LockLyrics.setArtworkCompact(false); } catch (Throwable ignored) {}
+        try { CoverBackdrop.sync(true); } catch (Throwable ignored) {}
+    }
+
+    private static boolean coverThumbHit(View card, float rawX, float rawY) {
+        if (card == null) return false;
+        int[] xy = new int[2];
+        card.getLocationOnScreen(xy);
+        float x = rawX - xy[0], y = rawY - xy[1];
+        return x >= 0 && y >= 0 && x <= card.getWidth() * 0.26f && y <= card.getHeight() * 0.36f;
+    }
+
     private static void exitFromTap(String why) {
         long t0 = System.nanoTime();
         exitFromTapNow(why);
@@ -10892,6 +10919,27 @@ public class Main extends XposedModule {
             return;
         }
         if (!sCardShowing) {
+            if (sCoverMode) {
+                // Auto-advance tears the notification card down and rebuilds it. While a session
+                // is still actively playing the music has NOT ended: keep cover mode, sTrackKey
+                // and the wallpaper art, and rebind to the live session instead of pushing on=false.
+                List<MediaController> alive = activeSessions();
+                if (alive != null && !alive.isEmpty()) {
+                    MediaController keep = sWatched != null ? sWatched : alive.get(0);
+                    android.media.session.PlaybackState ps = keep.getPlaybackState();
+                    boolean playing = ps != null && ps.getState()
+                            == android.media.session.PlaybackState.STATE_PLAYING;
+                    if (playing) {
+                        sCardShowing = true;
+                        try { sCardToken = keep.getSessionToken(); } catch (Throwable ignored) {}
+                        sCardKey = trackKey(keep);
+                        rebindSession();
+                        applyMediaCard();
+                        Xp.log(TAG + "card gone but session playing, cover kept for card rebind");
+                        return;
+                    }
+                }
+            }
             sTrackKey = "";
             // The card going away is what clears a tap-dismissed cover - but only when the music
             // went with it.
@@ -11346,12 +11394,33 @@ public class Main extends XposedModule {
     }
 
     private static String metadataTrackKey(MediaController controller, MediaMetadata md) {
-        if (md == null) return controller.getPackageName();
-        String title = ArtworkTrackIdentity.title(controller.getPackageName(),
-                md.getString(MediaMetadata.METADATA_KEY_TITLE), md.getString(MediaMetadata.METADATA_KEY_ARTIST));
-        return controller.getPackageName() + "|" + title
-                + "|" + md.getString(MediaMetadata.METADATA_KEY_ARTIST)
-                + "|" + md.getString(MediaMetadata.METADATA_KEY_ALBUM);
+        String pkg = controller.getPackageName();
+        if (md == null) return pkg;
+        String rawTitle = md.getString(MediaMetadata.METADATA_KEY_TITLE);
+        String artist = md.getString(MediaMetadata.METADATA_KEY_ARTIST);
+        String album = md.getString(MediaMetadata.METADATA_KEY_ALBUM);
+        if (rawTitle == null || "null".equalsIgnoreCase(rawTitle.trim())) rawTitle = "";
+        artist = artist == null ? "" : artist;
+        album = album == null ? "" : album;
+        String title = ArtworkTrackIdentity.title(pkg, rawTitle, artist);
+        if (title == null || "null".equals(title)) title = "";
+        // Lyric-line modules (e.g. LyricInfo) and some players write the sung line into TITLE and
+        // "song-artist" into ARTIST: use the cross-checked song name so every lyric line does not
+        // read as a new track (which re-pushes and flickers or swaps the cover).
+        TrackName.Split sung = TrackName.sung(pkg, artist, album);
+        if (sung != null && sung.song != null && !sung.song.isEmpty()) {
+            title = sung.song;
+            if (sung.singer != null && !sung.singer.isEmpty()) artist = sung.singer;
+        } else if (title.length() >= 4) {
+            // Marquee windows ("单身情歌 - 林志炫 (Ter" or trailing "ry Lin)") are slices of the
+            // current title, not a track change: keep the settled full title.
+            String curTitle = keyField(sTrackKey, 1);
+            if (pkg.equals(keyField(sTrackKey, 0)) && curTitle.length() > title.length()
+                    && curTitle.contains(title)) {
+                title = curTitle;
+            }
+        }
+        return pkg + "|" + title + "|" + artist + "|" + album;
     }
 
     private static String trackKey(MediaController c) {
@@ -11451,6 +11520,16 @@ public class Main extends XposedModule {
         String sessionTitle = keyField(sessionKey, 1);
         if (!sessionTitle.isEmpty() && !"null".equals(sessionTitle)
                 && keyField(sessionKey, 0).equals(keyField(key, 0))) key = sessionKey;
+        // During a skip MIUI briefly publishes metadata with a null/empty TITLE (or leaves the
+        // previous song's card key in sCardKey). Never treat that transient as a new track.
+        if ((sessionTitle.isEmpty() || "null".equals(sessionTitle)) && !sTrackKey.isEmpty()) {
+            Xp.log(TAG + "HMCART transient empty session title, keep track " + sTrackKey);
+            return;
+        }
+        if (key.isEmpty()) {
+            Xp.log(TAG + "HMCART empty key ignored (track=" + sTrackKey + ")");
+            return;
+        }
         // One track, several keys. The string itself changes under a track that has not: the
         // card's own key is pkg|song|artist and the session fallback appends the album, so the
         // moment the card is torn down and rebuilt - which is what a wake from the AOD is - the
@@ -11731,7 +11810,17 @@ public class Main extends XposedModule {
      */
     private static void feedTap(MotionEvent ev) {
         if (ev == null) return;
+        if (sCoverMode && !AmapNav.mapOverlayActive() && ev.getActionMasked() == MotionEvent.ACTION_UP) {
+            try {
+                View card = findLockScreenView("mi_media_controls");
+                if (card != null && coverThumbHit(card, ev.getRawX(), ev.getRawY())) {
+                    exitBigCoverToNormalLock();
+                    return;
+                }
+            } catch (Throwable ignored) {}
+        }
         feedTwoFingerTap(ev);
+        AmapNav.onShadeTouch(ev);
         if (!singleCoverTapEnabled()) return;
         // A gesture the system took away is never going to produce the second tap.
         if (ev.getActionMasked() == MotionEvent.ACTION_CANCEL) {

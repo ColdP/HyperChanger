@@ -817,6 +817,12 @@ final class ClockCollapse {
         float d = Main.density();
         float targetInk = m.dateH > 0 ? m.dateH * 0.92f : 17f * d;
         targetInk = Math.max(14f * d, Math.min(22f * d, targetInk));
+        // Follow HMCE's clock-size slider (default 0.09 keeps the original compact size, other
+        // values scale proportionally within safe bounds so the clock never crowds the card).
+        if (!Float.isNaN(Main.sClockSize) && Main.sClockSize > 0f) {
+            float k = Main.sClockSize / 0.09f;
+            targetInk = targetInk * Math.max(0.5f, Math.min(3f, k));
+        }
         float unit = m.box.height() > 0f
                 ? m.unit * targetInk / m.box.height()
                 : m.unit * 0.22f;

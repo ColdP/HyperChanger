@@ -727,7 +727,28 @@ final class CoverCardLayer extends View implements Choreographer.FrameCallback {
         CoverCardLayer v = sView;
         if (v == null || v.current == null || v.getParent() == null) return false;
         float target = v.playing ? CardSpring.PLAYING : CardSpring.PAUSED;
-        return v.opacity >= 0.995f && v.scale.atRest(target);
+        if (v.opacity < 0.995f || !v.scale.atRest(target) || v.rise < 0.999f) return false;
+        // Also require the eased draw pose to have actually arrived at its goal; scale and
+        // opacity alone used to release the flight while drawX/drawY/drawSide were still moving,
+        // which produced the one-frame cover size jump right at the end of the transition.
+        CoverCardStyle.Rect goal = v.placeNow();
+        if (goal == null) return false;
+        return Math.abs(goal.x - v.drawX) < 0.6f
+                && Math.abs(goal.y - v.drawY) < 0.6f
+                && Math.abs(goal.side - v.drawSide) < 0.6f;
+    }
+
+    /** The card's resting frame in screen coordinates, with the exact inputs onDraw() uses at rest. */
+    static CoverMorphMotion.Box settledMorphBox(float aspect) {
+        CoverCardLayer v = sView;
+        if (v == null || v.getParent() == null || v.getWidth() <= 0 || v.getHeight() <= 0) return null;
+        CoverCardStyle.Rect goal = v.placeNow();
+        if (goal == null) return null;
+        int[] loc = v.tmpLoc;
+        v.getLocationOnScreen(loc);
+        float target = v.playing ? CardSpring.PLAYING : CardSpring.PAUSED;
+        return CoverMorphMotion.cardBox(loc[0] + goal.x, loc[1] + goal.y, goal.side,
+                target, v.shownAspect());
     }
 
     /** A quality reveal of the same rectangular cover need not wait for a background swap. */
