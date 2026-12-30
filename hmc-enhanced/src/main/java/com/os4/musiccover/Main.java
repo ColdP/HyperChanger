@@ -7717,6 +7717,11 @@ public class Main extends XposedModule {
      * the display is off, or nothing was taken over - it is handed back in one frame.
      */
     private static void exitCoverMode(boolean animate) {
+        if (AmapNav.navigationActive() && onKeyguardNow() && keyguardShowing()) {
+            Xp.log(TAG + "exitCoverMode held on map page while navigation is active");
+            AmapNav.ensureMapPage();
+            return;
+        }
         CoverCardLayer.leaving();
         sCoverMode = false;
         TinyTemplate.sync();
@@ -10562,7 +10567,24 @@ public class Main extends XposedModule {
         return sToggleCost.toString();
     }
 
+    static boolean hasMusicForNavSwitch() {
+        try {
+            android.media.session.MediaSession.Token tok = sCardToken;
+            if (tok != null) {
+                Object pkgObj = Xp.getObjectField(tok, "mPackageName");
+                String pkg = pkgObj != null ? String.valueOf(pkgObj) : String.valueOf(tok);
+                if (pkg != null && !pkg.contains("autonavi") && !pkg.contains("systemui")) return true;
+            }
+        } catch (Throwable ignored) {}
+        String k = sCardKey;
+        return sCardPresent && k != null && !k.isEmpty() && !k.contains("autonavi");
+    }
+
     private static void exitBigCoverToNormalLock() {
+        if (AmapNav.navigationActive() && onKeyguardNow() && keyguardShowing()) {
+            AmapNav.ensureMapPage();
+            return;
+        }
         Xp.log(TAG + "big cover tapped -> exit cover mode back to normal lock screen");
         try {
             exitFromTap("artwork tap back to normal lock screen");
@@ -10582,6 +10604,11 @@ public class Main extends XposedModule {
     }
 
     private static void exitFromTap(String why) {
+        if (AmapNav.navigationActive() && onKeyguardNow() && keyguardShowing()) {
+            Xp.log(TAG + "exitFromTap(" + why + ") held on map page while navigation is active");
+            AmapNav.ensureMapPage();
+            return;
+        }
         long t0 = System.nanoTime();
         exitFromTapNow(why);
         noteToggleCost("out", System.nanoTime() - t0);
@@ -10603,6 +10630,11 @@ public class Main extends XposedModule {
      * and the next thing the user plays then starts from the cover as it always did.
      */
     private static void exitFromTapNow(String why) {
+        if (AmapNav.navigationActive() && onKeyguardNow() && keyguardShowing()) {
+            Xp.log(TAG + "exitFromTapNow(" + why + ") held on map page while navigation is active");
+            AmapNav.ensureMapPage();
+            return;
+        }
         int from = LockLyrics.wantsCompactArtwork()
                 ? CoverMorphRoute.LYRICS : CoverMorphRoute.COVER;
         if (MiniPlayerRuntime.prepareSceneExit()) {

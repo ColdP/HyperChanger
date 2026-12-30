@@ -402,23 +402,52 @@ internal class WidgetGlassHooks(
 
     // Express card: search bar pill and the two shortcut tiles are one level deeper than the backdrop
     // container. Strip only their opaque white card backgrounds so the outer glass shows through
-    // continuously; TextViews and icon ImageView drawables stay completely untouched.
+    // continuously; TextView text, hint text, compound icons and shortcut ImageView icons stay untouched.
     private fun stripExpressInnerWhites(v: View) {
         if (isBlurLayer(v)) return
-        if (v is android.widget.TextView) return
+        val entry = runCatching {
+            if (v.id != View.NO_ID) v.resources.getResourceEntryName(v.id).lowercase() else ""
+        }.getOrDefault("")
+        val isExpressBgRes = entry.contains("express") &&
+            (entry.contains("bg") || entry.contains("search") || entry.contains("input") ||
+                entry.contains("edit") || entry.contains("box") || entry.contains("pill"))
+
         if (v is android.widget.ImageView) {
             val lp = v.layoutParams
-            if (lp != null && lp.width == ViewGroup.LayoutParams.MATCH_PARENT && lp.height == ViewGroup.LayoutParams.MATCH_PARENT) {
+            val isFullBg = lp != null &&
+                lp.width == ViewGroup.LayoutParams.MATCH_PARENT &&
+                lp.height == ViewGroup.LayoutParams.MATCH_PARENT
+            // Wide banner background image (e.g. search pill background) vs small square shortcut icons
+            val isWideBanner = lp != null &&
+                (lp.width == ViewGroup.LayoutParams.MATCH_PARENT || lp.width > 500 ||
+                    (v.width > 0 && v.width > 500)) &&
+                (lp.height == ViewGroup.LayoutParams.MATCH_PARENT || (lp.height in 1..320) ||
+                    lp.height == ViewGroup.LayoutParams.WRAP_CONTENT || (v.height in 1..320))
+            if (isFullBg || isWideBanner || isExpressBgRes) {
                 v.setImageDrawable(null)
                 if (v.alpha != 0f) v.alpha = 0f
             }
             if (v.background != null) v.background = null
+            if (v.foreground != null) v.foreground = null
+            return
+        }
+        if (v is android.widget.TextView) {
+            // EditText / hint TextView search pill: clear only its card background, keep text & icon & padding
+            val l = v.paddingLeft
+            val t = v.paddingTop
+            val r = v.paddingRight
+            val b = v.paddingBottom
+            if (v.background != null) v.background = null
+            if (v.backgroundTintList != null) v.backgroundTintList = null
+            if (v.foreground != null) v.foreground = null
+            v.setPadding(l, t, r, b)
             return
         }
         if (v.background != null) v.background = null
         if (v.backgroundTintList != null) {
             v.backgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.TRANSPARENT)
         }
+        if (v.foreground != null) v.foreground = null
         if (v is ViewGroup) {
             for (i in 0 until v.childCount) {
                 val ch = v.getChildAt(i) ?: continue

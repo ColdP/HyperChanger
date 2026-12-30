@@ -2,6 +2,8 @@
 // The LiveAlert protocol is taken from zyl6932/HyperMusicCover (AmapNavScene, LiveAlertScene).
 package com.os4.musiccover;
 
+import java.util.ArrayList;
+import java.util.List;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -98,6 +100,32 @@ public final class AmapNav {
 
     public static boolean wanted() {
         return sEnabled;
+    }
+
+    /** True while AMap navigation is actively reported with our bundled map switch on. */
+    static boolean navigationActive() {
+        return sEnabled && sNavigating;
+    }
+
+    /** Called from Main when navigation is active: stay on the map page instead of stock lock. */
+    static void ensureMapPage() {
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!navigationActive()) return;
+                if (!sMapPageSelected || !sShown) switchToPage(true);
+                else applyVisibility();
+            }
+        });
+    }
+
+    private static boolean hasMusicForSwitch() {
+        try { return Main.hasMusicForNavSwitch(); } catch (Throwable ignored) { return false; }
+    }
+
+    private static void switchToMusicIfAvailable() {
+        if (!hasMusicForSwitch()) return;
+        if (sMapPageSelected) switchToPage(false);
     }
 
     static void configure(boolean on) {
@@ -328,6 +356,9 @@ public final class AmapNav {
         if (view == null) return;
         boolean locked = Main.onKeyguardNow() && Main.keyguardShowing() && !Main.bouncerShown();
         boolean doze = sAod != null && sAod.isDozing();
+        if (sEnabled && sNavigating && locked && !sMapPageSelected && !hasMusicForSwitch()) {
+            sMapPageSelected = true;
+        }
         boolean show = sMapPageSelected && locked;
         if (!locked && sTransitioning) cancelTransition();
 
@@ -446,6 +477,10 @@ public final class AmapNav {
         bp.setMargins(dp(10), 0, 0, 0);
 
         android.view.View.OnClickListener toMusic = v -> {
+            if (!hasMusicForSwitch()) {
+                Xp.log(TAG + "nav card music switch ignored: no music session");
+                return;
+            }
             Xp.log(TAG + "nav card music button clicked -> switch to music lockscreen");
             switchToPage(false);
         };
@@ -497,7 +532,10 @@ public final class AmapNav {
     private static final ViewTreeObserver.OnPreDrawListener POS_PRE_DRAW = () -> {
         try {
             positionPill(sBackToMapPill);
-            positionNavCard();
+            if (mapOverlayActive()) {
+                positionNavCard();
+                enforceHiddenCardsOnMap();
+            }
         } catch (Throwable ignored) {}
         return true;
     };
@@ -512,12 +550,6 @@ public final class AmapNav {
         if (!(raw instanceof FrameLayout.LayoutParams)) return;
         FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) raw;
         int top = Math.round(h * 0.58f);
-        View mcard = findMediaCard(vg);
-        if (mcard != null && mcard.getHeight() > dp(80)) {
-            android.graphics.Rect r = new android.graphics.Rect();
-            vg.offsetDescendantRectToMyCoords(mcard, r);
-            if (r.top > h * 0.35f && r.top < h * 0.8f) top = r.top + dp(38);
-        }
         int side = Math.round(w * 0.06f), ch = dp(92);
         if (flp.topMargin != top || flp.leftMargin != side || flp.height != ch) {
             flp.topMargin = top; flp.leftMargin = side; flp.rightMargin = side; flp.height = ch;
@@ -534,7 +566,9 @@ public final class AmapNav {
             if (sb.length() > 0) sb.append("  ·  ");
             sb.append(sNotifSub);
         }
-        String line2 = sb.length() > 0 ? sb.toString() : "点按卡片切换音乐锁屏";
+        boolean music = hasMusicForSwitch();
+        String line2 = sb.length() > 0 ? sb.toString() : (music ? "点按卡片切换音乐锁屏" : "导航进行中");
+        if (line2.equals(line1)) line2 = music ? "点按卡片切换音乐锁屏" : "导航进行中";
         sNavPrimary.setText(line1);
         sNavSecondary.setText(line2);
     }
@@ -548,6 +582,10 @@ public final class AmapNav {
             int wantVis = navVisible ? View.VISIBLE : View.GONE;
             if (sNavCard.getVisibility() != wantVis) sNavCard.setVisibility(wantVis);
             if (sNavCard.getAlpha() != 1f) sNavCard.setAlpha(1f);
+            if (sNavMusicBtn != null) {
+                int mvis = hasMusicForSwitch() ? View.VISIBLE : View.GONE;
+                if (sNavMusicBtn.getVisibility() != mvis) sNavMusicBtn.setVisibility(mvis);
+            }
         }
 
         View root = Main.sContainer == null ? null : Main.sContainer.getRootView();
@@ -568,6 +606,7 @@ public final class AmapNav {
         } else if (!sTransitioning) {
             restoreMediaCard();
         }
+        suppressForeignMapCards(mapOverlayActive() && locked && !sTransitioning);
     }
 
     private static View findMediaCard(View root) {
@@ -591,6 +630,125 @@ public final class AmapNav {
         if (sHiddenCardParent != null) {
             sHiddenCardParent.setAlpha(1f);
             sHiddenCardParent = null;
+        }
+        restoreForeignMapCards();
+    }
+
+    // --- Suppress native focus-notification / transit RemoteViews card while map page is shown ---
+    private static final List<View> sHiddenForeign = new ArrayList<>();
+    private static final List<Float> sHiddenForeignAlpha = new ArrayList<>();
+
+    private static void suppressForeignMapCards(boolean mapPage) {
+        if (!mapPage) {
+            restoreForeignMapCards();
+            return;
+        }
+        View c = Main.sContainer;
+        View root = c == null ? null : c.getRootView();
+        if (!(root instanceof ViewGroup)) return;
+        int sh = root.getHeight() > 0 ? root.getHeight()
+                : root.getResources().getDisplayMetrics().heightPixels;
+        int sw = root.getWidth() > 0 ? root.getWidth()
+                : root.getResources().getDisplayMetrics().widthPixels;
+        List<View> found = new ArrayList<>();
+        try { collectForeignCards(root, found, sh, sw); } catch (Throwable ignored) {}
+        for (int i = sHiddenForeign.size() - 1; i >= 0; i--) {
+            View v = sHiddenForeign.get(i);
+            boolean keep = false;
+            for (View f : found) if (f == v) { keep = true; break; }
+            if (!keep || v == null || !v.isAttachedToWindow()) {
+                if (v != null && v.isAttachedToWindow() && v.getAlpha() == 0f) {
+                    float old = sHiddenForeignAlpha.get(i);
+                    v.setAlpha(old > 0.01f ? old : 1f);
+                }
+                sHiddenForeign.remove(i);
+                sHiddenForeignAlpha.remove(i);
+            }
+        }
+        for (View v : found) {
+            if (v == null || sHiddenForeign.contains(v)) continue;
+            sHiddenForeign.add(v);
+            float cur = v.getAlpha();
+            sHiddenForeignAlpha.add(cur > 0.01f ? cur : 1f);
+            v.setAlpha(0f);
+        }
+        enforceHiddenCardsOnMap();
+    }
+
+    private static void restoreForeignMapCards() {
+        for (int i = 0; i < sHiddenForeign.size(); i++) {
+            View v = sHiddenForeign.get(i);
+            float old = sHiddenForeignAlpha.get(i);
+            if (v != null && v.isAttachedToWindow() && v.getAlpha() == 0f) {
+                v.setAlpha(old > 0.01f ? old : 1f);
+            }
+        }
+        sHiddenForeign.clear();
+        sHiddenForeignAlpha.clear();
+    }
+
+    private static void enforceHiddenCardsOnMap() {
+        try {
+            if (sHiddenCard != null && sHiddenCard.getAlpha() != 0f) sHiddenCard.setAlpha(0f);
+            if (sHiddenCardParent != null && sHiddenCardParent.getAlpha() != 0f) {
+                sHiddenCardParent.setAlpha(0f);
+            }
+            for (View v : sHiddenForeign) {
+                if (v != null && v.isAttachedToWindow() && v.getAlpha() != 0f) v.setAlpha(0f);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void collectForeignCards(View v, List<View> out, int sh, int sw) {
+        if (v == null || v == sSlot || v == sNavCard || v == sBackToMapPill
+                || v == sHiddenCard || v == sHiddenCardParent) return;
+        if (v.getVisibility() != View.VISIBLE && !sHiddenForeign.contains(v)) return;
+        String entry = "";
+        try {
+            if (v.getId() != View.NO_ID) {
+                entry = v.getResources().getResourceEntryName(v.getId()).toLowerCase();
+            }
+        } catch (Throwable ignored) {}
+        if (entry.contains("clock") || entry.contains("status_bar")) return;
+        String cls = v.getClass().getSimpleName();
+        String clsL = cls.toLowerCase();
+        int[] loc = new int[2];
+        v.getLocationOnScreen(loc);
+        boolean inLowerArea = loc[1] > sh * 0.28f && v.getHeight() > 0 && v.getHeight() < sh * 0.45f;
+        boolean wideEnough = v.getWidth() > sw * 0.42f;
+        boolean looksFocus = inLowerArea && wideEnough && (
+                entry.contains("mc_transit_focus") || entry.contains("focus_notification")
+                || entry.contains("focusnotification") || entry.contains("lockscreen_focus")
+                || entry.contains("island_notification") || entry.contains("focus_card")
+                || clsL.contains("focusnotification") || cls.contains("FocusNotification")
+                || cls.contains("NotificationRow"));
+        if (looksFocus) {
+            View target = v;
+            int hops = 0;
+            while (hops < 4 && target.getParent() instanceof ViewGroup) {
+                ViewGroup p = (ViewGroup) target.getParent();
+                if (p == sSlot) break;
+                String pEntry = "";
+                try {
+                    if (p.getId() != View.NO_ID) {
+                        pEntry = p.getResources().getResourceEntryName(p.getId()).toLowerCase();
+                    }
+                } catch (Throwable ignored) {}
+                if (pEntry.contains("keyguard_root") || pEntry.contains("notification_stack")
+                        || pEntry.contains("notification_list") || pEntry.contains("shade")) break;
+                if (p.getHeight() > 0 && p.getHeight() <= sh * 0.45f && p.getWidth() >= target.getWidth()) {
+                    target = p;
+                    hops++;
+                } else break;
+            }
+            if (!out.contains(target)) out.add(target);
+            return;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                collectForeignCards(g.getChildAt(i), out, sh, sw);
+            }
         }
     }
 
@@ -793,7 +951,7 @@ public final class AmapNav {
                 View root = Main.sContainer == null ? null : Main.sContainer.getRootView();
                 if (root == null) return;
                 View card = findMediaCard(root);
-                if (card == null) return;
+                if (card == null || !hasMusicForSwitch()) return;
                 // Include the card's container bounds if its direct parent wraps it tightly.
                 View bounds = (card.getParent() instanceof ViewGroup && ((View) card.getParent()).getHeight() > card.getHeight())
                         ? (View) card.getParent() : card;
