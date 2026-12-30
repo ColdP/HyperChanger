@@ -470,6 +470,8 @@
     <string name="cover_hide_player_background_summary">The background blur will disappear, revealing the original wallpaper.\nHyperCanvas will be locked and disabled to prevent conflicts, the System UI will restart automatically if HyperCanvas was previously enabled.</string>
     <string name="lock_cover">Big cover art</string>
     <string name="lock_cover_summary">While music plays, the big cover art takes over the lock screen.\nTurn this off to keep your wallpaper, with just the media player or the lock screen capsule.\nLyrics open on the background blur, so it\'s gone too.</string>
+    <string name="cover_auto_open">Auto-open music lock screen</string>
+    <string name="cover_auto_open_summary">While music plays, locking the phone opens the big cover automatically. Turn off to stay on the normal lock screen; you can still tap the media card. A manual dismiss lasts until the next lock. Navigation lock screen is unaffected.</string>
     <string name="lyrics_online_needs_trans">Turn on Show translations in the Display tab first</string>
     <string name="lyrics_need_cover">Lyrics are paused: turn on Big cover art in Lock screen cover art to use them</string>
     <string name="cover_on_tap">Cover on tap</string>

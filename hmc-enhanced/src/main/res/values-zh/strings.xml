@@ -478,6 +478,8 @@
     <string name="cover_hide_player_background_summary">背景模糊会消失，露出原本的壁纸。\nHyperCanvas 会被锁定并停用以避免冲突；若之前已启用，系统界面会自动重启。</string>
     <string name="lock_cover">锁屏大封面</string>
     <string name="lock_cover_summary">播放音乐时，大封面会铺满锁屏。\n关闭后保留你的壁纸，只显示播放器或锁屏胶囊。\n歌词显示在模糊背景上，也会一起关闭。</string>
+    <string name="cover_auto_open">自动打开音乐锁屏</string>
+    <string name="cover_auto_open_summary">播放音乐时锁屏自动进入音乐锁屏；关闭后默认停留在普通锁屏，仍可点按媒体卡片进入。手动退出仅对当前亮屏有效，重新锁屏会再次自动进入。导航锁屏不受影响。</string>
     <string name="lyrics_online_needs_trans">请先在“显示”页打开“显示翻译”</string>
     <string name="lyrics_need_cover">歌词已暂停，在“锁屏封面”里打开“锁屏大封面”即可恢复</string>
     <string name="cover_on_tap">点按显示封面</string>

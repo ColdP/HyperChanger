@@ -780,6 +780,16 @@ private fun CoverGroup(
                     ModuleBridge.setLockCover(context, it)
                 },
             )
+            SwitchPreference(
+                title = stringResource(R.string.cover_auto_open),
+                summary = stringResource(R.string.cover_auto_open_summary),
+                checked = module.autoOpenCover,
+                enabled = enabled,
+                onCheckedChange = {
+                    onChange(module.copy(autoOpenCover = it))
+                    ModuleBridge.setAutoOpenCover(context, it)
+                },
+            )
             GlassDropdownPreference(backdrop = LocalPopupBackdrop.current,
                 title = stringResource(R.string.cover_style),
                 items = listOf(stringResource(R.string.cover_style_full),

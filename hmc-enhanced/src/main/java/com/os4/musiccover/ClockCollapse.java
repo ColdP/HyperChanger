@@ -128,6 +128,14 @@ final class ClockCollapse {
      */
     private static volatile boolean sWaking;
 
+    /**
+     * Whether the CURRENT ENTER flight is the AOD-wake route (enter(wake=true)). Only that route
+     * may pin its start pose to the compact target: a lit-screen toggle starts from the OEM's big
+     * clock and must spring down to the small one, otherwise the clock snaps in one frame while
+     * the card/glass still animate (reported 2026-12-30).
+     */
+    private static boolean sEnterFromWake;
+
     /** Spring position (0 = where the transition started, 1 = its destination) and velocity. */
     private static float sT = 1f, sTv = 0f;
     private static Choreographer.FrameCallback sFrame;
@@ -461,6 +469,7 @@ final class ClockCollapse {
             return;
         }
         Phase was = sPhase;
+        sEnterFromWake = wake;
         stopAodCoverZoom();
         if (wake) {
             sWaking = false;
@@ -2956,7 +2965,12 @@ final class ClockCollapse {
         // so the first lit frame already carries the unified size and place; the card/glass
         // entry below still animates. EXIT re-captures from the live view via exit()->
         // captureFrom(), so handing the full-size clock back is unaffected.
-        if (phase == Phase.ENTER && topSmallClockActive(phase)) {
+        //
+        // Wake-only: a lit-screen toggle (LockHold.take with wake=false) starts from the OEM's
+        // own big clock and must spring down through sFrom* -> cover*, otherwise the clock
+        // jumps to the small pose on frame one and only the card/glass move (reported
+        // 2026-12-30, "wallpaper -> music lock clock shrinks instantly with no animation").
+        if (phase == Phase.ENTER && sEnterFromWake && topSmallClockActive(phase)) {
             sFromUnit = coverUnit;
             sFromTop = coverTop;
             if (!Float.isNaN(coverDate)) sFromDate = coverDate;

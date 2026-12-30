@@ -88,6 +88,8 @@ public final class AmapNav {
     private static TextView sNavMusicBtn;
     private static ValueAnimator sTransitionAnim;
     private static boolean sTransitioning;
+    /** True for the whole map->music dissolve: lyrics stay suppressed until the map is gone. */
+    private static boolean sMusicReveal;
     private static ViewTreeObserver sPosObserver;
     private static View sObservedRoot;
     private static final Runnable SYNC_LOOP = new Runnable() {
@@ -152,9 +154,14 @@ public final class AmapNav {
         }
     }
 
-    /** True while the map page is covering the lock screen (lyrics & media card must not draw over it). */
+    /**
+     * True while the map page is covering the lock screen (lyrics & media card must not draw over it).
+     * Also held for the whole map->music dissolve: the map is still fading out, so releasing the
+     * lyrics on frame one made them pop before the album background was revealed (reported
+     * 2026-12-30). The flag clears with the transition end, in the same pass that hides the slot.
+     */
     static boolean mapOverlayActive() {
-        return sMapPageSelected && sShown;
+        return (sMapPageSelected && sShown) || sMusicReveal;
     }
 
     /** The listener inherits some of these: hooked on the class that declares them. */
@@ -790,7 +797,9 @@ public final class AmapNav {
             a.cancel();
         }
         sTransitioning = false;
+        sMusicReveal = false;
         if (sSlot != null) { sSlot.setAlpha(1f); setBlur(sSlot, 0f, null); }
+        if (sBackToMapPill != null) sBackToMapPill.setAlpha(1f);
     }
 
     /** Switch between navigation map and music lock screen with a soft blur cross-fade. */
@@ -826,12 +835,26 @@ public final class AmapNav {
                 positionNavCard();
                 sNavCard.setVisibility(View.VISIBLE);
             }
+            // The "导航" chip rides on the music card: hide it immediately on map entry
+            // instead of leaving it pinned over the fading card until the next sync tick.
+            updatePill(false);
         } else {
             // Keep map visible over the returning music page while it blurs and dissolves out.
             view.setVisibility(View.VISIBLE);
             ensureNavCard();
             if (sNavCard != null) sNavCard.setVisibility(View.VISIBLE);
+            // Keep lyrics suppressed until the map has dissolved; they are released in
+            // onAnimationEnd together with the fully revealed music background.
+            sMusicReveal = true;
+            updatePill(true);
+            if (sBackToMapPill != null) sBackToMapPill.setAlpha(0f);
         }
+        final long revealStart = android.os.SystemClock.uptimeMillis();
+        Xp.log(TAG + "switchToPage start toMap=" + toMap
+                + " cover=" + Main.coverModeOn()
+                + " lyrics=" + LockLyrics.hasLyrics()
+                + " backdrop=" + CoverBackdrop.describe()
+                + " card=" + (card != null) + " slot=" + (slot != null));
 
         ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
         anim.setDuration(toMap ? 380L : 340L);
@@ -857,6 +880,7 @@ public final class AmapNav {
                     if (card != null) card.setAlpha(t);
                     if (sHiddenCardParent != null) sHiddenCardParent.setAlpha(t);
                     if (sNavCard != null) sNavCard.setAlpha(1f - t);
+                    if (sBackToMapPill != null) sBackToMapPill.setAlpha(t);
                 }
             } catch (Throwable ignored) {}
         });
@@ -865,17 +889,26 @@ public final class AmapNav {
                 if (sTransitionAnim != anim) return;
                 sTransitionAnim = null;
                 sTransitioning = false;
+                sMusicReveal = false;
                 slot.setAlpha(1f);
                 slot.setScaleX(1f);
                 slot.setScaleY(1f);
                 setBlur(slot, 0f, null);
+                if (sBackToMapPill != null) {
+                    sBackToMapPill.setAlpha(1f);
+                    if (toMap) sBackToMapPill.setVisibility(View.GONE);
+                }
                 restoreMediaCard();
                 applyVisibility();
+                Xp.log(TAG + "switchToPage end toMap=" + toMap
+                        + " cost=" + (android.os.SystemClock.uptimeMillis() - revealStart) + "ms"
+                        + " cover=" + Main.coverModeOn()
+                        + " lyrics=" + LockLyrics.hasLyrics()
+                        + " backdrop=" + CoverBackdrop.describe());
             }
         });
         sTransitionAnim = anim;
         anim.start();
-        Xp.log(TAG + "switchToPage toMap=" + toMap + " blur transition started");
     }
 
     private static void updatePill(boolean want) {
