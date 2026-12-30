@@ -3,15 +3,25 @@ package btm.m.os4.systemuihook.newnotificationcenter;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
+import android.graphics.ColorSpace;
+import android.graphics.HardwareBufferRenderer;
 import android.graphics.Paint;
+import android.graphics.RecordingCanvas;
 import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
-import android.graphics.RecordingCanvas;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
+import android.hardware.HardwareBuffer;
+import android.hardware.SyncFence;
+import android.os.Build;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
+
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 
 import btm.m.os4.systemuihook.hypermusiccover.Xp;
 
@@ -21,27 +31,23 @@ final class IosShadeLiquidLens {
     private static final int HALF_SCALE_BLUR_PX = 12;
     private static final long REFRESH_INTERVAL_MS = 100L;
     private static final int STRIP_HEIGHT_BUCKET = 256;
+    private static final Executor DIRECT_EXECUTOR = Runnable::run;
 
+    // Direct 3-tap hardware-filtered AGSL shader bound to a linear BitmapShader input.
+    // Avoiding 12-tap manual bilinear evals and RenderEffect chains keeps Vulkan SPIR-V
+    // pipeline compilation instantaneous on Adreno (prevents RenderThread ANRs on pull-down).
     private static final String OPTICS = """
             uniform shader content;
             uniform float2 size, sceneSize, contentScale;
-            uniform float radius, density, outputTop, sampleOffsetY;
+            uniform float radius, density, sampleOffsetY;
 
-            // Some RenderEffect inputs snap fractional coordinates even when the source
-            // BitmapShader is linear. Interpolate premultiplied samples at texel centers.
             half4 sampleScene(float2 uv) {
-                float2 hi = sceneSize - 0.5;
-                float2 pos = clamp(uv * contentScale, float2(0.5), hi) - 0.5;
-                float2 a = floor(pos) + 0.5;
-                float2 b = min(a + 1.0, hi);
-                float2 f = fract(pos);
-                float4 upper = mix(float4(content.eval(a)), float4(content.eval(float2(b.x, a.y))), f.x);
-                float4 lower = mix(float4(content.eval(float2(a.x, b.y))), float4(content.eval(b)), f.x);
-                return half4(mix(upper, lower, f.y));
+                float2 hi = max(sceneSize - 0.5, float2(0.5));
+                float2 pos = clamp(uv * contentScale, float2(0.5), hi);
+                return content.eval(pos);
             }
 
-            half4 main(float2 local) {
-                float2 p = local + float2(0.0, outputTop);
+            half4 main(float2 p) {
                 float2 hs = size * 0.5;
                 float band = min(20.0 * density, min(hs.x, hs.y) * 0.85);
                 float bottom = smoothstep(size.y - radius - 2.0 * band,
@@ -63,7 +69,7 @@ final class IosShadeLiquidLens {
                 float t = clamp(1.0 - inside / band, 0.0, 1.0);
                 float bend = (1.0 - sqrt(1.0 - 0.96 * t * t)) * 1.25;
                 float2 shift = n * (3.0 * band * bend * smoothstep(0.0, 1.0, t));
-                float2 uv = local + float2(0.0, sampleOffsetY) - shift;
+                float2 uv = p + float2(0.0, sampleOffsetY) - shift;
                 float position = abs(cc.x * cc.y) / max(hs.x * hs.y, 1.0);
                 float2 split = shift * (0.3 * (0.4 + 0.6 * position));
                 half4 red = sampleScene(uv - split);
@@ -84,21 +90,159 @@ final class IosShadeLiquidLens {
             }
             """;
 
+    /**
+     * 3-slot HardwareBufferRenderer pre-blur ring so frosted captures blur once per
+     * (bitmap, quantizedBlur) change instead of chaining RenderEffects every frame.
+     */
+    private static final class StripBlurCache {
+        private static final class Slot {
+            HardwareBuffer buffer;
+            HardwareBufferRenderer renderer;
+            Bitmap bitmap;
+            BitmapShader shader;
+        }
+
+        private final Slot[] slots = new Slot[]{new Slot(), new Slot(), new Slot()};
+        private final Paint blurPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private RenderNode blurNode;
+        private int slotIndex;
+        private int bufWidth, bufHeight;
+        private ColorSpace bufColorSpace;
+        private Bitmap lastSource;
+        private int lastBlur = -1;
+        private BitmapShader lastBlurredShader;
+
+        BitmapShader resolve(Bitmap src, BitmapShader sharp, int blur) {
+            if (blur <= 0 || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                return sharp;
+            }
+            if (lastSource == src && lastBlur == blur && lastBlurredShader != null) {
+                return lastBlurredShader;
+            }
+            BitmapShader blurred = renderBlurred(src, blur);
+            if (blurred != null) {
+                lastSource = src;
+                lastBlur = blur;
+                lastBlurredShader = blurred;
+                return blurred;
+            }
+            return sharp;
+        }
+
+        private BitmapShader renderBlurred(Bitmap src, int blur) {
+            try {
+                int w = src.getWidth(), h = src.getHeight();
+                if (w <= 0 || h <= 0) return null;
+                ColorSpace cs = src.getColorSpace();
+                if (cs == null) cs = ColorSpace.get(ColorSpace.Named.SRGB);
+                if (w != bufWidth || h != bufHeight || !cs.equals(bufColorSpace)) {
+                    for (Slot s : slots) releaseSlot(s);
+                    bufWidth = w;
+                    bufHeight = h;
+                    bufColorSpace = cs;
+                    slotIndex = 0;
+                }
+                Slot slot = slots[slotIndex];
+                slotIndex = (slotIndex + 1) % slots.length;
+                if (slot.buffer == null || slot.buffer.isClosed()
+                        || slot.renderer == null || slot.renderer.isClosed()
+                        || slot.bitmap == null || slot.shader == null) {
+                    releaseSlot(slot);
+                    HardwareBuffer hb = HardwareBuffer.create(
+                            w, h, HardwareBuffer.RGBA_8888, 1,
+                            HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE | HardwareBuffer.USAGE_GPU_COLOR_OUTPUT);
+                    HardwareBufferRenderer rnd = new HardwareBufferRenderer(hb);
+                    Bitmap wrapped = Bitmap.wrapHardwareBuffer(hb, cs);
+                    if (wrapped == null) {
+                        rnd.close();
+                        hb.close();
+                        return null;
+                    }
+                    BitmapShader sh = new BitmapShader(wrapped, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+                    sh.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
+                    slot.buffer = hb;
+                    slot.renderer = rnd;
+                    slot.bitmap = wrapped;
+                    slot.shader = sh;
+                }
+                if (blurNode == null) blurNode = new RenderNode("IosShadeLensPreBlur");
+                RenderEffect effect = IosShadeBlurEffects.blur(blur);
+                blurNode.setRenderEffect(effect);
+                blurNode.setPosition(0, 0, w, h);
+                RecordingCanvas rec = blurNode.beginRecording(w, h);
+                try {
+                    rec.drawBitmap(src, 0f, 0f, blurPaint);
+                } finally {
+                    blurNode.endRecording();
+                }
+                slot.renderer.setContentRoot(blurNode);
+                CountDownLatch latch = new CountDownLatch(1);
+                HardwareBufferRenderer.RenderResult[] holder = new HardwareBufferRenderer.RenderResult[1];
+                HardwareBufferRenderer.RenderRequest req = slot.renderer.obtainRenderRequest();
+                req.setColorSpace(cs);
+                req.draw(DIRECT_EXECUTOR, res -> {
+                    holder[0] = res;
+                    latch.countDown();
+                });
+                if (!latch.await(25L, TimeUnit.MILLISECONDS)) return null;
+                HardwareBufferRenderer.RenderResult result = holder[0];
+                if (result == null || result.getStatus() != HardwareBufferRenderer.RenderResult.SUCCESS) {
+                    return null;
+                }
+                SyncFence fence = result.getFence();
+                if (fence != null) {
+                    try {
+                        if (fence.isValid()) fence.await(Duration.ofMillis(20L));
+                    } finally {
+                        fence.close();
+                    }
+                }
+                return slot.shader;
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+
+        private static void releaseSlot(Slot slot) {
+            slot.shader = null;
+            slot.bitmap = null;
+            try {
+                if (slot.renderer != null && !slot.renderer.isClosed()) slot.renderer.close();
+            } catch (Throwable ignored) {}
+            slot.renderer = null;
+            try {
+                if (slot.buffer != null && !slot.buffer.isClosed()) slot.buffer.close();
+            } catch (Throwable ignored) {}
+            slot.buffer = null;
+        }
+
+        void release() {
+            for (Slot s : slots) releaseSlot(s);
+            if (blurNode != null) {
+                blurNode.setRenderEffect(null);
+                blurNode.discardDisplayList();
+                blurNode = null;
+            }
+            bufWidth = bufHeight = 0;
+            bufColorSpace = null;
+            lastSource = null;
+            lastBlur = -1;
+            lastBlurredShader = null;
+        }
+    }
+
     private final View host;
     private final Runnable frameReady;
-    private final Paint filtered = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Paint lensPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final StripBlurCache blurCache = new StripBlurCache();
     private final Runnable refresh = this::capture;
     private RuntimeShader shader;
     private ViewGroup root;
     private Bitmap frame;
-    private BitmapShader texture;
-    private RenderNode optics;
-    private RenderEffect sourceEffect, blurredSource;
-    private int appliedBlur = -1, renderWidth, renderHeight;
-    private float outputTop = Float.NaN, appliedDensity = Float.NaN;
-    private boolean effectDirty;
+    private BitmapShader sharpTexture;
+    private BitmapShader boundShader;
     private int sourceTop, sourceCropWidth, sourceCropHeight;
-    private float minSampleBottom, maxSampleBottom, appliedSampleBottom;
+    private float minSampleBottom, maxSampleBottom;
     private boolean running, pending, unavailable;
     private int generation, failures, width, height, sheetWidth, sheetHeight;
     private float offsetY, radius;
@@ -111,7 +255,6 @@ final class IosShadeLiquidLens {
     void update(ViewGroup window, float offset, float corner, boolean visible) {
         if (window != root) { reset(); root = window; }
         if (window == null) return;
-        if (radius != corner) effectDirty = true;
         offsetY = offset;
         radius = corner;
         int w = window.getWidth(), h = window.getHeight();
@@ -123,7 +266,6 @@ final class IosShadeLiquidLens {
             pending = false;
             failures = 0;
             host.removeCallbacks(refresh);
-            effectDirty = true;
         }
         if (!visible || w <= 0 || h <= 0 || sheetWidth <= 0 || sheetHeight <= 0) {
             if (running) { generation++; pending = false; }
@@ -135,9 +277,7 @@ final class IosShadeLiquidLens {
         if (shader == null) {
             try {
                 shader = new RuntimeShader(OPTICS);
-                optics = new RenderNode("IosShadeEdgeOptics");
-                filtered.setColor(0xFFFFFFFF);
-                effectDirty = true;
+                lensPaint.setShader(shader);
             } catch (Throwable error) {
                 fail(error);
                 return;
@@ -151,54 +291,28 @@ final class IosShadeLiquidLens {
         }
     }
 
-    private void prepareEffect() {
+    private float bindUniformsAndComputeDrawTop() {
         float density = host.getResources().getDisplayMetrics().density;
         float corner = Math.max(0f, Math.min(radius, Math.min(sheetWidth, sheetHeight) * .5f));
         float scaleX = (float) frame.getWidth() / Math.max(1, sourceCropWidth);
         float scaleY = (float) frame.getHeight() / Math.max(1, sourceCropHeight);
         int blur = IosShadeBlurEffects.quantize(IosShadeBackdropBlur.currentRadius(root) * scaleY);
-        // The input must fit in the effect bounds, but its origin is independent of the
-        // output. Anchor the native-resolution strip to the sheet throughout a fast pull.
-        int nodeHeight = Math.max(frame.getHeight(), (int) Math.ceil(corner + 40f * density + 1f));
-        int nodeWidth = Math.max(frame.getWidth(), sheetWidth);
-        float top = sheetHeight - nodeHeight;
-        if (renderWidth != nodeWidth || renderHeight != nodeHeight) {
-            renderWidth = nodeWidth; renderHeight = nodeHeight;
-            optics.setPosition(0, 0, renderWidth, renderHeight);
-            RecordingCanvas recording = optics.beginRecording(renderWidth, renderHeight);
-            recording.drawRect(0f, 0f, renderWidth, renderHeight, filtered);
-            optics.endRecording();
-            effectDirty = true;
-        }
-        if (top != outputTop || appliedDensity != density) {
-            outputTop = top;
-            optics.setTranslationY(top);
-            effectDirty = true;
-            appliedDensity = density;
-        }
-        if (blurredSource == null || appliedBlur != blur) {
-            // Blur the scaled source pixels first, so every displaced/chromatic sample is blurred.
-            blurredSource = blur > 0 ? RenderEffect.createBlurEffect(blur, blur, sourceEffect, Shader.TileMode.CLAMP) : sourceEffect;
-            appliedBlur = blur;
-            effectDirty = true;
+        BitmapShader activeShader = blurCache.resolve(frame, sharpTexture, blur);
+        if (activeShader != boundShader) {
+            shader.setInputShader("content", activeShader);
+            boundShader = activeShader;
         }
         // If the gesture outruns the asynchronous crop, hold the nearest usable patch
         // until the next frame arrives. Clamping each UV alone stretches a single row.
         float sampleBottom = Math.max(minSampleBottom, Math.min(maxSampleBottom, offsetY + sheetHeight));
-        if (!effectDirty && sampleBottom == appliedSampleBottom) return;
-        appliedSampleBottom = sampleBottom;
         shader.setFloatUniform("size", (float) sheetWidth, (float) sheetHeight);
         shader.setFloatUniform("sceneSize", (float) frame.getWidth(), (float) frame.getHeight());
         shader.setFloatUniform("contentScale", scaleX, scaleY);
-        shader.setFloatUniform("sampleOffsetY", sampleBottom - sourceTop - renderHeight);
+        shader.setFloatUniform("sampleOffsetY", sampleBottom - sourceTop - sheetHeight);
         shader.setFloatUniform("radius", corner);
         shader.setFloatUniform("density", density);
-        shader.setFloatUniform("outputTop", outputTop);
-        // Runtime effects snapshot uniforms. Rebuild after geometry/source changes,
-        // keeping the Gaussian source effect cached while its frame/radius are stable.
-        optics.setRenderEffect(RenderEffect.createChainEffect(
-                RenderEffect.createRuntimeShaderEffect(shader, "content"), blurredSource));
-        effectDirty = false;
+        float band = Math.min(20f * density, Math.min(sheetWidth, sheetHeight) * 0.425f);
+        return Math.max(0f, (float) Math.floor(sheetHeight - corner - 2f * band - 2f));
     }
 
     private void capture() {
@@ -242,11 +356,9 @@ final class IosShadeLiquidLens {
                 minSampleBottom = top == 0 ? 0f : top + support + reach;
                 maxSampleBottom = end == height ? height : end - support;
                 try {
-                    texture = new BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-                    texture.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
-                    sourceEffect = RenderEffect.createShaderEffect(texture);
-                    blurredSource = null;
-                    effectDirty = true;
+                    sharpTexture = new BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+                    sharpTexture.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
+                    boundShader = null;
                     host.invalidate();
                     if (first) frameReady.run();
                 } catch (Throwable error) { fail(error); return; }
@@ -260,10 +372,11 @@ final class IosShadeLiquidLens {
     }
 
     void draw(Canvas canvas) {
-        if (running && frame != null && shader != null && canvas.isHardwareAccelerated()) {
+        if (running && frame != null && sharpTexture != null && shader != null && canvas.isHardwareAccelerated()) {
             try {
-                prepareEffect();
-                canvas.drawRenderNode(optics);
+                float drawTop = bindUniformsAndComputeDrawTop();
+                if (lensPaint.getShader() != shader) lensPaint.setShader(shader);
+                canvas.drawRect(0f, drawTop, sheetWidth, sheetHeight, lensPaint);
             } catch (Throwable error) { fail(error); }
         }
     }
@@ -275,9 +388,11 @@ final class IosShadeLiquidLens {
         generation++;
         host.removeCallbacks(refresh);
         frame = null;
-        texture = null;
-        releaseEffects();
-        filtered.setShader(null);
+        sharpTexture = null;
+        boundShader = null;
+        blurCache.release();
+        lensPaint.setShader(null);
+        shader = null;
         if (hadFrame) frameReady.run();
         Xp.log("[IOSShade] liquid optics unavailable: " + error);
     }
@@ -289,23 +404,11 @@ final class IosShadeLiquidLens {
         frame = null;
         root = null;
         failures = width = height = sheetWidth = sheetHeight = 0;
-        texture = null;
-        releaseEffects();
-        filtered.setShader(null);
-        shader = null;
-    }
-
-    private void releaseEffects() {
-        if (optics != null) {
-            optics.setRenderEffect(null);
-            optics.discardDisplayList();
-        }
-        optics = null;
-        sourceEffect = blurredSource = null;
-        appliedBlur = -1;
-        renderWidth = renderHeight = 0;
-        outputTop = appliedDensity = Float.NaN;
         sourceCropWidth = sourceCropHeight = 0;
-        effectDirty = true;
+        sharpTexture = null;
+        boundShader = null;
+        blurCache.release();
+        // Retain the compiled RuntimeShader instance across shade open/close cycles so
+        // Skia keeps hitting the cached Vulkan pipeline instead of rebuilding it on pull-down.
     }
 }

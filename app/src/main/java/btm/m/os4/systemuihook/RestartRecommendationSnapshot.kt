@@ -106,6 +106,7 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     readCapsuleNotificationTypes(p)
     readLockscreenCapsuleAutoCollapseTypes(p)
     readExpandedIslandGlassSettings(p)
+    readExpandedIslandGradientSettings(p)
     volumePanelUsesGlobalGlass(p)
     readNotificationTextColorSettings(p)
     p.readRearScreenWallpaperLimitSettings()

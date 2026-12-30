@@ -982,6 +982,11 @@
       true
     ],
     [
+      "expandedIslandGradientPage",
+      "展开态背景渐变",
+      true
+    ],
+    [
       "islandExpandedMediaGroup",
       "媒体内容",
       false
@@ -1000,6 +1005,63 @@
       "关闭媒体超级岛底部的氛围光感",
       "关闭媒体超级岛底部的氛围光感",
       true
+    ]
+  ],
+  "ISLAND_EXPANDED_GRADIENT": [
+    [
+      "expandedIslandGradientPage",
+      "展开态背景渐变",
+      false
+    ],
+    [
+      "expandedIslandGradientMasterGroup",
+      "线性渐变",
+      false
+    ],
+    [
+      "expandedIslandGradientEnabled",
+      "启用展开态背景渐变",
+      true
+    ],
+    [
+      "expandedIslandGradientOpacity",
+      "渐变总不透明度",
+      false
+    ],
+    [
+      "expandedIslandGradientAngle",
+      "渐变方向角度",
+      false
+    ],
+    [
+      "expandedIslandGradientStartColor",
+      "起始颜色",
+      false
+    ],
+    [
+      "expandedIslandGradientStartAlpha",
+      "起始不透明度",
+      false
+    ],
+    [
+      "expandedIslandGradientStartPosition",
+      "起始位置",
+      false
+    ],
+    [
+      "expandedIslandGradientEndColor",
+      "结束颜色",
+      false
+    ],
+    [
+      "expandedIslandGradientEndAlpha",
+      "结束不透明度",
+      false
+    ],
+    [
+      "expandedIslandGradientEndPosition",
+      "结束位置",
+      false
     ]
   ],
   "ISLAND_EXPANDED_BACKGROUND": [

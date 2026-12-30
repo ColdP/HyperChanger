@@ -418,7 +418,7 @@ object ImmersiveShadeController {
         IosShadeMaterial.setActive(showWallpaper || staged, root)
 
         wallpaperReveal?.let { reveal ->
-            reveal.setRefractionEnabled(bottomRefraction)
+            reveal.setRefractionEnabled(bottomRefraction && !ShadePresentation.isLowPowerMode())
             reveal.update(
                 staged,
                 showWallpaper,

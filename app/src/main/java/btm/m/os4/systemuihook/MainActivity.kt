@@ -446,7 +446,7 @@ private enum class PageId {
     CAMERA_LEGENDARY_IMAGE,
     IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_TILE_GROUP, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CONTROL_CENTER_FOCUS_MODE_EDITOR, CLASSIC_CONTROL_CENTER, CLASSIC_CONTROL_CENTER_PRESETS,
     GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_FOLDER, DESKTOP_DOCK, DESKTOP_ICONS_AND_MATERIAL, DESKTOP_LAUNCH_ANIMATION, DESKTOP_RECENTS, DESKTOP_SHORTCUT_MENU, DESKTOP_COMPATIBILITY, DESKTOP_SOLIDIFY, DESKTOP_MATERIAL, DESKTOP_CUSTOM_ICONS, DESKTOP_CUSTOM_ICON_PACKS,
-    ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, ISLAND_NOTIFICATION, ISLAND_SIMULATION, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD,
+    ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, ISLAND_EXPANDED_GRADIENT, ISLAND_NOTIFICATION, ISLAND_SIMULATION, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD,
     STATUS, STATUS_BAR_SECTION, CONTROL_CENTER_SECTION, STATUS_ADJUSTMENT, STATUS_BAR_LEFT_ICONS, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL,
     LOCK, LOCK_APPEARANCE, LOCK_CLOCK_STATUS, LOCK_NOTIFICATION_ISLAND, LOCK_MEDIA, LOCK_WIDGETS, LOCK_BOTTOM_SHORTCUTS, LOCKSCREEN_MUSIC, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LOCKSCREEN_CURTAIN_UNLOCK, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER,
     SUPER_XIAOAI, SUPER_XIAOAI_ASSISTANT, SUPER_XIAOAI_IME,
@@ -526,6 +526,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.ISLAND_COLLAPSED,
     PageId.ISLAND_EXPANDED,
     PageId.ISLAND_EXPANDED_BACKGROUND,
+    PageId.ISLAND_EXPANDED_GRADIENT,
     PageId.ISLAND_NOTIFICATION,
     PageId.ISLAND_SIMULATION,
     PageId.IOS_NOTIFICATION_CENTER,
@@ -951,6 +952,7 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("islandCollapsedPage", "超级岛收起态", PageId.ISLAND_COLLAPSED, ui),
         entry("islandExpandedPage", "超级岛展开态", PageId.ISLAND_EXPANDED, ui),
         entry("超级岛展开态背景参数", "超级岛展开态背景参数", PageId.ISLAND_EXPANDED_BACKGROUND, ui),
+        entry("expandedIslandGradientPage", "展开态背景渐变", PageId.ISLAND_EXPANDED_GRADIENT, ui),
         entry("unlockIslandPage", "解锁岛", PageId.UNLOCK_ISLAND, ui),
         entry("通知限制去除", "通知限制去除", PageId.NOTIFICATION_RESTRICTIONS, ui),
         entry("notificationMediaCard", "媒体卡片", PageId.NOTIFICATION_MEDIA_CARD, ui),
@@ -1060,7 +1062,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.GESTURE_HANDLE_STYLE -> "手势提示线 小白条 gesture handle navigation bar"
     PageId.ISLAND -> "通知 超级岛 灵动岛 dynamic island notifications"
     PageId.ISLAND_COLLAPSED -> "超级岛 收起态 胶囊 dynamic island collapsed capsule"
-    PageId.ISLAND_EXPANDED, PageId.ISLAND_EXPANDED_BACKGROUND -> "超级岛 展开态 背景 dynamic island expanded background"
+    PageId.ISLAND_EXPANDED, PageId.ISLAND_EXPANDED_BACKGROUND, PageId.ISLAND_EXPANDED_GRADIENT -> "超级岛 展开态 背景 渐变 线性渐变 dynamic island expanded background gradient"
     PageId.IOS_NOTIFICATION_CENTER -> "苹果 通知中心 分段展开 清除按钮 ios notification center"
     PageId.IOS_NOTIFICATION_HEADER_SETTINGS -> "通知 横条 标题 清除 ios notification header clear"
     PageId.IOS_NOTIFICATION_CLOCK_GLASS -> "通知中心 大时钟 玻璃 notification clock glass"
@@ -1670,6 +1672,7 @@ private fun Root(
                     StatusBarIconImportStore(context).syncRemote(it)
                     NotificationIslandSettingsStore(context).syncRemote(it)
                     ExpandedIslandGlassSettingsStore(context).syncRemote(it)
+                    ExpandedIslandGradientSettingsStore(context).syncRemote(it)
                     NotificationStackBlurSettingsStore(context).syncRemote(it)
                     ControlCenterHeaderHeightSettingsStore(context).syncRemote(it)
                     ControlCenterTileLayoutSettingsStore(context).syncRemote(it)
@@ -7257,6 +7260,7 @@ private fun Detail(
         PageId.ISLAND_COLLAPSED -> IslandCollapsedPage(back)
         PageId.ISLAND_EXPANDED -> IslandExpandedPage(openPage, back)
         PageId.ISLAND_EXPANDED_BACKGROUND -> IslandExpandedBackgroundPage(back)
+        PageId.ISLAND_EXPANDED_GRADIENT -> IslandExpandedGradientPage(back)
         PageId.IOS_NOTIFICATION_CENTER -> IosNotificationCenterPage(openPage, back)
         PageId.IOS_NOTIFICATION_HEADER_SETTINGS -> IosNotificationHeaderSettingsPage(back)
         PageId.IOS_NOTIFICATION_CLOCK_GLASS -> IosNotificationClockGlassPage(back)
@@ -10669,6 +10673,11 @@ private fun IslandExpandedPage(openPage: (PageId) -> Unit, back: () -> Unit) = A
                         onClick = { openPage(PageId.ISLAND_EXPANDED_BACKGROUND) },
                     )
                 }
+                SharedViewArrowPreference(
+                    title = tr("expandedIslandGradientPage", "展开态背景渐变"),
+                    summary = tr("expandedIslandGradientEntrySummary", "为超级岛展开态叠加线性渐变遮罩并自定义颜色与过渡"),
+                    onClick = { openPage(PageId.ISLAND_EXPANDED_GRADIENT) },
+                )
             }
         }
         item {

@@ -192,6 +192,7 @@ object ModulePresetCodec {
                 completeLockscreenWidgetBackgroundShapePreset(values)
                 completeDynamicWallpaperPortPreset(values)
                 completeVideoDepthPreset(values)
+                completeExpandedIslandGradientPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
@@ -350,6 +351,7 @@ object ModulePresetCodec {
                 completeLockscreenWidgetBackgroundShapePreset(values)
                 completeDynamicWallpaperPortPreset(values)
                 completeVideoDepthPreset(values)
+                completeExpandedIslandGradientPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
@@ -514,6 +516,7 @@ object ModulePresetCodec {
                 completeLockscreenWidgetBackgroundShapePreset(values)
                 completeDynamicWallpaperPortPreset(values)
                 completeVideoDepthPreset(values)
+                completeExpandedIslandGradientPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false

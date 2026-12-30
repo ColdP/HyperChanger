@@ -141,7 +141,14 @@ internal class LockscreenClockCustomHooks(
             isFullAodKeepTiltEnabled()
         }
         registerFullAodKeepTiltWriter { enabled ->
-            writeFullAodKeepTiltToTemplate(com.mimosa.hooks.core.HookSwitches.context(), enabled)
+            val ctx = aodSettingsRootRef?.get()?.context
+                ?: synchronized(activeClockRoots) { activeClockRoots.keys.firstOrNull()?.context }
+            if (ctx != null) {
+                setFullAodKeepTiltState(ctx, enabled)
+                writeFullAodKeepTiltToTemplate(ctx, enabled)
+            } else {
+                sFullAodKeepTiltCached = enabled
+            }
         }
         registerComponentRowMatrixSync { base -> syncComponentRowMatrix(base) }
         registerClockRootsInvalidator {
@@ -2005,9 +2012,11 @@ internal class LockscreenClockCustomHooks(
                         val cls = ctx.classLoader.loadClass("miuix.slidingwidget.widget.SlidingSwitch")
                         cls.getConstructor(Context::class.java).newInstance(ctx) as CompoundButton
                     }.getOrElse { android.widget.Switch(ctx) }
-                    sw.isChecked = com.mimosa.hooks.core.HookSwitches.isEnabled(ctx, SW_FULL_AOD_KEEP_TILT)
+                    sw.isChecked = readFullAodKeepTiltState(ctx)
                     sw.setOnCheckedChangeListener { _, checked ->
-                        com.mimosa.hooks.core.HookSwitches.setEnabled(ctx, SW_FULL_AOD_KEEP_TILT, checked)
+                        setFullAodKeepTiltState(ctx, checked)
+                        writeFullAodKeepTiltToTemplate(ctx, checked)
+                        onTiltRecoveryFrame()
                         refreshAodPreview(view.rootView, ctx)
                     }
                     val row = LinearLayout(ctx).apply {
@@ -2048,7 +2057,7 @@ internal class LockscreenClockCustomHooks(
                     row.visibility = notifRow?.visibility ?: View.VISIBLE
                     result
                 }
-            com.mimosa.hooks.core.HookSwitches.addChangeListener {
+            registerFullAodKeepTiltChangeListener {
                 onTiltRecoveryFrame()
                 aodSettingsRootRef?.get()?.let { root -> refreshAodPreview(root, root.context) }
             }
@@ -4822,8 +4831,43 @@ internal class LockscreenClockCustomHooks(
         @Volatile private var sTiltRecovery = 1f
         @Volatile private var sTiltRecoveryTarget = 1f
         private var sTiltRecoveryAnimator: android.animation.ValueAnimator? = null
-        @JvmStatic fun isFullAodKeepTiltEnabled(): Boolean =
-            com.mimosa.hooks.core.HookSwitches.isEnabled(SW_FULL_AOD_KEEP_TILT)
+        @Volatile private var sFullAodKeepTiltCached: Boolean = false
+        private val sFullAodKeepTiltListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+        internal fun registerFullAodKeepTiltChangeListener(listener: () -> Unit) {
+            sFullAodKeepTiltListeners.addIfAbsent(listener)
+        }
+
+        internal fun readFullAodKeepTiltState(context: Context?): Boolean {
+            if (context != null) {
+                runCatching {
+                    sFullAodKeepTiltCached = Settings.System.getInt(
+                        context.contentResolver,
+                        KEY_FULL_AOD_KEEP_TILT_SYSTEM,
+                        if (sFullAodKeepTiltCached) 1 else 0,
+                    ) != 0
+                }
+            }
+            return sFullAodKeepTiltCached
+        }
+
+        internal fun setFullAodKeepTiltState(context: Context?, enabled: Boolean) {
+            sFullAodKeepTiltCached = enabled
+            if (context != null) {
+                runCatching {
+                    Settings.System.putInt(
+                        context.contentResolver,
+                        KEY_FULL_AOD_KEEP_TILT_SYSTEM,
+                        if (enabled) 1 else 0,
+                    )
+                }
+            }
+            sFullAodKeepTiltListeners.forEach { runCatching { it() } }
+        }
+
+        private const val KEY_FULL_AOD_KEEP_TILT_SYSTEM = "hyperchanger_lockscreen_clock_full_aod_keep_tilt"
+
+        @JvmStatic fun isFullAodKeepTiltEnabled(): Boolean = sFullAodKeepTiltCached
 
         /** 给 Main.sleep 判断全屏 AOD「保持3D时钟」用：取当前壁纸的 extraFlag。 */
         @Volatile private var sCurrentExtraFlag: ((View) -> Int)? = null

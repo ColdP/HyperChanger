@@ -362,18 +362,97 @@ internal class SystemUiHooks(
         }
     }
 
+    private val trackedGlowExpandedViews =
+        java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(java.util.WeakHashMap<View, Boolean>()))
+    private val suppressedBottomGlowViews =
+        java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(java.util.WeakHashMap<View, Boolean>()))
+    private var bottomGlowPrefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+
+    private fun applyExpandedViewBottomGlowState(target: Any?, disable: Boolean) {
+        val expandedView = target as? View ?: return
+        if (expandedView.javaClass.name != DYNAMIC_ISLAND_EXPANDED_VIEW_CLASS) return
+        trackedGlowExpandedViews.add(expandedView)
+        val bottomView = runCatching {
+            expandedView.javaClass.getMethod("getMGlowEffectBottomView").invoke(expandedView) as? View
+        }.getOrNull()
+        val bottomContainer = runCatching {
+            expandedView.javaClass.getMethod("getMGlowEffectBottomContainer").invoke(expandedView) as? View
+        }.getOrNull()
+        if (disable) {
+            bottomView?.let {
+                suppressedBottomGlowViews.add(it)
+                it.alpha = 0f
+                it.visibility = View.GONE
+            }
+            bottomContainer?.let {
+                suppressedBottomGlowViews.add(it)
+                it.visibility = View.GONE
+            }
+        } else {
+            bottomView?.let {
+                if (suppressedBottomGlowViews.remove(it)) {
+                    it.visibility = View.VISIBLE
+                    val currentAlpha = runCatching {
+                        expandedView.javaClass.getMethod("getAlphaOfGlowEffect\$miui_dynamicisland_release")
+                            .invoke(expandedView) as? Float
+                    }.getOrNull()
+                    if (currentAlpha != null) it.alpha = currentAlpha
+                }
+            }
+            bottomContainer?.let {
+                if (suppressedBottomGlowViews.remove(it)) {
+                    it.visibility = View.VISIBLE
+                }
+            }
+        }
+    }
+
     fun installDynamicIslandBottomGlowHook(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.ISLAND)) return
         runCatching {
             val glowClass = classLoader.loadClass(DYNAMIC_ISLAND_GLOW_EFFECT_CLASS)
-            glowClass.declaredMethods.filter { it.name == "startGlowEffect\$miui_dynamicisland_release" || it.name == "setAlphaOfGlowEffect\$miui_dynamicisland_release" }.forEachIndexed { index, method ->
+            glowClass.declaredMethods.filter {
+                it.name == "startGlowEffect\$miui_dynamicisland_release" ||
+                    it.name == "setAlphaOfGlowEffect\$miui_dynamicisland_release" ||
+                    it.name == "initGlowEffect\$miui_dynamicisland_release"
+            }.forEachIndexed { index, method ->
                 hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE).setId("dynamic-island-bottom-glow:$index").intercept { chain ->
                     val result = chain.proceed()
-                    if (preferences.getBoolean(KEY_DISABLE_MEDIA_ISLAND_BOTTOM_GLOW, false) && chain.thisObject?.javaClass?.name == DYNAMIC_ISLAND_EXPANDED_VIEW_CLASS) {
-                        runCatching { chain.thisObject?.javaClass?.getMethod("getMGlowEffectBottomView")?.invoke(chain.thisObject) }.getOrNull()?.let { (it as? View)?.alpha = 0f }
-                    }
+                    applyExpandedViewBottomGlowState(
+                        chain.thisObject,
+                        preferences.getBoolean(KEY_DISABLE_MEDIA_ISLAND_BOTTOM_GLOW, false),
+                    )
                     result
                 }
+            }
+            runCatching {
+                val expandedClass = classLoader.loadClass(DYNAMIC_ISLAND_EXPANDED_VIEW_CLASS)
+                expandedClass.declaredMethods.filter {
+                    it.name == "attachGlowViewToInterruptedAnim\$miui_dynamicisland_release"
+                }.forEachIndexed { index, method ->
+                    hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("dynamic-island-bottom-glow-attach:$index")
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            applyExpandedViewBottomGlowState(
+                                chain.thisObject,
+                                preferences.getBoolean(KEY_DISABLE_MEDIA_ISLAND_BOTTOM_GLOW, false),
+                            )
+                            result
+                        }
+                }
+            }
+            if (bottomGlowPrefListener == null) {
+                val listener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+                    if (key != null && key != KEY_DISABLE_MEDIA_ISLAND_BOTTOM_GLOW) return@OnSharedPreferenceChangeListener
+                    val disable = prefs.getBoolean(KEY_DISABLE_MEDIA_ISLAND_BOTTOM_GLOW, false)
+                    val views = synchronized(trackedGlowExpandedViews) { trackedGlowExpandedViews.toList() }
+                    views.forEach { view ->
+                        view.post { applyExpandedViewBottomGlowState(view, disable) }
+                    }
+                }
+                bottomGlowPrefListener = listener
+                preferences.registerOnSharedPreferenceChangeListener(listener)
             }
         }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.WARN, logTag, "Could not install media-island bottom glow hooks", it) }
     }

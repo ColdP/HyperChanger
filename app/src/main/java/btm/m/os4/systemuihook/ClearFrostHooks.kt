@@ -69,6 +69,9 @@ internal class ClearFrostHooks(
     private val systemUiBlendBaselines = WeakHashMap<View, BlendIntArrayBaseline>()
     private val styledSurfaces = WeakHashMap<View, StyledSurfaceRecord>()
     private val shadowBlockedViews = WeakHashMap<View, Boolean>()
+    private val surfaceKindCache = WeakHashMap<View, SurfaceKind>()
+
+    fun isEnabled(): Boolean = runtime?.settings?.enabled == true
 
     private val setMiBloomStrokeMethod: Method? by lazy {
         runCatching { View::class.java.getMethod("setMiBloomStroke", FloatArray::class.java) }.getOrNull()
@@ -543,6 +546,7 @@ internal class ClearFrostHooks(
         if (viewClass.startsWith("miui.systemui.controlcenter.")) {
             return SurfaceKind.CONTROL_CENTER_ELEMENT
         }
+        synchronized(surfaceKindCache) { surfaceKindCache[view] }?.let { return it }
         val stack = Thread.currentThread().stackTrace
         for (frame in stack) {
             val name = frame.className
@@ -550,17 +554,20 @@ internal class ClearFrostHooks(
                 name.contains("ShadeWindowBlurController", ignoreCase = true) ||
                 name.contains("ShadeSolidBackgroundController", ignoreCase = true)
             ) {
+                synchronized(surfaceKindCache) { surfaceKindCache[view] = SurfaceKind.SHADE_BACKDROP }
                 return SurfaceKind.SHADE_BACKDROP
             }
             if (name.startsWith("miui.systemui.controlcenter.") ||
                 name.startsWith("miui.systemui.plugin.brightness.") ||
                 name.startsWith("miui.systemui.ui.material.")
             ) {
+                synchronized(surfaceKindCache) { surfaceKindCache[view] = SurfaceKind.CONTROL_CENTER_ELEMENT }
                 return SurfaceKind.CONTROL_CENTER_ELEMENT
             }
             if (name.startsWith("com.android.systemui.statusbar.notification.") ||
                 name.startsWith("com.miui.systemui.notification.")
             ) {
+                synchronized(surfaceKindCache) { surfaceKindCache[view] = SurfaceKind.NOTIFICATION_ELEMENT }
                 return SurfaceKind.NOTIFICATION_ELEMENT
             }
         }

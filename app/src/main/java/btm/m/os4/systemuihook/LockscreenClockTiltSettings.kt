@@ -4,6 +4,7 @@ package btm.m.os4.systemuihook
 
 import android.content.Context
 import android.content.SharedPreferences
+import io.github.libxposed.service.XposedService
 import org.json.JSONObject
 
 internal const val KEY_LOCKSCREEN_CLOCK_TILT_3D_ENABLED = "lockscreen_clock_tilt_3d_enabled"
@@ -43,8 +44,8 @@ internal class LockscreenClockTiltSettingsStore(private val context: Context) {
         settings = readLockscreenClockTiltSettings(local)
     }
 
-    fun syncRemote(service: Any?) {
-        val remote = ModuleBridgeRemotePreferences.get(service)
+    fun syncRemote(service: XposedService) {
+        val remote = service.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
         settings = if (local.contains(KEY_LOCKSCREEN_CLOCK_TILT_3D_ENABLED)) {
             readLockscreenClockTiltSettings(local)
         } else {
@@ -55,13 +56,13 @@ internal class LockscreenClockTiltSettingsStore(private val context: Context) {
     }
 
     fun update(
-        service: Any??,
+        service: XposedService?,
         transform: (LockscreenClockTiltSettings) -> LockscreenClockTiltSettings,
     ) {
         val updated = transform(settings)
         settings = updated
         write(local, updated)
-        ModuleBridgeRemotePreferences.getOrNull(service)?.let { write(it, updated) }
+        service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let { write(it, updated) }
     }
 
     private fun write(p: SharedPreferences, value: LockscreenClockTiltSettings) {
