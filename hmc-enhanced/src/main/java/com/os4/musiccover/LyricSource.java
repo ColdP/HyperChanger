@@ -109,9 +109,13 @@ final class LyricSource {
                 Xp.log("[MCPre] Spotify page for \"" + title + "\": "
                         + (page == null ? "unavailable" : "album=" + album + " " + durationMs + "ms"));
             }
-            boolean extended = LockLyrics.sSearchMode != LockLyrics.SEARCH_ORIGINAL;
+            boolean hybrid = LockLyrics.sSearchMode == LockLyrics.SEARCH_HYBRID;
+            boolean extended = LockLyrics.sSearchMode != LockLyrics.SEARCH_ORIGINAL && !hybrid;
             NcmLyrics.Query q = NcmLyrics.build(title, artist, album, durationMs);
-            if (q != null) online(pkg, q, r, extended);
+            if (q != null) {
+                online(pkg, q, r, extended);
+                if (hybrid && r.lines.isEmpty()) online(pkg, q, r, true);
+            }
             boolean instrumental = sanitizeResult(r);
             if (r.lines.isEmpty() && q != null && !instrumental) {
                 web(pkg, q, r);
@@ -922,15 +926,11 @@ final class LyricSource {
                     // answered: the song has no words, and the next catalogue is not asked for some.
                     boolean instrumental = sanitizeResult(r);
                     if (hybrid && r.lines.isEmpty() && q != null && !instrumental && !superseded(gen)) {
-                        // Hybrid safety net: relaxed original-mode matching on primary sources,
-                        // then the remaining provider order, so songs never come back blank
-                        // only because strict extended title/artist gates missed.
-                        onlineOriginal(pkg, q, r);
+                        // Hybrid race already ran original relaxed matching in parallel with the
+                        // word-first route (8s budget); only the remaining web catalogues are
+                        // left to ask sequentially so we never pay a second serial by-name lookup.
+                        web(pkg, q, r);
                         instrumental = sanitizeResult(r);
-                        if (r.lines.isEmpty() && !instrumental) {
-                            web(pkg, q, r);
-                            instrumental = sanitizeResult(r);
-                        }
                     }
                     Xp.log("[MCLyric] " + pkg + " -> " + r.why);
                     onMainCurrent(gen, cb, r.lines, r.why, r.source);
@@ -1285,6 +1285,8 @@ final class LyricSource {
         final Rows db = new Rows();
         final Rows ncm = new Rows();
         final Rows hub = new Rows();
+        final Rows orig = new Rows();
+        final boolean hybridMode = extended && LockLyrics.sSearchMode == LockLyrics.SEARCH_HYBRID;
         // Tags rather than the rows themselves: a row says nothing about which route produced it
         // once that route has come up empty, and "which one just finished" is the whole question.
         final BlockingQueue<Integer> done = new LinkedBlockingQueue<>();
@@ -1333,8 +1335,22 @@ final class LyricSource {
                 }
             }, "MCLyricNcm").start();
         }
+        if (hybridMode) {
+            pending++;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        onlineOriginal(pkg, q, orig);
+                    } finally {
+                        done.offer(4);
+                    }
+                }
+            }, "MCLyricOrig").start();
+        }
         boolean haveNcm = false;
-        long deadline = android.os.SystemClock.uptimeMillis() + (extended ? RACE_BUDGET_MS : 8000L);
+        long deadline = android.os.SystemClock.uptimeMillis()
+                + (extended && !hybridMode ? RACE_BUDGET_MS : 8000L);
         while (pending > 0) {
             long left = deadline - android.os.SystemClock.uptimeMillis();
             if (left <= 0) {
@@ -1363,6 +1379,13 @@ final class LyricSource {
                 out.lines = hub.lines;
                 out.why = join(out.why, hub.why);
                 out.source = hub.source;
+                return;
+            }
+            if (tag == 4 && !orig.lines.isEmpty()) {
+                synchronized (progressGuard) { cancelled.set(true); }
+                out.lines = orig.lines;
+                out.why = join(out.why, orig.why);
+                out.source = orig.source;
                 return;
             }
             if (tag == 2 && !ncm.lines.isEmpty()) {
