@@ -269,12 +269,9 @@ void on_libapp_ready(const char *name, void *handle) {
     if (!active_launcher) return;
     note_widget_library(name, handle);
     start_in_child();
-    if (name != nullptr && hc_native_features_allowed()) {
-        const std::string_view lib_name(name);
-        if (lib_name.ends_with("libapp.so") || lib_name.ends_with("libapp_launcher.so")) {
-            start_folder_spacing();
-            refresh_home_effects_on_load();
-        }
+    if (name != nullptr && std::string_view(name).ends_with("libapp.so") && hc_native_features_allowed()) {
+        start_folder_spacing();
+        refresh_home_effects_on_load();
     }
     notify_companion_libs_loaded(name, handle);
 }

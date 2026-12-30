@@ -667,7 +667,29 @@ std::vector<nhk::ExecutableMapping> inventory() {
     containers.erase(std::unique(containers.begin(), containers.end(), [](const auto &a, const auto &b) {
         return a.path == b.path && a.view_begin == b.view_begin && a.view_end == b.view_end;
     }), containers.end());
-    return nhk::owned_image_mappings(entries, containers);
+    auto mappings = nhk::owned_image_mappings(entries, containers);
+    // The launcher maps libapp.so straight out of the APK, and this device splits
+    // that RX image into dozens of adjacent pages. Resolvers that scan each page
+    // independently can accept a unique false match and patch the wrong site.
+    if (mappings.size() < 2) return mappings;
+    std::vector<nhk::ExecutableMapping> merged;
+    merged.reserve(mappings.size());
+    merged.push_back(mappings.front());
+    for (size_t i = 1; i < mappings.size(); ++i) {
+        auto &prev = merged.back();
+        const auto &cur = mappings[i];
+        const uint64_t prev_len = prev.end - prev.begin;
+        if (prev.end == cur.begin
+            && prev.file_offset + prev_len == cur.file_offset
+            && prev.device_major == cur.device_major
+            && prev.device_minor == cur.device_minor
+            && prev.inode == cur.inode) {
+            prev.end = cur.end;
+        } else {
+            merged.push_back(cur);
+        }
+    }
+    return merged;
 }
 
 std::optional<nhk::CodeSource> source_at(const std::vector<nhk::ExecutableMapping> &maps,
