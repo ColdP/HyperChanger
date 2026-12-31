@@ -12,6 +12,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
@@ -22,7 +23,9 @@ import android.widget.ImageView
 import java.io.ByteArrayOutputStream
 import java.lang.reflect.Field
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal const val KEY_FINGERPRINT_CUSTOM_ICON_ENABLED = "fingerprint_custom_icon_enabled"
@@ -60,6 +63,18 @@ internal object FingerprintCustomIconHelper {
     private var cachedColor: Int = FINGERPRINT_CUSTOM_ICON_DEFAULT_COLOR
     private var cachedBase64Hash: Int = 0
     private var cachedBitmap: Bitmap? = null
+
+    private var cachedMatchedSignature: String? = null
+    private var cachedMatchedWidth: Int = 0
+    private var cachedMatchedHeight: Int = 0
+    private var cachedMatchedBitmap: Bitmap? = null
+
+    private var lastFrameCacheSignature: String? = null
+    private var lastLoggedSignature: String? = null
+
+    private val knownFingerIconResIds = ConcurrentHashMap.newKeySet<Int>()
+    private val inDrawFingerprintIcon = ThreadLocal<Boolean>()
+
     private val originalDrawables = WeakHashMap<ImageView, Drawable?>()
     private val originalScales = WeakHashMap<ImageView, Pair<Float, Float>>()
 
@@ -179,6 +194,46 @@ internal object FingerprintCustomIconHelper {
         return total > 0 && transparent.toFloat() / total.toFloat() >= 0.05f
     }
 
+    fun recordFingerIconResId(resId: Int) {
+        if (resId != 0) {
+            knownFingerIconResIds.add(resId)
+        }
+    }
+
+    fun isFingerIconResId(resId: Int): Boolean =
+        resId != 0 && knownFingerIconResIds.contains(resId)
+
+    fun enterDrawFingerprintIcon() {
+        inDrawFingerprintIcon.set(true)
+    }
+
+    fun exitDrawFingerprintIcon() {
+        inDrawFingerprintIcon.set(false)
+    }
+
+    fun isInDrawFingerprintIcon(): Boolean =
+        inDrawFingerprintIcon.get() == true
+
+    fun configSignature(preferences: SharedPreferences): String {
+        val enabled = preferences.getBoolean(KEY_FINGERPRINT_CUSTOM_ICON_ENABLED, false)
+        val base64 = preferences.getString(KEY_FINGERPRINT_CUSTOM_ICON_BASE64, null).orEmpty()
+        val rev = preferences.getLong(KEY_FINGERPRINT_CUSTOM_ICON_REVISION, 0L)
+        val mono = preferences.getBoolean(KEY_FINGERPRINT_CUSTOM_ICON_MONOCHROME, false)
+        val color = preferences.getInt(KEY_FINGERPRINT_CUSTOM_ICON_COLOR, FINGERPRINT_CUSTOM_ICON_DEFAULT_COLOR)
+        val scale = preferences.getInt(KEY_FINGERPRINT_CUSTOM_ICON_SCALE, FINGERPRINT_CUSTOM_ICON_DEFAULT_SCALE)
+            .coerceIn(FINGERPRINT_CUSTOM_ICON_MIN_SCALE, FINGERPRINT_CUSTOM_ICON_MAX_SCALE)
+        return "$enabled|$rev|$mono|$color|$scale|${base64.hashCode()}|${base64.length}"
+    }
+
+    fun shouldLogApplied(signature: String): Boolean = synchronized(cacheLock) {
+        if (lastLoggedSignature == signature) {
+            false
+        } else {
+            lastLoggedSignature = signature
+            true
+        }
+    }
+
     private fun getCachedBitmap(preferences: SharedPreferences): Bitmap? {
         val base64 = preferences.getString(KEY_FINGERPRINT_CUSTOM_ICON_BASE64, null).orEmpty()
         if (base64.isBlank()) return null
@@ -203,13 +258,130 @@ internal object FingerprintCustomIconHelper {
             cachedMonochrome = mono
             cachedColor = color
             cachedBase64Hash = hash
+            cachedMatchedBitmap = null
+            cachedMatchedSignature = null
             return decoded
         }
     }
 
     /**
-     * Applies (or restores) the custom fingerprint icon on a MiuiGxzwIconView instance
-     * without interfering with touch listeners, visibility, or unlock authentication.
+     * Renders the custom fingerprint icon centered inside a transparent ARGB_8888 bitmap
+     * matching the exact [targetWidth] x [targetHeight] expected by MiuiGxzwFrameAnimation,
+     * preserving sensor alignment and applying the user-configured scale percentage.
+     */
+    fun buildCanvasMatchedBitmap(
+        preferences: SharedPreferences,
+        targetWidth: Int,
+        targetHeight: Int,
+    ): Bitmap? = runCatching {
+        val src = getCachedBitmap(preferences) ?: return@runCatching null
+        val safeW = max(1, targetWidth)
+        val safeH = max(1, targetHeight)
+        val sig = configSignature(preferences)
+        synchronized(cacheLock) {
+            val existing = cachedMatchedBitmap
+            if (existing != null &&
+                !existing.isRecycled &&
+                cachedMatchedSignature == sig &&
+                cachedMatchedWidth == safeW &&
+                cachedMatchedHeight == safeH
+            ) {
+                return@runCatching existing
+            }
+        }
+
+        val scalePct = preferences.getInt(KEY_FINGERPRINT_CUSTOM_ICON_SCALE, FINGERPRINT_CUSTOM_ICON_DEFAULT_SCALE)
+            .coerceIn(FINGERPRINT_CUSTOM_ICON_MIN_SCALE, FINGERPRINT_CUSTOM_ICON_MAX_SCALE) / 100f
+        val fitScale = min(
+            safeW.toFloat() / max(1, src.width).toFloat(),
+            safeH.toFloat() / max(1, src.height).toFloat(),
+        ) * scalePct
+        val drawW = max(1f, src.width * fitScale)
+        val drawH = max(1f, src.height * fitScale)
+        val left = (safeW - drawW) / 2f
+        val top = (safeH - drawH) / 2f
+
+        val out = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+        canvas.drawBitmap(src, null, RectF(left, top, left + drawW, top + drawH), paint)
+
+        synchronized(cacheLock) {
+            cachedMatchedSignature = sig
+            cachedMatchedWidth = safeW
+            cachedMatchedHeight = safeH
+            cachedMatchedBitmap = out
+        }
+        out
+    }.getOrNull()
+
+    /**
+     * Evicts cached static icon bitmaps from MiuiGxzwFrameAnimation.mGxzwAnimCacheBitmapHashMap
+     * whenever custom icon settings change, so the next draw immediately re-decodes.
+     */
+    fun evictFrameCacheIfConfigChanged(
+        frameAnimation: Any?,
+        resId: Int,
+        preferences: SharedPreferences,
+    ) {
+        if (frameAnimation == null) return
+        val sig = configSignature(preferences)
+        val changed = synchronized(cacheLock) {
+            if (lastFrameCacheSignature == sig) {
+                false
+            } else {
+                lastFrameCacheSignature = sig
+                true
+            }
+        }
+        if (!changed) return
+        runCatching {
+            val mapField = findFieldInHierarchy(frameAnimation.javaClass, "mGxzwAnimCacheBitmapHashMap")
+                ?: return@runCatching
+            mapField.isAccessible = true
+            val map = mapField.get(frameAnimation) as? MutableMap<*, *> ?: return@runCatching
+            if (resId != 0) {
+                map.remove(resId)
+            }
+            for (known in knownFingerIconResIds) {
+                map.remove(known)
+            }
+        }
+    }
+
+    /**
+     * Navigates HyperOS 4's MiuiGxzwIconView -> mMiuiGxzwAnimView -> mMiuiGxzwAnimView
+     * -> mMiuiGxzwFrameAnimation chain to clear stale cached icon bitmaps when settings change.
+     */
+    fun evictFrameCacheFromIconView(iconView: Any?, preferences: SharedPreferences) {
+        if (iconView == null) return
+        runCatching {
+            val outer = readField(iconView, "mMiuiGxzwAnimView") ?: return@runCatching
+            val internal = readField(outer, "mMiuiGxzwAnimView") ?: return@runCatching
+            val frameAnim = readField(internal, "mMiuiGxzwFrameAnimation") ?: return@runCatching
+            evictFrameCacheIfConfigChanged(frameAnim, 0, preferences)
+        }
+    }
+
+    private fun readField(target: Any, name: String): Any? {
+        val field = findFieldInHierarchy(target.javaClass, name) ?: return null
+        field.isAccessible = true
+        return field.get(target)
+    }
+
+    private fun findFieldInHierarchy(start: Class<*>, name: String): Field? {
+        var cls: Class<*>? = start
+        while (cls != null && cls != Any::class.java) {
+            val field = runCatching { cls!!.getDeclaredField(name) }.getOrNull()
+            if (field != null) return field
+            cls = cls.superclass
+        }
+        return null
+    }
+
+    /**
+     * Fallback for legacy ImageView-based FOD icon views. Safe no-op on HyperOS 4 where
+     * MiuiGxzwIconView renders through MiuiGxzwFrameAnimation.
      */
     fun applyToView(target: Any?, preferences: SharedPreferences) {
         if (target == null) return
@@ -275,24 +447,15 @@ internal object FingerprintCustomIconHelper {
             }
         }
         val preferredFields = arrayOf(
-            "mMiuiGxzwIconView",
             "mIconView",
             "mFingerIcon",
             "mIcon",
             "mFingerprintIcon",
             "mGxzwIcon",
         )
-        var cls: Class<*>? = target.javaClass
-        while (cls != null && cls != Any::class.java) {
-            for (name in preferredFields) {
-                val field: Field = runCatching { cls!!.getDeclaredField(name) }.getOrNull() ?: continue
-                runCatching {
-                    field.isAccessible = true
-                    val v = field.get(target)
-                    if (v is ImageView) add(v) else if (v is View) walkView(v, 0)
-                }
-            }
-            cls = cls.superclass
+        for (name in preferredFields) {
+            val v = readField(target, name)
+            if (v is ImageView) add(v) else if (v is View) walkView(v, 0)
         }
         if (result.isEmpty() && target is View) {
             walkView(target, 0)
