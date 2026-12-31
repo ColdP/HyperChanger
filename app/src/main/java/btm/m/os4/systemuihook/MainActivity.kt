@@ -1801,7 +1801,13 @@ private fun Root(
         Box(Modifier.fillMaxSize().blur(rootBlurRadius.dp)) {
         if (oobeVisible) {
             OobeFlow(
-                serviceConnected = service != null,
+                service = service,
+                themeMode = settings.themeMode,
+                onThemeModeChanged = { mode ->
+                    hooks.update(service) { it.copy(themeMode = mode) }
+                    settings = hooks.settings
+                },
+                appThemeStore = appThemeStore,
                 onLanguageChanged = { languageRevision++ },
                 onFinished = {
                     oobePreferences.edit().putBoolean("completed", true).apply()
@@ -11270,6 +11276,7 @@ private fun StatusSectionPage(
     }
     var showControlCenterClockFormatDialog by remember { mutableStateOf(false) }
     var showDualSimLabelDialog by remember { mutableStateOf(false) }
+    var showNetworkTypeDialog by remember { mutableStateOf(false) }
     fun updateControlCenterClock(transform: (ControlCenterClockSettings) -> ControlCenterClockSettings) {
         controlCenterClockStore.update(service, transform)
         controlCenterClockSettings = controlCenterClockStore.settings
@@ -11569,6 +11576,38 @@ private fun StatusSectionPage(
                             summary = "${controlCenterTopContentSettings.sim1Label.ifBlank { "1" }} / ${controlCenterTopContentSettings.sim2Label.ifBlank { "2" }}",
                             onClick = { showDualSimLabelDialog = true },
                         )
+                        SharedViewArrowPreference(
+                            title = tr("controlCenterSignalCustomNetworkType", "自定义移动网络类型"),
+                            summary = run {
+                                val followReal = tr("controlCenterSignalNetworkTypeFollowReal", "真实类型")
+                                val sim1 = controlCenterTopContentSettings.sim1NetworkType.ifBlank { followReal }
+                                val sim2 = controlCenterTopContentSettings.sim2NetworkType.ifBlank { followReal }
+                                "$sim1 / $sim2"
+                            },
+                            onClick = { showNetworkTypeDialog = true },
+                        )
+                        SwitchPreference(
+                            title = tr("controlCenterSignalShrink5gaA", "数据网络类型为 5GA 时缩小 \"A\""),
+                            checked = controlCenterTopContentSettings.shrink5gaA,
+                            onCheckedChange = { enabled ->
+                                updateControlCenterTopContent { it.copy(shrink5gaA = enabled) }
+                            },
+                        )
+                        AnimatedVisibility(
+                            visible = controlCenterTopContentSettings.shrink5gaA,
+                            enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
+                            exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
+                        ) {
+                            ParameterIntSlide(
+                                title = tr("controlCenterSignal5gaAScale", "字母 \"A\" 大小缩放"),
+                                value = controlCenterTopContentSettings.shrink5gaAScale,
+                                range = CONTROL_CENTER_SIGNAL_5GA_A_SCALE_MIN..CONTROL_CENTER_SIGNAL_5GA_A_SCALE_MAX,
+                                suffix = "%",
+                                defaultValue = 0,
+                            ) { value ->
+                                updateControlCenterTopContent { it.copy(shrink5gaAScale = value) }
+                            }
+                        }
                         SwitchPreference(
                             title = tr("controlCenterSignalBatteryPercentLeft", "独立电池百分比显示在电池左侧"),
                             checked = controlCenterTopContentSettings.batteryPercentLeft,
@@ -11739,6 +11778,17 @@ private fun StatusSectionPage(
             },
         )
     }
+    if (showNetworkTypeDialog && controlCenterTopContentSettings.mode == CONTROL_CENTER_TOP_CONTENT_SIGNAL) {
+        ControlCenterNetworkTypeDialog(
+            sim1Current = controlCenterTopContentSettings.sim1NetworkType,
+            sim2Current = controlCenterTopContentSettings.sim2NetworkType,
+            onDismiss = { showNetworkTypeDialog = false },
+            onSave = { sim1, sim2 ->
+                updateControlCenterTopContent { it.copy(sim1NetworkType = sim1, sim2NetworkType = sim2) }
+                showNetworkTypeDialog = false
+            },
+        )
+    }
     if (showCarrierTextDialog && controlCenterTopContentSettings.mode != CONTROL_CENTER_TOP_CONTENT_SIGNAL) {
         DeviceProfileFieldDialog(
             title = tr("controlCenterCarrierCustom", "自定义运营商文本"),
@@ -11779,6 +11829,42 @@ private fun ControlCenterDualSimLabelDialog(
             value = sim2,
             onValueChange = { sim2 = limitControlCenterSimBadgeLabel(it) },
             label = tr("controlCenterSignalSim2Label", "卡 2 文本（留空显示 2）"),
+            singleLine = true,
+        )
+    }
+}
+
+@Composable
+private fun ControlCenterNetworkTypeDialog(
+    sim1Current: String,
+    sim2Current: String,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit,
+) {
+    var sim1 by remember(sim1Current) { mutableStateOf(sim1Current) }
+    var sim2 by remember(sim2Current) { mutableStateOf(sim2Current) }
+    AppInputSheet(
+        show = true,
+        title = tr("controlCenterSignalCustomNetworkType", "自定义移动网络类型"),
+        onDismissRequest = onDismiss,
+        onConfirm = {
+            onSave(
+                normalizeControlCenterNetworkTypeCustom(sim1),
+                normalizeControlCenterNetworkTypeCustom(sim2),
+            )
+        },
+        confirmLabel = tr("保存", "保存"),
+    ) {
+        MochiFormField(
+            value = sim1,
+            onValueChange = { sim1 = it.replace('\n', ' ').replace('\r', ' ').take(MAX_CONTROL_CENTER_NETWORK_TYPE_CHARS) },
+            label = tr("controlCenterSignalSim1NetworkType", "卡 1 移动网络类型（留空显示真实类型）"),
+            singleLine = true,
+        )
+        MochiFormField(
+            value = sim2,
+            onValueChange = { sim2 = it.replace('\n', ' ').replace('\r', ' ').take(MAX_CONTROL_CENTER_NETWORK_TYPE_CHARS) },
+            label = tr("controlCenterSignalSim2NetworkType", "卡 2 移动网络类型（留空显示真实类型）"),
             singleLine = true,
         )
     }
@@ -15815,7 +15901,7 @@ private fun ShortcutBackgroundColorDialog(
 }
 
 @Composable
-private fun ThemeSeedColorPreference(
+internal fun ThemeSeedColorPreference(
     title: String,
     color: Int,
     onPreviewColor: (Int) -> Unit,

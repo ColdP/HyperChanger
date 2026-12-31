@@ -1060,50 +1060,10 @@ public class Main extends XposedModule {
     }
 
     private static boolean sModuleUpdateHooked;
-    private static boolean sModuleUpdateRegistered;
 
     private static synchronized void installModuleUpdateReceiver() {
-        if (sModuleUpdateHooked) return;
-        try {
-            // attach also reaches secondary processes and applications that override onCreate.
-            Xp.hook(Xp.findMethodExact(Application.class, "attach", Context.class), chain -> {
-                Object result = chain.proceed();
-                registerModuleUpdateReceiver((Context) chain.getThisObject());
-                return result;
-            });
-            sModuleUpdateHooked = true;
-            // A plugin can load after the host application's attach has already finished.
-            Context ctx = (Context) Class.forName("android.app.ActivityThread")
-                    .getMethod("currentApplication").invoke(null);
-            if (ctx != null) registerModuleUpdateReceiver(ctx);
-        } catch (Throwable t) {
-            Xp.w(TAG + "module update hook failed: " + t);
-        }
-    }
-
-    private static synchronized void registerModuleUpdateReceiver(Context ctx) {
-        if (sModuleUpdateRegistered) return;
-        try {
-            IntentFilter filter = new IntentFilter(Intent.ACTION_PACKAGE_REPLACED);
-            filter.addDataScheme("package");
-            filter.addDataSchemeSpecificPart(BuildConfig.APPLICATION_ID,
-                    PatternMatcher.PATTERN_LITERAL);
-            // PACKAGE_REPLACED is protected; only the system can send it.
-            ctx.registerReceiver(new BroadcastReceiver() {
-                @Override
-                public void onReceive(Context c, Intent i) {
-                    Xp.log(TAG + "module updated, restarting " + Application.getProcessName());
-                    // Not before LSPosed has re-read the APK: see UpdateReceiver. A little after
-                    // its own restart, so the root path goes first where there is root.
-                    new Handler(Looper.getMainLooper()).postDelayed(
-                            () -> android.os.Process.killProcess(android.os.Process.myPid()),
-                            ModuleBridge.UPDATE_SELF_RESTART_MS);
-                }
-            }, filter, Context.RECEIVER_EXPORTED);
-            sModuleUpdateRegistered = true;
-        } catch (Throwable t) {
-            Xp.w(TAG + "module update receiver registration failed: " + t);
-        }
+        // The merged HyperChanger host must not kill SystemUI after its own APK is replaced.
+        sModuleUpdateHooked = true;
     }
 
     @Override

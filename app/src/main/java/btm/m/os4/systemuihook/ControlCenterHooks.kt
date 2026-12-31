@@ -147,13 +147,26 @@ internal class ControlCenterHooks(
             chain.proceed()
         }
         val pluginInstalled = installPluginTileHook(loader, prefs)
+        val stockTileStringCache = java.util.WeakHashMap<Resources, android.util.SparseBooleanArray>()
         module.hook(Resources::class.java.getMethod("getString", Int::class.javaPrimitiveType))
             .setExceptionMode(ExceptionMode.PROTECTIVE).setId("hyperchanger:custom-tile-stock").intercept { chain ->
                 val value = chain.proceed()
-                val resources = chain.thisObject as? Resources
-                val id = chain.getArg(0) as? Int
-                val name = runCatching { id?.let { resources?.getResourceEntryName(it) } }.getOrNull()
-                if (value is String && name?.contains("quick_settings_tiles_stock") == true) {
+                if (value !is String || value.indexOf(',') < 0) return@intercept value
+                val resources = chain.thisObject as? Resources ?: return@intercept value
+                val id = chain.getArg(0) as? Int ?: return@intercept value
+                val isStockTiles = synchronized(stockTileStringCache) {
+                    val table = stockTileStringCache.getOrPut(resources) { android.util.SparseBooleanArray(8) }
+                    val index = table.indexOfKey(id)
+                    if (index >= 0) {
+                        table.valueAt(index)
+                    } else {
+                        val matched = runCatching { resources.getResourceEntryName(id) }
+                            .getOrNull()?.contains("quick_settings_tiles_stock") == true
+                        if (table.size() < 256) table.put(id, matched)
+                        matched
+                    }
+                }
+                if (isStockTiles) {
                     value.split(',').map(String::trim).filter(String::isNotEmpty).toMutableList().apply {
                         if (prefs.getInt(KEY_CONTROL_CENTER_5G_TILE_MODE, 0) != 0 && "custom_5G" !in this) add("custom_5G")
                         if (prefs.getBoolean(KEY_CONTROL_CENTER_GMS_TILE_ENABLED, false) && "custom_GMS" !in this) add("custom_GMS")

@@ -434,22 +434,22 @@ class HyperSystemUiModule : XposedModule() {
     private val deoptimizedMembers = Collections.synchronizedSet(HashSet<java.lang.reflect.Executable>())
 
     private fun shouldDeoptimizeMember(member: java.lang.reflect.Executable): Boolean {
-        if (member !is Method) return true
-        val mods = member.modifiers
-        if (java.lang.reflect.Modifier.isPrivate(mods) || java.lang.reflect.Modifier.isFinal(mods) || java.lang.reflect.Modifier.isStatic(mods)) return true
         val declClass = member.declaringClass
-        if (java.lang.reflect.Modifier.isFinal(declClass.modifiers)) return true
         val name = declClass.name
-        // Public/protected overridable virtual methods on core bootclasspath classes
-        // (e.g. View.setMiGlass, View.setBackgroundColor, Resources.getDimension*) are
-        // dispatched virtually across SystemUI; deoptimizing them forces ART to discard AOT
-        // code across the whole process, slowing SystemUI restarts and runtime frames.
+        // Never deoptimize bootclasspath framework classes (e.g. TextView.setText,
+        // ImageView.setColorFilter, View.setMiGlass, Resources.getDimension*): even final
+        // or private methods on core Android classes are called across the entire SystemUI
+        // process, and deoptimizing them forces ART to drop AOT code into slow nterp.
         if (name.startsWith("android.") || name.startsWith("java.") ||
             name.startsWith("javax.") || name.startsWith("dalvik.") ||
             name.startsWith("com.android.internal.")
         ) {
             return false
         }
+        if (member !is Method) return true
+        val mods = member.modifiers
+        if (java.lang.reflect.Modifier.isPrivate(mods) || java.lang.reflect.Modifier.isFinal(mods) || java.lang.reflect.Modifier.isStatic(mods)) return true
+        if (java.lang.reflect.Modifier.isFinal(declClass.modifiers)) return true
         return true
     }
 
@@ -1967,15 +1967,15 @@ class HyperSystemUiModule : XposedModule() {
         val handler = Handler(Looper.getMainLooper())
         listOf(500L, 1500L, 3000L, 6000L, 10000L, 16000L).forEach { delay ->
             handler.postDelayed({
-                controlCenterHooks.installHeaderHooks(classLoader, preferences)
-                islandSmoothingHook.install(classLoader, preferences)
                 val complete = controlCenterEditButtonHookInstalled &&
                     controlCenterTopButtonsHookInstalled &&
                     controlCenterMainPanelHookInstalled
-                if (!complete) {
-                    btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Retrying control-center hooks after ${delay}ms")
-                    installControlCenterEditButtonHook(classLoader, preferences)
-                }
+                if (complete) return@postDelayed
+                val targetLoader = boundSystemUiPluginClassLoader ?: classLoader
+                controlCenterHooks.installHeaderHooks(targetLoader, preferences)
+                islandSmoothingHook.install(targetLoader, preferences)
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Retrying control-center hooks after ${delay}ms")
+                installControlCenterEditButtonHook(targetLoader, preferences)
             }, delay)
         }
     }
@@ -3333,6 +3333,10 @@ class HyperSystemUiModule : XposedModule() {
 
     @Volatile private var softGlassThemeClassLoadGuardEnabled = false
     @Volatile private var cornerRadiusDiscoveryEnabled = false
+    @Volatile private var boundSystemUiPluginClassLoader: ClassLoader? = null
+    private val boundSystemUiPluginClassLoaders = Collections.synchronizedSet(
+        Collections.newSetFromMap(WeakHashMap<ClassLoader, Boolean>()),
+    )
     private val boundAodPluginClassLoaders = Collections.synchronizedSet(
         Collections.newSetFromMap(WeakHashMap<ClassLoader, Boolean>()),
     )
@@ -3481,6 +3485,70 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
+    @Volatile private var visibilityHideEditButton = false
+    @Volatile private var visibilityMobileSignalHideMode = 0
+    @Volatile private var visibilityHideMiniWindowBar = false
+    @Volatile private var visibilityMobileNetworkTypeMode = 0
+    @Volatile private var visibilityHideWifiStandard = false
+    @Volatile private var visibilityHideNetworkActivity = false
+    @Volatile private var visibilityHideClockText = false
+    @Volatile private var visibilityAnyRuleActive = false
+    private var visibilityPrefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private val visibilityTargetIdTables = WeakHashMap<Resources, android.util.SparseArray<String>>()
+    @Volatile private var lastVisibilityTargetResources: Resources? = null
+    @Volatile private var lastVisibilityTargetTable: android.util.SparseArray<String>? = null
+
+    private fun refreshVisibilityHookPrefs(
+        preferences: SharedPreferences,
+        statusAllowed: Boolean,
+        controlAllowed: Boolean,
+        notificationsAllowed: Boolean,
+    ) {
+        val hideEdit = controlAllowed && preferences.getBoolean(KEY_HIDE_CONTROL_CENTER_EDIT_BUTTON, false)
+        val signalMode = if (statusAllowed) preferences.getInt(KEY_MOBILE_SIGNAL_HIDE_MODE, 0).coerceIn(0, 2) else 0
+        val hideMini = notificationsAllowed && preferences.getBoolean(KEY_HIDE_NOTIFICATION_MINI_WINDOW_BAR, false)
+        val netTypeMode = if (statusAllowed) preferences.getInt(KEY_MOBILE_NETWORK_TYPE_MODE, 0).coerceIn(0, 2) else 0
+        val hideWifi = statusAllowed && preferences.getBoolean(KEY_HIDE_STATUS_BAR_WIFI_STANDARD, false)
+        val hideActivity = statusAllowed && preferences.getBoolean(KEY_HIDE_STATUS_BAR_NETWORK_ACTIVITY, false)
+        val hideClock = statusAllowed && preferences.getBoolean(KEY_HIDE_STATUS_BAR_CLOCK_TEXT, false)
+        visibilityHideEditButton = hideEdit
+        visibilityMobileSignalHideMode = signalMode
+        visibilityHideMiniWindowBar = hideMini
+        visibilityMobileNetworkTypeMode = netTypeMode
+        visibilityHideWifiStandard = hideWifi
+        visibilityHideNetworkActivity = hideActivity
+        visibilityHideClockText = hideClock
+        visibilityAnyRuleActive = hideEdit || signalMode != 0 || hideMini ||
+            netTypeMode != 0 || hideWifi || hideActivity || hideClock
+    }
+
+    private fun resolveVisibilityTargetName(view: View?): String? {
+        if (view == null) return null
+        val id = view.id
+        if (id == View.NO_ID || id == 0) return null
+        val resources = view.resources ?: return null
+        val table = if (resources === lastVisibilityTargetResources) {
+            lastVisibilityTargetTable
+        } else {
+            null
+        } ?: synchronized(visibilityTargetIdTables) {
+            visibilityTargetIdTables.getOrPut(resources) {
+                android.util.SparseArray<String>(VISIBILITY_TARGET_VIEW_NAMES.size).apply {
+                    for (entryName in VISIBILITY_TARGET_VIEW_NAMES) {
+                        val sysId = runCatching { resources.getIdentifier(entryName, "id", SYSTEM_UI) }.getOrDefault(0)
+                        if (sysId != 0) put(sysId, entryName)
+                        val pluginId = runCatching { resources.getIdentifier(entryName, "id", SYSTEM_UI_PLUGIN) }.getOrDefault(0)
+                        if (pluginId != 0 && pluginId != sysId) put(pluginId, entryName)
+                    }
+                }
+            }.also {
+                lastVisibilityTargetResources = resources
+                lastVisibilityTargetTable = it
+            }
+        }
+        return table.get(id)
+    }
+
     private fun installStatusBarVisibilityHook(
         classLoader: ClassLoader,
         preferences: SharedPreferences,
@@ -3489,18 +3557,40 @@ class HyperSystemUiModule : XposedModule() {
         val controlAllowed = ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)
         val notificationsAllowed = ModuleSafetyRuntime.allows(SafetySection.NOTIFICATIONS)
         if (!statusAllowed && !controlAllowed && !notificationsAllowed) return
+        refreshVisibilityHookPrefs(preferences, statusAllowed, controlAllowed, notificationsAllowed)
+        if (visibilityPrefsListener == null) {
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == null || key == KEY_HIDE_CONTROL_CENTER_EDIT_BUTTON ||
+                    key == KEY_MOBILE_SIGNAL_HIDE_MODE ||
+                    key == KEY_HIDE_NOTIFICATION_MINI_WINDOW_BAR ||
+                    key == KEY_MOBILE_NETWORK_TYPE_MODE ||
+                    key == KEY_HIDE_STATUS_BAR_WIFI_STANDARD ||
+                    key == KEY_HIDE_STATUS_BAR_NETWORK_ACTIVITY ||
+                    key == KEY_HIDE_STATUS_BAR_CLOCK_TEXT
+                ) {
+                    refreshVisibilityHookPrefs(preferences, statusAllowed, controlAllowed, notificationsAllowed)
+                }
+            }
+            preferences.registerOnSharedPreferenceChangeListener(listener)
+            visibilityPrefsListener = listener
+        }
         runCatching {
             hook(View::class.java.getMethod("setVisibility", Int::class.javaPrimitiveType))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("status-bar:visibility")
                 .intercept { chain ->
-                    val view = chain.thisObject as? View
+                    if (!visibilityAnyRuleActive && !statusBarHooks.hasStackedMobilePresentations) {
+                        return@intercept chain.proceed()
+                    }
+                    val view = chain.thisObject as? View ?: return@intercept chain.proceed()
                     val requestedVisibility = chain.getArg(0) as? Int
-                    val resourceName = cachedResourceEntryName(view)
-                    if (controlAllowed && preferences.getBoolean(KEY_HIDE_CONTROL_CENTER_EDIT_BUTTON, false) &&
+                    if (requestedVisibility == View.GONE) {
+                        return@intercept chain.proceed()
+                    }
+                    val resourceName = resolveVisibilityTargetName(view)
+                    if (visibilityHideEditButton &&
                         resourceName == "qs_customize_button" &&
-                        !ControlCenterTopButtonsPlacement.isBottomButtonsRow(view) &&
-                        requestedVisibility != View.GONE
+                        !ControlCenterTopButtonsPlacement.isBottomButtonsRow(view)
                     ) {
                         logControlCenterEditButtonHidden(view, "visibility")
                         return@intercept chain.proceedWith(
@@ -3516,22 +3606,22 @@ class HyperSystemUiModule : XposedModule() {
                         "mobile_signal", "mobile_signal_container" ->
                             statusAllowed && statusBarHooks.shouldHideSystemMobileSignal(
                                 view,
-                                preferences.getInt(KEY_MOBILE_SIGNAL_HIDE_MODE, 0),
+                                visibilityMobileSignalHideMode,
                             )
                         "mini_window_bar" ->
-                            notificationsAllowed && preferences.getBoolean(KEY_HIDE_NOTIFICATION_MINI_WINDOW_BAR, false)
+                            visibilityHideMiniWindowBar
                         "mobile_type", "mobile_special_5G" ->
-                            statusAllowed && preferences.getInt(KEY_MOBILE_NETWORK_TYPE_MODE, 0).coerceIn(0, 2) != 0
+                            visibilityMobileNetworkTypeMode != 0
                         "mobile_type_single" -> {
-                            val mode = if (statusAllowed) preferences.getInt(KEY_MOBILE_NETWORK_TYPE_MODE, 0).coerceIn(0, 2) else 0
-                            statusAllowed && mode != 0 && !(mode == 1 && statusBarHooks.isIndependentMobileTypeView(view))
+                            val mode = visibilityMobileNetworkTypeMode
+                            mode != 0 && !(mode == 1 && statusBarHooks.isIndependentMobileTypeView(view))
                         }
                         "wifi_standard" ->
-                            statusAllowed && preferences.getBoolean(KEY_HIDE_STATUS_BAR_WIFI_STANDARD, false)
+                            visibilityHideWifiStandard
                         "wifi_activity", "mobile_left_mobile_inout" ->
-                            statusAllowed && preferences.getBoolean(KEY_HIDE_STATUS_BAR_NETWORK_ACTIVITY, false)
+                            visibilityHideNetworkActivity
                         "battery_text_digit_view" ->
-                            statusAllowed && preferences.getBoolean(KEY_HIDE_STATUS_BAR_CLOCK_TEXT, false)
+                            visibilityHideClockText
                         else -> false
                     }
                     if (forcedHidden) {
@@ -3549,11 +3639,12 @@ class HyperSystemUiModule : XposedModule() {
                 .setId("control-center:hide-edit-button-attach")
                 .intercept { chain ->
                     val result = chain.proceed()
+                    if (!visibilityHideEditButton) return@intercept result
                     val view = chain.thisObject as? View
-                    if (preferences.getBoolean(KEY_HIDE_CONTROL_CENTER_EDIT_BUTTON, false) &&
-                        view != null &&
-                        isControlCenterEditButtonView(view) &&
-                        view.visibility != View.GONE
+                    if (view != null &&
+                        view.visibility != View.GONE &&
+                        resolveVisibilityTargetName(view) == "qs_customize_button" &&
+                        !ControlCenterTopButtonsPlacement.isBottomButtonsRow(view)
                     ) {
                         logControlCenterEditButtonHidden(view, "attach")
                         view.visibility = View.GONE
@@ -7325,7 +7416,8 @@ class HyperSystemUiModule : XposedModule() {
                     val result = chain.proceed()
                     runCatching {
                         val instance = chain.thisObject
-                        if (pluginClass.getMethod("getPackageName").invoke(instance) == AOD) {
+                        val pluginPkg = pluginClass.getMethod("getPackageName").invoke(instance)
+                        if (pluginPkg == AOD) {
                             pluginClass.getMethod("getPlugin").invoke(instance)?.javaClass?.classLoader?.let {
                                 if (!boundAodPluginClassLoaders.add(it)) return@let
                                 lockscreenHooks.installShortcutGestureHooks(it, preferences)
@@ -7339,6 +7431,41 @@ class HyperSystemUiModule : XposedModule() {
                                 installAodClockMaterialLimitHook(it, preferences)
                                 lockscreenHooks.installClockGlassHooks(it, preferences, editor = true)
                                 installVideoWallpaperGlassSupportHook(it, preferences)
+                            }
+                        } else if (pluginPkg == SYSTEM_UI_PLUGIN) {
+                            pluginClass.getMethod("getPlugin").invoke(instance)?.javaClass?.classLoader?.let { pluginLoader ->
+                                if (!boundSystemUiPluginClassLoaders.add(pluginLoader)) return@let
+                                boundSystemUiPluginClassLoader = pluginLoader
+                                // Bind plugin-hosted hooks once cleanly outside BaseDexClassLoader.findClass
+                                // so class loading is not stalled by re-entrant hook installation or retries.
+                                controlCenterHooks.installHeaderHooks(pluginLoader, preferences)
+                                islandSmoothingHook.install(pluginLoader, preferences)
+                                installKnownCornerRadiusHooks(pluginLoader, preferences)
+                                if (!controlCenterEditButtonHookInstalled ||
+                                    !controlCenterContentDistributorHookInstalled ||
+                                    !controlCenterTopButtonsHookInstalled ||
+                                    !controlCenterMainPanelHookInstalled
+                                ) {
+                                    installControlCenterEditButtonHook(pluginLoader, preferences)
+                                }
+                                if (!globalActionsHookInstalled) {
+                                    installGlobalActionsHook(pluginLoader)
+                                }
+                                systemUiHooks.installPowerMenuHooks(pluginLoader, preferences)
+                                os4100MultiAppVolumeHook.installKnown(pluginLoader, preferences)
+                                if (!dynamicIslandHooksInstalled) {
+                                    dynamicIslandHooksInstalled = true
+                                    runCatching { installDynamicIslandHooks(pluginLoader, preferences) }
+                                        .onFailure { dynamicIslandHooksInstalled = false }
+                                }
+                                if (!focusIslandWhitelistPluginHooksInstalled) {
+                                    focusIslandWhitelistPluginHooksInstalled =
+                                        installFocusIslandWhitelistPluginHooks(pluginLoader, preferences)
+                                }
+                                if (!softGlassThemePluginHookInstalled) {
+                                    installSoftGlassThemePluginHook(pluginLoader, preferences)
+                                    softGlassThemePluginHookInstalled = true
+                                }
                             }
                         }
                     }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not bind AOD shortcut plugin", it) }
@@ -11672,8 +11799,9 @@ class HyperSystemUiModule : XposedModule() {
             .setId("slider-background-radius")
             .intercept { chain ->
                 val result = chain.proceed()
-                val view = chain.thisObject as View
-                applyControlCenterDrawableRadius(view, preferences)
+                if (chain.getArg(0) is GradientDrawable) {
+                    applyControlCenterDrawableRadius(chain.thisObject as View, preferences)
+                }
                 result
             }
     }
@@ -12772,12 +12900,12 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun applyControlCenterDrawableRadius(view: View, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
+        val drawable = view.background as? GradientDrawable ?: return
         val settings = controlRadiusSettings(preferences)
         if ((!settings.enabled || settings.sliders == 0 && settings.deviceCenter == 0) && controlDrawableBaselines.isEmpty()) return
         val device = view.javaClass.name == DEVICE_CENTER_ENTRY
         if (!device && !isControlCenterSliderBackgroundPart(view)) return
         val offset = if (device) settings.deviceCenter else settings.sliders
-        val drawable = view.background as? GradientDrawable ?: return
         if ((!settings.enabled || offset == 0) && !controlDrawableBaselines.containsKey(drawable)) {
             if (device) updateControlOutline(view, drawable.cornerRadius, false)
             return
@@ -12828,20 +12956,31 @@ class HyperSystemUiModule : XposedModule() {
     }
 
     private val dimensionTargetNameCache = WeakHashMap<Resources, android.util.SparseArray<String>>()
+    @Volatile private var lastDimensionResources: Resources? = null
+    @Volatile private var lastDimensionTable: android.util.SparseArray<String>? = null
 
     private fun resolveTargetDimensionName(resources: Resources, resourceId: Int): String? {
         if (resourceId == 0) return null
-        val cached = synchronized(dimensionTargetNameCache) {
-            dimensionTargetNameCache[resources]?.get(resourceId)
+        val table = if (resources === lastDimensionResources) {
+            lastDimensionTable
+        } else {
+            null
+        } ?: synchronized(dimensionTargetNameCache) {
+            dimensionTargetNameCache.getOrPut(resources) {
+                android.util.SparseArray<String>(TARGET_REPLACEMENT_DIMENSION_NAMES.size * 2).apply {
+                    for (entryName in TARGET_REPLACEMENT_DIMENSION_NAMES) {
+                        val sysId = runCatching { resources.getIdentifier(entryName, "dimen", SYSTEM_UI) }.getOrDefault(0)
+                        if (sysId != 0) put(sysId, entryName)
+                        val pluginId = runCatching { resources.getIdentifier(entryName, "dimen", SYSTEM_UI_PLUGIN) }.getOrDefault(0)
+                        if (pluginId != 0 && pluginId != sysId) put(pluginId, entryName)
+                    }
+                }
+            }.also {
+                lastDimensionResources = resources
+                lastDimensionTable = it
+            }
         }
-        if (cached != null) return cached.ifEmpty { null }
-        val resolved = resources.entryName(resourceId)
-        val matched = if (resolved != null && resolved in TARGET_REPLACEMENT_DIMENSION_NAMES) resolved else ""
-        synchronized(dimensionTargetNameCache) {
-            val table = dimensionTargetNameCache.getOrPut(resources) { android.util.SparseArray(64) }
-            if (table.size() < 4096) table.put(resourceId, matched)
-        }
-        return matched.ifEmpty { null }
+        return table.get(resourceId)
     }
 
     private fun replaceDimensionIfNeeded(
@@ -12976,15 +13115,17 @@ class HyperSystemUiModule : XposedModule() {
         value.coerceIn(0f, 60f) * view.resources.displayMetrics.density
 
     private fun isControlCenterSliderPart(view: View): Boolean {
-        val idName = runCatching { view.resources.getResourceEntryName(view.id) }.getOrNull()
+        val idName = cachedResourceEntryName(view) ?: return false
         return idName in SLIDER_PART_IDS && generateSequence(view.parent) { it.parent }
             .filterIsInstance<View>()
             .any { parent -> parent.javaClass.name.contains("ToggleSlider") }
     }
 
     private fun isControlCenterSliderBackgroundPart(view: View): Boolean {
-        val idName = runCatching { view.resources.getResourceEntryName(view.id) }.getOrNull()
-        return idName == "progress_bg" && isControlCenterSliderPart(view)
+        val idName = cachedResourceEntryName(view) ?: return false
+        return idName == "progress_bg" && generateSequence(view.parent) { it.parent }
+            .filterIsInstance<View>()
+            .any { parent -> parent.javaClass.name.contains("ToggleSlider") }
     }
 
     private fun volumeResourceName(view: View): String = synchronized(volumeResourceNames) {
@@ -13311,6 +13452,19 @@ class HyperSystemUiModule : XposedModule() {
         private const val ISLAND_STATE_CALLBACK_CONTROLLER_CLASS =
             "miui.systemui.dynamicisland.event.IslandStateCallbackController"
         private const val DYNAMIC_ISLAND_SOURCE_PACKAGE_KEY = "miui.source.pkg"
+        private val VISIBILITY_TARGET_VIEW_NAMES = setOf(
+            "qs_customize_button",
+            "mobile_signal",
+            "mobile_signal_container",
+            "mini_window_bar",
+            "mobile_type",
+            "mobile_special_5G",
+            "mobile_type_single",
+            "wifi_standard",
+            "wifi_activity",
+            "mobile_left_mobile_inout",
+            "battery_text_digit_view",
+        )
         private val SLIDER_PART_IDS = setOf("progress_bg")
         private val SHADE_BACKGROUND_IDS = setOf(
             "shade_background",

@@ -34,6 +34,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.util.SparseArray
 import android.util.TypedValue
 import android.view.Gravity
@@ -45,6 +46,36 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 private const val MAX_WIFI_SIGNAL_LEVEL = 3
+
+private fun resolveDisplayedNetworkType(
+    sim: ControlCenterSignalSim,
+    showWifi: Boolean,
+    options: ControlCenterTopContentSettings,
+): String {
+    if (showWifi || !sim.dataConnected) return ""
+    return controlCenterCustomNetworkType(sim.slot, options).ifBlank { sim.networkType }
+}
+
+private fun formatControlCenterNetworkType(
+    displayText: String,
+    realType: String,
+    shrink5gaA: Boolean,
+    scalePercent: Int,
+): CharSequence {
+    if (!shrink5gaA || !realType.equals("5GA", ignoreCase = true) || !displayText.endsWith("A", ignoreCase = true)) {
+        return displayText
+    }
+    val relative = controlCenter5gaARelativeSize(scalePercent)
+    if (relative == 1f) return displayText
+    return SpannableString(displayText).apply {
+        setSpan(
+            RelativeSizeSpan(relative),
+            length - 1,
+            length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+    }
+}
 
 internal data class ControlCenterSignalSim(
     val slot: Int,
@@ -177,15 +208,16 @@ internal class ControlCenterTopSignalView(context: Context) : LinearLayout(conte
 
         if (snapshot.sims.size == 1) {
             val sim = snapshot.sims[0]
-            val netType = if (!showWifi && sim.dataConnected) sim.networkType else ""
             row1.bindSim(
                 iconStyle = iconStyle,
                 sim = sim,
                 badgeLabel = null,
                 badgeSettings = options.simBadge,
-                networkType = netType,
+                networkType = resolveDisplayedNetworkType(sim, showWifi, options),
+                realNetworkType = sim.networkType,
                 showWifi = showWifi,
                 wifiLevel = snapshot.wifiLevel,
+                options = options,
             )
             row1.visibility = View.VISIBLE
             row2.visibility = View.GONE
@@ -194,8 +226,6 @@ internal class ControlCenterTopSignalView(context: Context) : LinearLayout(conte
 
         val first = snapshot.sims[0]
         val second = snapshot.sims[1]
-        val firstNet = if (!showWifi && first.dataConnected) first.networkType else ""
-        val secondNet = if (!showWifi && second.dataConnected) second.networkType else ""
         val firstBadge = resolveDualSimBadge(first.slot, options.sim1Label, options.sim2Label)
         val secondBadge = resolveDualSimBadge(second.slot, options.sim1Label, options.sim2Label)
         // In iOS dual-SIM mode, show Wi-Fi on the top row (or data row if Wi-Fi is off).
@@ -204,18 +234,22 @@ internal class ControlCenterTopSignalView(context: Context) : LinearLayout(conte
             sim = first,
             badgeLabel = firstBadge,
             badgeSettings = options.simBadge,
-            networkType = firstNet,
+            networkType = resolveDisplayedNetworkType(first, showWifi, options),
+            realNetworkType = first.networkType,
             showWifi = showWifi,
             wifiLevel = snapshot.wifiLevel,
+            options = options,
         )
         row2.bindSim(
             iconStyle = iconStyle,
             sim = second,
             badgeLabel = secondBadge,
             badgeSettings = options.simBadge,
-            networkType = secondNet,
+            networkType = resolveDisplayedNetworkType(second, showWifi = false, options),
+            realNetworkType = second.networkType,
             showWifi = false,
             wifiLevel = snapshot.wifiLevel,
+            options = options,
         )
         row1.visibility = View.VISIBLE
         row2.visibility = View.VISIBLE
@@ -339,8 +373,10 @@ internal class ControlCenterTopSignalView(context: Context) : LinearLayout(conte
             badgeLabel: String?,
             badgeSettings: ControlCenterDualSimBadgeSettings,
             networkType: String,
+            realNetworkType: String,
             showWifi: Boolean,
             wifiLevel: Int,
+            options: ControlCenterTopContentSettings,
         ) {
             applySignalIcon(iconStyle = iconStyle, level = sim.level, inService = sim.inService)
             signalIcon.visibility = View.VISIBLE
@@ -366,7 +402,12 @@ internal class ControlCenterTopSignalView(context: Context) : LinearLayout(conte
                 wifiIcon.visibility = View.VISIBLE
             } else if (networkType.isNotBlank()) {
                 wifiIcon.visibility = View.GONE
-                networkTypeText.text = networkType
+                networkTypeText.text = formatControlCenterNetworkType(
+                    displayText = networkType,
+                    realType = realNetworkType,
+                    shrink5gaA = options.shrink5gaA,
+                    scalePercent = options.shrink5gaAScale,
+                )
                 networkTypeText.visibility = View.VISIBLE
             } else {
                 wifiIcon.visibility = View.GONE
@@ -525,8 +566,18 @@ internal class ControlCenterTopSignalView(context: Context) : LinearLayout(conte
         }
 
         private fun updateCarrierMaxWidth() {
-            val trailingReserve = dp(34f)
-            val reserved = lastSignalWidthPx + dp(4.5f) + lastBadgeWidthPx + trailingReserve
+            val trailingWidth = when {
+                wifiIcon.visibility == View.VISIBLE -> {
+                    val lp = wifiIcon.layoutParams as LayoutParams
+                    lp.width + lp.marginStart
+                }
+                networkTypeText.visibility == View.VISIBLE -> {
+                    val lp = networkTypeText.layoutParams as LayoutParams
+                    ceil(Layout.getDesiredWidth(networkTypeText.text, networkTypeText.paint)).toInt() + lp.marginStart
+                }
+                else -> dp(8f)
+            }
+            val reserved = lastSignalWidthPx + dp(4.5f) + lastBadgeWidthPx + trailingWidth + dp(8f)
             carrierText.maxWidth = (maxRowWidthPx - reserved).coerceAtLeast(dp(40f))
         }
     }

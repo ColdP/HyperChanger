@@ -92,15 +92,11 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <!-- The other way back in while the icon is hidden: dial *#*#HMCENHANCED#*#* (46236426233). Both actions,
-             as InstallerX Revived registers them; the dialler decides which one it sends. -->
+        <!-- Update action receiver only; never subscribe to MY_PACKAGE_REPLACED in the
+             merged host so reinstalling HyperChanger does not wake or restart scoped apps. -->
         <receiver
             android:name=".updater.UpdateReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-            </intent-filter>
-        </receiver>
+            android:exported="false" />
 
         <service
             android:name=".SendService"

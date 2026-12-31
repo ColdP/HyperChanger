@@ -673,7 +673,30 @@ internal class StatusBarHooks(
 
     fun installImportedIconHooks(preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.STATUS_BAR)) return
-        if (importedIconHooksInstalled) return
+        importedIconEnabledCached = preferences.getBoolean(KEY_STATUS_BAR_ICON_IMPORT_ENABLED, false)
+        if (importedIconPreferenceListener == null) {
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == null || key == KEY_STATUS_BAR_ICON_IMPORT_ENABLED) {
+                    val enabled = preferences.getBoolean(KEY_STATUS_BAR_ICON_IMPORT_ENABLED, false)
+                    importedIconEnabledCached = enabled
+                    if (enabled && !importedIconHooksInstalled) {
+                        installImportedIconGlobalHooks(preferences)
+                    }
+                }
+            }
+            preferences.registerOnSharedPreferenceChangeListener(listener)
+            importedIconPreferenceListener = listener
+        }
+        if (importedIconEnabledCached && !importedIconHooksInstalled) {
+            installImportedIconGlobalHooks(preferences)
+        }
+    }
+
+    private fun installImportedIconGlobalHooks(preferences: SharedPreferences) {
+        synchronized(importedIconLock) {
+            if (importedIconHooksInstalled) return
+            importedIconHooksInstalled = true
+        }
         runCatching {
             listOf(
                 Resources::class.java.getMethod("getDrawable", Int::class.javaPrimitiveType),
@@ -681,9 +704,10 @@ internal class StatusBarHooks(
                 Resources::class.java.getMethod("getDrawableForDensity", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType),
                 Resources::class.java.getMethod("getDrawableForDensity", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Resources.Theme::class.java),
             ).forEachIndexed { index, method ->
-                hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                module.hook(method).setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("status-bar:imported-drawable-$index")
                     .intercept { chain ->
+                        if (!importedIconEnabledCached) return@intercept chain.proceed()
                         val resources = chain.thisObject as? Resources ?: return@intercept chain.proceed()
                         val id = chain.getArg(0) as? Int ?: return@intercept chain.proceed()
                         val icon = findImportedIcon(resources, id, preferences) ?: return@intercept chain.proceed()
@@ -696,9 +720,10 @@ internal class StatusBarHooks(
             Resources::class.java.declaredMethods.filter {
                 it.name == "openRawResource" && it.parameterTypes.isNotEmpty() && it.parameterTypes[0] == Int::class.javaPrimitiveType
             }.forEachIndexed { index, method ->
-                hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                module.hook(method).setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("status-bar:imported-raw-$index")
                     .intercept { chain ->
+                        if (!importedIconEnabledCached) return@intercept chain.proceed()
                         val resources = chain.thisObject as? Resources ?: return@intercept chain.proceed()
                         val id = chain.getArg(0) as? Int ?: return@intercept chain.proceed()
                         val icon = findImportedIcon(resources, id, preferences) ?: return@intercept chain.proceed()
@@ -706,11 +731,12 @@ internal class StatusBarHooks(
                         ByteArrayInputStream(icon.bytes)
                     }
             }
-            hookDeoptimized(ImageView::class.java.getMethod("setImageResource", Int::class.javaPrimitiveType))
+            module.hook(ImageView::class.java.getMethod("setImageResource", Int::class.javaPrimitiveType))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("status-bar:imported-image-resource")
                 .intercept { chain ->
                     val result = chain.proceed()
+                    if (!importedIconEnabledCached) return@intercept result
                     val view = chain.thisObject as? ImageView ?: return@intercept result
                     val id = chain.getArg(0) as? Int ?: return@intercept result
                     val resources = view.resources
@@ -724,12 +750,14 @@ internal class StatusBarHooks(
                     }
                     result
                 }
-            importedIconHooksInstalled = true
-        }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.WARN, logTag, "Could not install imported status icon hooks", it) }
+        }.onFailure {
+            synchronized(importedIconLock) { importedIconHooksInstalled = false }
+            btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.WARN, logTag, "Could not install imported status icon hooks", it)
+        }
     }
 
     private fun findImportedIcon(resources: Resources, id: Int, preferences: SharedPreferences): ImportedIcon? {
-        if (!preferences.getBoolean(KEY_STATUS_BAR_ICON_IMPORT_ENABLED, false)) return null
+        if (!importedIconEnabledCached) return null
         val packageName = runCatching { resources.getResourcePackageName(id) }.getOrNull() ?: return null
         if (packageName != systemUiPackageName && packageName != "miui.systemui.plugin") return null
         val type = runCatching { resources.getResourceTypeName(id) }.getOrNull() ?: return null
@@ -947,28 +975,50 @@ internal class StatusBarHooks(
         preferences: SharedPreferences,
     ) {
         if (!ModuleSafetyRuntime.allows(SafetySection.STATUS_BAR)) return
-        val hideText = { preferences.getBoolean(hideClockTextKey, false) }
+        batteryHideClockTextCached = preferences.getBoolean(hideClockTextKey, false)
+        if (batteryHideClockTextListener == null) {
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == null || key == hideClockTextKey) {
+                    batteryHideClockTextCached = preferences.getBoolean(hideClockTextKey, false)
+                }
+            }
+            preferences.registerOnSharedPreferenceChangeListener(listener)
+            batteryHideClockTextListener = listener
+        }
+        val hideText = { batteryHideClockTextCached }
 
-        // The internal percentage is a TextView on the normal battery layout.  Keep this
-        // hook scoped by resource id so the separately configurable external percentage is
-        // never affected.
+        // The internal percentage is a TextView on the normal battery layout.  Hook only the
+        // single canonical setText(CharSequence, BufferType) funnel (without deoptimizing
+        // TextView) and resolve battery_text_digit_view once per Resources so startup never
+        // triggers NotFoundException stack-trace storms on NO_ID TextViews.
         runCatching {
-            TextView::class.java.declaredMethods
-                .filter { it.name == "setText" && it.parameterTypes.isNotEmpty() }
-                .forEachIndexed { index, method ->
-                    hookDeoptimized(method)
-                        .setExceptionMode(ExceptionMode.PROTECTIVE)
-                        .setId("status-bar:battery-internal-text-$index")
-                        .intercept { chain ->
-                            val view = chain.thisObject as? TextView
-                            val resourceName = runCatching {
-                                view?.resources?.getResourceEntryName(view.id)
-                            }.getOrNull()
-                            val internal = resourceName == "battery_text_digit_view"
-                            val result = chain.proceed()
-                            if (hideText() && internal) view?.visibility = View.GONE
-                            result
+            val batteryDigitIdCache = WeakHashMap<Resources, Int>()
+            val setTextMethod = TextView::class.java.getMethod(
+                "setText",
+                CharSequence::class.java,
+                TextView.BufferType::class.java,
+            )
+            module.hook(setTextMethod)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("status-bar:battery-internal-text")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    if (!batteryHideClockTextCached) return@intercept result
+                    val view = chain.thisObject as? TextView ?: return@intercept result
+                    val id = view.id
+                    if (id == View.NO_ID || id == 0) return@intercept result
+                    val resources = view.resources ?: return@intercept result
+                    val targetId = synchronized(batteryDigitIdCache) {
+                        batteryDigitIdCache.getOrPut(resources) {
+                            runCatching {
+                                resources.getIdentifier("battery_text_digit_view", "id", systemUiPackageName)
+                            }.getOrDefault(0)
                         }
+                    }
+                    if (targetId != 0 && id == targetId && view.visibility != View.GONE) {
+                        view.visibility = View.GONE
+                    }
+                    result
                 }
         }.onFailure { error ->
             btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.DEBUG, logTag, "Could not install battery TextView guard", error)
@@ -1059,18 +1109,27 @@ internal class StatusBarHooks(
 
     fun installBatteryDrawableHistoryHook(preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.STATUS_BAR)) return
+        keepThemeCached = preferences.getBoolean(keepThemeKey, false)
+        if (keepThemePreferenceListener == null) {
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == null || key == keepThemeKey) {
+                    keepThemeCached = preferences.getBoolean(keepThemeKey, false)
+                }
+            }
+            preferences.registerOnSharedPreferenceChangeListener(listener)
+            keepThemePreferenceListener = listener
+        }
         runCatching {
             module.hook(ImageView::class.java.getMethod("setImageDrawable", Drawable::class.java))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("status-bar:battery-drawable-history")
                 .intercept { chain ->
-                    val view = chain.thisObject as? ImageView
-                    val old = view?.drawable
-                    val restoring = restoringBatteryDrawable.get() ?: false
-                    if (old != null && preferences.getBoolean(keepThemeKey, false) &&
-                        !restoring
-                    ) {
-                        batteryDrawableHistory[view] = old.constantState?.newDrawable(view.resources) ?: old
+                    if (keepThemeCached) {
+                        val view = chain.thisObject as? ImageView
+                        val old = view?.drawable
+                        if (old != null && restoringBatteryDrawable.get() != true) {
+                            batteryDrawableHistory[view] = old.constantState?.newDrawable(view.resources) ?: old
+                        }
                     }
                     chain.proceed()
                 }
@@ -2541,153 +2600,11 @@ internal class StatusBarHooks(
             btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.DEBUG, logTag, "Stacked mobile construction hook unavailable", error)
         }
 
-        runCatching {
-            module.hook(ImageView::class.java.getMethod("setImageDrawable", Drawable::class.java))
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("status-bar:stacked-mobile-drawable")
-                .intercept { chain ->
-                    val result = chain.proceed()
-                    val view = chain.thisObject as? ImageView
-                    if (view != null && isStackedMobilePresentationSignal(view)) {
-                        refreshStackedMobilePresentations(enabled)
-                    }
-                    result
-                }
-            module.hook(ImageView::class.java.getMethod("setImageResource", Int::class.javaPrimitiveType))
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("status-bar:stacked-mobile-resource")
-                .intercept { chain ->
-                    val result = chain.proceed()
-                    val view = chain.thisObject as? ImageView
-                    if (view != null && isStackedMobilePresentationSignal(view)) {
-                        refreshStackedMobilePresentations(enabled)
-                    }
-                    result
-                }
-            module.hook(ImageView::class.java.getMethod("setImageTintList", ColorStateList::class.java))
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("status-bar:stacked-mobile-tint")
-                .intercept { chain ->
-                    val result = chain.proceed()
-                    (chain.thisObject as? ImageView)?.let { view ->
-                        refreshStackedMobilePresentationForView(view, enabled)
-                    }
-                    result
-                }
-
-            // Some HyperOS status-bar builds use a PorterDuff color filter for dark-icon
-            // transitions instead of updating ImageView.imageTintList.  The replacement glyph
-            // and the independent label must follow that path too. Hook every public overload so
-            // vendor changes in the filter API do not leave either presentation stale.
-            ImageView::class.java.methods
-                .filter { it.name == "setColorFilter" }
-                .distinctBy { method -> method.parameterTypes.toList() }
-                .forEachIndexed { index, method ->
-                    hookDeoptimized(method)
-                        .setExceptionMode(ExceptionMode.PROTECTIVE)
-                        .setId("status-bar:stacked-mobile-color-filter-$index")
-                        .intercept { chain ->
-                            val result = chain.proceed()
-                            (chain.thisObject as? ImageView)?.let { view ->
-                                refreshStackedMobilePresentationForView(view, enabled)
-                            }
-                            result
-                        }
-                }
-            ImageView::class.java.methods
-                .firstOrNull { it.name == "clearColorFilter" && it.parameterCount == 0 }
-                ?.let { method ->
-                    hookDeoptimized(method)
-                        .setExceptionMode(ExceptionMode.PROTECTIVE)
-                        .setId("status-bar:stacked-mobile-clear-color-filter")
-                        .intercept { chain ->
-                            val result = chain.proceed()
-                            (chain.thisObject as? ImageView)?.let { view ->
-                                refreshStackedMobilePresentationForView(view, enabled)
-                            }
-                            result
-                        }
-                }
-
-            // A stateful tint can change when SystemUI refreshes the ImageView drawable state,
-            // without calling setImageTintList again. Coalescing in the presentation scheduler
-            // keeps this broad hook cheap while covering those transitions.
-            module.hook(View::class.java.getMethod("refreshDrawableState"))
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("status-bar:stacked-mobile-drawable-state")
-                .intercept { chain ->
-                    val result = chain.proceed()
-                    (chain.thisObject as? ImageView)?.let { view ->
-                        refreshStackedMobilePresentationForView(view, enabled)
-                    }
-                    result
-                }
-            hookCount += 4
-        }.onFailure { error ->
-            btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.WARN, logTag, "Stacked mobile drawable hooks unavailable", error)
-        }
-
-        // The original mobile_type_single TextView is the most stable rendered network-type
-        // source across HyperOS builds. Mirror its text after SystemUI updates it, while keeping
-        // the injected TextView out of this hook by its private tag.
-        runCatching {
-            module.hook(TextView::class.java.getMethod("setText", CharSequence::class.java))
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("status-bar:mobile-network-type-text")
-                .intercept { chain ->
-                    val result = chain.proceed()
-                    val sourceView = chain.thisObject as? TextView
-                    if (sourceView != null && sourceView.tag != INDEPENDENT_MOBILE_TYPE_TAG &&
-                        stackedMobileApplying.get() != true
-                    ) {
-                        val presentation = synchronized(stackedMobileSignalLock) {
-                            stackedMobilePresentations.values.firstOrNull {
-                                it.networkTypeView === sourceView
-                            }
-                        }
-                        if (presentation != null) {
-                            refreshStackedMobilePresentations(enabled)
-                        }
-                    }
-                    result
-                }
-            hookCount++
-        }.onFailure { error ->
-            btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.DEBUG, logTag, "Mobile network type text hook unavailable", error)
-        }
-
-        // In resource-variant mode SystemUI clears the signal's tint, but still supplies the
-        // resolved color to mobile_type_single. Accept that update instead of overwriting it
-        // with a white fallback. Keep it for builds without the native binding color flow.
-        runCatching {
-            TextView::class.java.methods
-                .filter { it.name == "setTextColor" }
-                .distinctBy { method -> method.parameterTypes.toList() }
-                .forEachIndexed { index, method ->
-                    hookDeoptimized(method)
-                        .setExceptionMode(ExceptionMode.PROTECTIVE)
-                        .setId("status-bar:independent-mobile-type-color-$index")
-                        .intercept { chain ->
-                            val result = chain.proceed()
-                            val sourceView = chain.thisObject as? TextView
-                            if (sourceView != null && stackedMobileApplying.get() != true) {
-                                val presentation = synchronized(stackedMobileSignalLock) {
-                                    stackedMobilePresentations.values.firstOrNull {
-                                        it.networkTypeView === sourceView
-                                    }?.also {
-                                        it.nativeTextColor = sourceView.currentTextColor
-                                    }
-                                }
-                                if (presentation != null) {
-                                    scheduleStackedMobilePresentationRefresh(presentation, enabled)
-                                }
-                            }
-                            result
-                        }
-                }
-            hookCount++
-        }.onFailure { error ->
-            btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.DEBUG, logTag, "Independent mobile network type color hook unavailable", error)
+        // Defer global View/ImageView/TextView hooks until a stacked/independent mobile
+        // presentation is actually registered, avoiding heavy process-wide hook overhead
+        // during SystemUI cold start when these options are off.
+        if (presentationRequired()) {
+            ensureStackedMobileGlobalViewHooks(enabled)
         }
 
         // These callbacks update the binding flow even when image tint stays null or its
@@ -3409,12 +3326,159 @@ internal class StatusBarHooks(
         }.getOrNull() ?: readInheritedField(it, "value")
     }
 
+    internal val hasStackedMobilePresentations: Boolean
+        get() = stackedMobileHasPresentations
+
+    private fun ensureStackedMobileGlobalViewHooks(enabled: () -> Boolean) {
+        synchronized(stackedMobileSignalLock) {
+            if (stackedMobileGlobalViewHooksInstalled) return
+            stackedMobileGlobalViewHooksInstalled = true
+        }
+        runCatching {
+            module.hook(ImageView::class.java.getMethod("setImageDrawable", Drawable::class.java))
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("status-bar:stacked-mobile-drawable")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    if (!hasStackedMobilePresentations) return@intercept result
+                    val view = chain.thisObject as? ImageView
+                    if (view != null && isStackedMobilePresentationSignal(view)) {
+                        refreshStackedMobilePresentations(enabled)
+                    }
+                    result
+                }
+            module.hook(ImageView::class.java.getMethod("setImageResource", Int::class.javaPrimitiveType))
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("status-bar:stacked-mobile-resource")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    if (!hasStackedMobilePresentations) return@intercept result
+                    val view = chain.thisObject as? ImageView
+                    if (view != null && isStackedMobilePresentationSignal(view)) {
+                        refreshStackedMobilePresentations(enabled)
+                    }
+                    result
+                }
+            module.hook(ImageView::class.java.getMethod("setImageTintList", ColorStateList::class.java))
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("status-bar:stacked-mobile-tint")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    if (!hasStackedMobilePresentations) return@intercept result
+                    (chain.thisObject as? ImageView)?.let { view ->
+                        refreshStackedMobilePresentationForView(view, enabled)
+                    }
+                    result
+                }
+            ImageView::class.java.methods
+                .filter { it.name == "setColorFilter" }
+                .distinctBy { method -> method.parameterTypes.toList() }
+                .forEachIndexed { index, method ->
+                    module.hook(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("status-bar:stacked-mobile-color-filter-$index")
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            if (!hasStackedMobilePresentations) return@intercept result
+                            (chain.thisObject as? ImageView)?.let { view ->
+                                refreshStackedMobilePresentationForView(view, enabled)
+                            }
+                            result
+                        }
+                }
+            ImageView::class.java.methods
+                .firstOrNull { it.name == "clearColorFilter" && it.parameterCount == 0 }
+                ?.let { method ->
+                    module.hook(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("status-bar:stacked-mobile-clear-color-filter")
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            if (!hasStackedMobilePresentations) return@intercept result
+                            (chain.thisObject as? ImageView)?.let { view ->
+                                refreshStackedMobilePresentationForView(view, enabled)
+                            }
+                            result
+                        }
+                }
+            module.hook(View::class.java.getMethod("refreshDrawableState"))
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("status-bar:stacked-mobile-drawable-state")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    if (!hasStackedMobilePresentations) return@intercept result
+                    (chain.thisObject as? ImageView)?.let { view ->
+                        refreshStackedMobilePresentationForView(view, enabled)
+                    }
+                    result
+                }
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.WARN, logTag, "Stacked mobile drawable hooks unavailable", error)
+        }
+        runCatching {
+            module.hook(TextView::class.java.getMethod("setText", CharSequence::class.java))
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("status-bar:mobile-network-type-text")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    if (!hasStackedMobilePresentations) return@intercept result
+                    val sourceView = chain.thisObject as? TextView
+                    if (sourceView != null && sourceView.tag != INDEPENDENT_MOBILE_TYPE_TAG &&
+                        stackedMobileApplying.get() != true
+                    ) {
+                        val presentation = synchronized(stackedMobileSignalLock) {
+                            stackedMobilePresentations.values.firstOrNull {
+                                it.networkTypeView === sourceView
+                            }
+                        }
+                        if (presentation != null) {
+                            refreshStackedMobilePresentations(enabled)
+                        }
+                    }
+                    result
+                }
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.DEBUG, logTag, "Mobile network type text hook unavailable", error)
+        }
+        runCatching {
+            TextView::class.java.methods
+                .filter { it.name == "setTextColor" }
+                .distinctBy { method -> method.parameterTypes.toList() }
+                .forEachIndexed { index, method ->
+                    module.hook(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("status-bar:independent-mobile-type-color-$index")
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            if (!hasStackedMobilePresentations) return@intercept result
+                            val sourceView = chain.thisObject as? TextView
+                            if (sourceView != null && stackedMobileApplying.get() != true) {
+                                val presentation = synchronized(stackedMobileSignalLock) {
+                                    stackedMobilePresentations.values.firstOrNull {
+                                        it.networkTypeView === sourceView
+                                    }?.also {
+                                        it.nativeTextColor = sourceView.currentTextColor
+                                    }
+                                }
+                                if (presentation != null) {
+                                    scheduleStackedMobilePresentationRefresh(presentation, enabled)
+                                }
+                            }
+                            result
+                        }
+                }
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.DEBUG, logTag, "Independent mobile network type color hook unavailable", error)
+        }
+    }
+
     private fun registerStackedMobilePresentation(root: ViewGroup, enabled: () -> Boolean) {
         val signal = findViewByEntryName(root, "mobile_signal") as? ImageView ?: return
         val subscriptionId = invokeInt(root, "getSubId")
             ?: (readInstanceField(root, "subId") as? Number)?.toInt()
             ?: return
         if (subscriptionId < 0) return
+        ensureStackedMobileGlobalViewHooks(enabled)
         val presentation = synchronized(stackedMobileSignalLock) {
             stackedMobilePresentations[root]?.also {
                 it.signal = signal
@@ -3423,6 +3487,7 @@ internal class StatusBarHooks(
                 stackedMobilePresentations[root] = it
             }
         }
+        stackedMobileHasPresentations = true
         registerMobileNetworkStateCallback(root.context, enabled)
         captureMobileSignalLayout(presentation)
         enforceSystemMobileSignalVisibility(presentation)
@@ -3478,14 +3543,14 @@ internal class StatusBarHooks(
     }
 
     private fun isStackedMobilePresentationSignal(view: ImageView): Boolean {
-        if (stackedMobileApplying.get() == true) return false
+        if (!hasStackedMobilePresentations || stackedMobileApplying.get() == true) return false
         return synchronized(stackedMobileSignalLock) {
             stackedMobilePresentations.values.any { it.signal === view }
         }
     }
 
     fun isIndependentMobileTypeView(view: View?): Boolean {
-        if (view == null) return false
+        if (view == null || !hasStackedMobilePresentations) return false
         return synchronized(stackedMobileSignalLock) {
             stackedMobilePresentations.values.any { it.independentType === view }
         }
@@ -3556,7 +3621,7 @@ internal class StatusBarHooks(
     }
 
     fun isStackedSecondaryMobileRoot(view: View?): Boolean {
-        if (view == null) return false
+        if (view == null || !hasStackedMobilePresentations) return false
         return synchronized(stackedMobileSignalLock) {
             stackedMobilePresentations.values.any {
                 it.root === view && it.rootHiddenByStacked
@@ -3565,6 +3630,7 @@ internal class StatusBarHooks(
     }
 
     private fun refreshStackedMobilePresentations(enabled: () -> Boolean) {
+        if (!hasStackedMobilePresentations) return
         val presentations = synchronized(stackedMobileSignalLock) {
             stackedMobilePresentations.values.toList()
         }
@@ -3572,6 +3638,7 @@ internal class StatusBarHooks(
     }
 
     private fun refreshStackedMobilePresentationForView(view: ImageView, enabled: () -> Boolean) {
+        if (!hasStackedMobilePresentations) return
         val presentation = synchronized(stackedMobileSignalLock) {
             stackedMobilePresentations.values.firstOrNull { it.signal === view }
         } ?: return
@@ -4201,6 +4268,14 @@ private const val KEY_MOBILE_NETWORK_TYPE_DISPLAY_LOGIC = "mobile_network_type_d
         private val batteryResourceRefreshSeen =
             Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
         private val restoringBatteryDrawable = ThreadLocal<Boolean>()
+        @Volatile private var stackedMobileHasPresentations = false
+        private var stackedMobileGlobalViewHooksInstalled = false
+        @Volatile private var importedIconEnabledCached = false
+        private var importedIconPreferenceListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+        @Volatile private var batteryHideClockTextCached = false
+        private var batteryHideClockTextListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+        @Volatile private var keepThemeCached = false
+        private var keepThemePreferenceListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
         private val stackedMobileSignalLock = Any()
         private var stackedMobilePreferences: SharedPreferences? = null
         private var stackedMobilePreferenceChangeListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
