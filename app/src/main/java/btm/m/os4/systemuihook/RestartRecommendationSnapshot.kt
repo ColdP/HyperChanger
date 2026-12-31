@@ -108,6 +108,7 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     readLockscreenCapsuleAutoCollapseTypes(p)
     readExpandedIslandGlassSettings(p)
     readExpandedIslandLiquidGlassSettings(p)
+    readNotificationLiquidGlassSettings(p)
     readExpandedIslandGradientSettings(p)
     readLandscapeIslandShiftSettings(p)
     volumePanelUsesGlobalGlass(p)

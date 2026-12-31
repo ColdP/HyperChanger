@@ -284,6 +284,7 @@ public final class IosShadeMaterial {
     }
 
     private static boolean target(View view) {
+        if (btm.m.os4.systemuihook.NotificationLiquidGlassRuntime.owns(view)) return false;
         String name = view.getClass().getName();
         return isPanel(view) || name.endsWith(".NotificationBackgroundView")
                 || name.equals("com.miui.systemui.widget.CircleAndTickAnimView")

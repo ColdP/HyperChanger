@@ -1578,6 +1578,7 @@ class HyperSystemUiModule : XposedModule() {
                     if (param.packageName == SYSTEM_UI && !shadeMaterialHooksInstalled) {
                         installShadeMaterialHooks(preferences, param.defaultClassLoader)
                         installHeadsUpNotificationSoftGlassHooks(preferences, param.defaultClassLoader)
+                        notificationLiquidGlassHook.install(param.defaultClassLoader, preferences)
                         shadeMaterialHooksInstalled = true
                     }
                     if (param.packageName == SYSTEM_UI && !softGlassThemeSystemUiHookInstalled) {
@@ -4797,6 +4798,7 @@ class HyperSystemUiModule : XposedModule() {
 
     private val expandedIslandMaterialApplying = ThreadLocal<Boolean>()
     private val expandedIslandLiquidGlassHook by lazy { ExpandedIslandLiquidGlassHook(this, TAG) }
+    private val notificationLiquidGlassHook by lazy { NotificationLiquidGlassHook(this, TAG) }
     private val expandedIslandSurfaceOwners = WeakHashMap<View, Pair<java.lang.ref.WeakReference<Any>, Boolean>>()
     private val expandedIslandGlassSurfaces = Collections.synchronizedSet(
         Collections.newSetFromMap(WeakHashMap<View, Boolean>()),
@@ -5147,6 +5149,7 @@ class HyperSystemUiModule : XposedModule() {
                     isControlCenterTopButtonBackground(view) ||
                     expandedIslandMaterialApplying.get() == true ||
                     expandedIslandGlassSurfaces.contains(view) ||
+                    NotificationLiquidGlassRuntime.owns(view) ||
                     isOwnedLockscreenMaterial(view) ||
                     classicCcShadeOverride(view) != null
             },
@@ -5173,6 +5176,10 @@ class HyperSystemUiModule : XposedModule() {
                 .intercept { chain ->
                     val view = chain.thisObject as? View ?: return@intercept chain.proceed()
                     val original = chain.getArg(0) as? FloatArray ?: return@intercept chain.proceed()
+                    if (NotificationLiquidGlassRuntime.owns(view)) {
+                        updateStandaloneSoftGlass(view, false)
+                        return@intercept chain.proceedWith(view, arrayOf(FloatArray(original.size.coerceAtLeast(42))))
+                    }
                     val settings = softGlassRuntime?.settings
                     val clockSettings = iosClockGlassSettings(view)
                     if (clockSettings != null) {

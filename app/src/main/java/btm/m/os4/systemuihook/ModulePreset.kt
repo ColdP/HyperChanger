@@ -194,6 +194,7 @@ object ModulePresetCodec {
                 completeVideoDepthPreset(values)
                 completeExpandedIslandGradientPreset(values)
                 completeExpandedIslandLiquidGlassPreset(values)
+                completeNotificationLiquidGlassPreset(values)
                 completeLandscapeIslandShiftPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
@@ -355,6 +356,7 @@ object ModulePresetCodec {
                 completeVideoDepthPreset(values)
                 completeExpandedIslandGradientPreset(values)
                 completeExpandedIslandLiquidGlassPreset(values)
+                completeNotificationLiquidGlassPreset(values)
                 completeLandscapeIslandShiftPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
@@ -522,6 +524,7 @@ object ModulePresetCodec {
                 completeVideoDepthPreset(values)
                 completeExpandedIslandGradientPreset(values)
                 completeExpandedIslandLiquidGlassPreset(values)
+                completeNotificationLiquidGlassPreset(values)
                 completeLandscapeIslandShiftPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {

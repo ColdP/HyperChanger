@@ -446,7 +446,7 @@ private enum class PageId {
     CAMERA_LEGENDARY_IMAGE,
     IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_TILE_GROUP, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CONTROL_CENTER_FOCUS_MODE_EDITOR, CLASSIC_CONTROL_CENTER, CLASSIC_CONTROL_CENTER_PRESETS,
     GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_FOLDER, DESKTOP_DOCK, DESKTOP_ICONS_AND_MATERIAL, DESKTOP_LAUNCH_ANIMATION, DESKTOP_RECENTS, DESKTOP_SHORTCUT_MENU, DESKTOP_COMPATIBILITY, DESKTOP_SOLIDIFY, DESKTOP_MATERIAL, DESKTOP_CUSTOM_ICONS, DESKTOP_CUSTOM_ICON_PACKS,
-    ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, ISLAND_EXPANDED_GRADIENT, ISLAND_NOTIFICATION, ISLAND_SIMULATION, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD,
+    ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, ISLAND_EXPANDED_GRADIENT, ISLAND_NOTIFICATION, ISLAND_NOTIFICATION_LIQUID_GLASS, ISLAND_SIMULATION, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD,
     STATUS, STATUS_BAR_SECTION, CONTROL_CENTER_SECTION, STATUS_ADJUSTMENT, STATUS_BAR_LEFT_ICONS, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL,
     LOCK, LOCK_APPEARANCE, LOCK_CLOCK_STATUS, LOCK_NOTIFICATION_ISLAND, LOCK_MEDIA, LOCK_WIDGETS, LOCK_BOTTOM_SHORTCUTS, LOCKSCREEN_MUSIC, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LOCKSCREEN_CURTAIN_UNLOCK, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER,
     SUPER_XIAOAI, SUPER_XIAOAI_ASSISTANT, SUPER_XIAOAI_IME,
@@ -528,6 +528,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.ISLAND_EXPANDED_BACKGROUND,
     PageId.ISLAND_EXPANDED_GRADIENT,
     PageId.ISLAND_NOTIFICATION,
+    PageId.ISLAND_NOTIFICATION_LIQUID_GLASS,
     PageId.ISLAND_SIMULATION,
     PageId.IOS_NOTIFICATION_CENTER,
     PageId.IOS_NOTIFICATION_HEADER_SETTINGS,
@@ -956,6 +957,7 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("unlockIslandPage", "解锁岛", PageId.UNLOCK_ISLAND, ui),
         entry("通知限制去除", "通知限制去除", PageId.NOTIFICATION_RESTRICTIONS, ui),
         entry("notificationMediaCard", "媒体卡片", PageId.NOTIFICATION_MEDIA_CARD, ui),
+        entry("notificationLiquidGlassPage", "通知液态玻璃参数", PageId.ISLAND_NOTIFICATION_LIQUID_GLASS, ui),
         entry("状态栏调整", "状态栏调整", PageId.STATUS_ADJUSTMENT, ui),
         entry("status_bar_left_icons_title", "状态栏图标左移", PageId.STATUS_BAR_LEFT_ICONS, ui),
         entry("状态栏信号自定义", "状态栏信号自定义", PageId.STATUS_SIGNAL_CUSTOMIZATION, ui),
@@ -1066,6 +1068,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.IOS_NOTIFICATION_CENTER -> "苹果 通知中心 分段展开 清除按钮 ios notification center"
     PageId.IOS_NOTIFICATION_HEADER_SETTINGS -> "通知 横条 标题 清除 ios notification header clear"
     PageId.IOS_NOTIFICATION_CLOCK_GLASS -> "通知中心 大时钟 玻璃 notification clock glass"
+    PageId.ISLAND_NOTIFICATION, PageId.ISLAND_NOTIFICATION_LIQUID_GLASS -> "通知 通知中心 锁屏 悬浮通知 焦点通知 液态玻璃 采样分辨率 采样率 折射强度 折射厚度 色散强度 notification shade lockscreen heads-up focus liquid glass sampling resolution rate refraction strength thickness dispersion"
     PageId.NOTIFICATION_RESTRICTIONS -> "通知 限制 黑名单 白名单 notification restrictions blacklist whitelist"
     PageId.NOTIFICATION_MEDIA_CARD -> "通知 音乐 媒体 封面 notification music media cover"
     PageId.STATUS -> "状态栏 控制中心 信号 电池 网速 运营商 status bar control center carrier battery"
@@ -1681,6 +1684,7 @@ private fun Root(
                     NotificationIslandSettingsStore(context).syncRemote(it)
                     ExpandedIslandGlassSettingsStore(context).syncRemote(it)
                     ExpandedIslandLiquidGlassSettingsStore(context).syncRemote(it)
+                    NotificationLiquidGlassSettingsStore(context).syncRemote(it)
                     ExpandedIslandGradientSettingsStore(context).syncRemote(it)
                     NotificationStackBlurSettingsStore(context).syncRemote(it)
                     ControlCenterHeaderHeightSettingsStore(context).syncRemote(it)
@@ -7275,6 +7279,7 @@ private fun Detail(
         PageId.ISLAND -> Island(openPage, back)
         PageId.ISLAND_NOTIFICATION,
         PageId.ISLAND_SIMULATION -> IslandSectionPage(page, openPage, onRequestNotificationPermission, back)
+        PageId.ISLAND_NOTIFICATION_LIQUID_GLASS -> NotificationLiquidGlassPage(back)
         PageId.ISLAND_COLLAPSED -> IslandCollapsedPage(back)
         PageId.ISLAND_EXPANDED -> IslandExpandedPage(openPage, back)
         PageId.ISLAND_EXPANDED_BACKGROUND -> IslandExpandedBackgroundPage(back)
@@ -10439,16 +10444,41 @@ private fun IslandSectionPage(
     val stackBlurStore = remember(context) { NotificationStackBlurSettingsStore(context) }
     var stackBlurEnabled by remember { mutableStateOf(stackBlurStore.enabled) }
     var stackBlurOffset by remember { mutableIntStateOf(stackBlurStore.offset) }
+    val liquidStore = remember(context) { NotificationLiquidGlassSettingsStore(context) }
+    var liquidEnabled by remember { mutableStateOf(liquidStore.settings.enabled) }
+    val liquidChanged = LocalNotificationSettingsChanged.current
     LaunchedEffect(service) {
         service?.let(textColorStore::syncRemote)
         textColors = textColorStore.settings
         service?.let(stackBlurStore::syncRemote)
         stackBlurEnabled = stackBlurStore.enabled
         stackBlurOffset = stackBlurStore.offset
+        service?.let(liquidStore::syncRemote)
+        liquidEnabled = liquidStore.settings.enabled
     }
     AppList(p, scroll, 28) {
         if (section == PageId.ISLAND_NOTIFICATION) item {
             Group(tr("notificationGroup", "通知")) {
+                SwitchPreference(
+                    title = tr("notificationLiquidGlass", "通知液态玻璃"),
+                    summary = tr("notificationLiquidGlassSummary", "为通知中心、锁屏和悬浮通知中的普通通知与焦点通知启用液态玻璃材质"),
+                    checked = liquidEnabled,
+                    onCheckedChange = { enabled ->
+                        liquidStore.update(service) { it.copy(enabled = enabled) }
+                        liquidEnabled = liquidStore.settings.enabled
+                        liquidChanged()
+                    },
+                )
+                AnimatedVisibility(
+                    visible = liquidEnabled,
+                    enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
+                    exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
+                ) {
+                    SharedViewArrowPreference(
+                        title = tr("notificationLiquidGlassPage", "通知液态玻璃参数"),
+                        onClick = { openPage(PageId.ISLAND_NOTIFICATION_LIQUID_GLASS) },
+                    )
+                }
                 SwitchPreference(
                     title = tr("\u7edf\u4e00\u901a\u77e5\u80cc\u666f\u6750\u8d28", "\u7edf\u4e00\u901a\u77e5\u80cc\u666f\u6750\u8d28"),
                     checked = s.unifyNotificationMaterial,
@@ -10945,6 +10975,43 @@ private fun IslandExpandedBackgroundPage(back: () -> Unit) {
                 item {
                     ExpandedIslandLiquidGlassControls(liquidState, ::updateLiquid)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationLiquidGlassPage(back: () -> Unit) {
+    val context = LocalContext.current
+    val service by HookApplication.service.collectAsStateWithLifecycle()
+    val store = remember(context) { NotificationLiquidGlassSettingsStore(context) }
+    var state by remember { mutableStateOf(store.settings) }
+    val changed = LocalNotificationSettingsChanged.current
+    DisposableEffect(store) {
+        val preferences = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key.startsWith(NOTIFICATION_LIQUID_GLASS_PREFIX)) {
+                store.reload()
+                state = store.settings
+            }
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    LaunchedEffect(service) {
+        service?.let(store::syncRemote)
+        state = store.settings
+    }
+    fun update(transform: (NotificationLiquidGlassSettings) -> NotificationLiquidGlassSettings) {
+        val before = store.settings
+        store.update(service, transform)
+        state = store.settings
+        if (before != state) changed()
+    }
+    AppPage(tr("notificationLiquidGlassPage", "通知液态玻璃参数"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI)) { p, scroll ->
+        AppList(p, scroll, 28) {
+            item {
+                NotificationLiquidGlassControls(state, ::update)
             }
         }
     }

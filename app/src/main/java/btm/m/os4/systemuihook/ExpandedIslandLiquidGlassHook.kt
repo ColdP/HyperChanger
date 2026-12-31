@@ -467,7 +467,7 @@ internal class ExpandedIslandLiquidGlassHook(
     }
 }
 
-private interface IslandBackdropProvider {
+internal interface IslandBackdropProvider {
     fun register(drawable: ExpandedIslandLiquidGlassDrawable)
     fun unregister(drawable: ExpandedIslandLiquidGlassDrawable)
     fun onSettingsChanged(settings: ExpandedIslandLiquidGlassSettings)
@@ -477,7 +477,7 @@ private interface IslandBackdropProvider {
 /**
  * Cached reflection bridge for MIUI/HyperOS 4 hidden blur & RenderNode backdrop APIs.
  */
-private object MiLiquidBlurApi {
+internal object MiLiquidBlurApi {
     private val setMiViewBlurModeMethod: Method? = viewMethod("setMiViewBlurMode", Int::class.javaPrimitiveType!!)
     private val setMiBackgroundBlurModeMethod: Method? = viewMethod("setMiBackgroundBlurMode", Int::class.javaPrimitiveType!!)
     private val setMiBackgroundBlurRadiusMethod: Method? = viewMethod("setMiBackgroundBlurRadius", Int::class.javaPrimitiveType!!)
@@ -656,7 +656,7 @@ private object MiLiquidBlurApi {
  * Lightweight invisible child view added at index 0 of `DynamicIslandWindowView` to provide a
  * dedicated MIUI compositor pass-window blur surface at custom sampling resolution and FPS.
  */
-private class IslandLiquidBackdropView(
+internal class IslandLiquidBackdropView(
     context: Context,
     private val controllerRef: WeakReference<SystemBackdropController>,
 ) : View(context) {
@@ -777,7 +777,7 @@ private class IslandLiquidBackdropView(
 /**
  * Primary backdrop controller backed by MIUI pass-window blur + `RenderNode.setBackdropRenderEffect`.
  */
-private class SystemBackdropController(
+internal class SystemBackdropController(
     root: View,
     initialSettings: ExpandedIslandLiquidGlassSettings,
     private val module: XposedModule,
@@ -1157,7 +1157,7 @@ private class SystemBackdropController(
  * Fallback backdrop provider using `IWindowManager.captureDisplay` + 3-slot `HardwareBufferRenderer`
  * pre-blur, honoring both `samplingResolution` (`setFrameScale`) and `samplingRateFps` (capture cadence).
  */
-private class CaptureBackdropController(
+internal class CaptureBackdropController(
     root: View,
     initialSettings: ExpandedIslandLiquidGlassSettings,
     private val module: XposedModule,
@@ -1570,7 +1570,7 @@ private class PreBlurCache {
  * `fake_expanded_view`). Renders AGSL Liquid Glass refraction & prismatic dispersion via native
  * `RenderNode.setBackdropRenderEffect` (or bitmap-shader fallback).
  */
-private class ExpandedIslandLiquidGlassDrawable(
+internal class ExpandedIslandLiquidGlassDrawable(
     view: View,
     val originalBackground: Drawable?,
     private val provider: IslandBackdropProvider,
@@ -1579,6 +1579,8 @@ private class ExpandedIslandLiquidGlassDrawable(
     private val versionSupplier: () -> Long,
     private val settingsSupplier: () -> ExpandedIslandLiquidGlassSettings,
     private val onDetachedCleanup: (View) -> Unit,
+    private val cornerRadiusSupplier: (() -> Float)? = null,
+    private val respectDrawableBounds: Boolean = false,
 ) : Drawable() {
     private val viewRef = WeakReference(view)
     private val density = view.resources.displayMetrics.density.coerceAtLeast(1f)
@@ -1824,21 +1826,44 @@ private class ExpandedIslandLiquidGlassDrawable(
     override fun draw(canvas: Canvas) {
         if (released) return
         val view = viewRef.get() ?: return
-        val w = view.width.takeIf { it > 0 } ?: view.measuredWidth
-        val h = view.height.takeIf { it > 0 } ?: view.measuredHeight
-        if (w <= 0 || h <= 0) return
-
-        if (bounds.width() != w || bounds.height() != h) {
-            setBounds(0, 0, w, h)
+        val left: Int
+        val top: Int
+        val w: Int
+        val h: Int
+        if (respectDrawableBounds && bounds.width() > 0 && bounds.height() > 0) {
+            left = bounds.left
+            top = bounds.top
+            w = bounds.width()
+            h = bounds.height()
+        } else {
+            left = 0
+            top = 0
+            w = view.width.takeIf { it > 0 } ?: view.measuredWidth
+            h = view.height.takeIf { it > 0 } ?: view.measuredHeight
+            if (w <= 0 || h <= 0) return
+            if (bounds.width() != w || bounds.height() != h) {
+                setBounds(0, 0, w, h)
+            }
         }
+        if (w <= 0 || h <= 0) return
         drawBounds.set(0f, 0f, w.toFloat(), h.toFloat())
-        val corner = min(islandCornerRadiusPx, min(w, h) * 0.5f).coerceAtLeast(0f)
+        val radius = cornerRadiusSupplier?.invoke() ?: islandCornerRadiusPx
+        val corner = min(radius, min(w, h) * 0.5f).coerceAtLeast(0f)
         syncSettingsIfNeeded()
 
-        if (provider is SystemBackdropController) {
-            drawSystemBackdrop(canvas, view, provider, w, h, corner)
-        } else if (provider is CaptureBackdropController) {
-            drawBitmapFallback(canvas, view, provider, w, h, corner)
+        val translated = left != 0 || top != 0
+        if (translated) {
+            canvas.save()
+            canvas.translate(left.toFloat(), top.toFloat())
+        }
+        try {
+            if (provider is SystemBackdropController) {
+                drawSystemBackdrop(canvas, view, provider, w, h, corner)
+            } else if (provider is CaptureBackdropController) {
+                drawBitmapFallback(canvas, view, provider, w, h, corner)
+            }
+        } finally {
+            if (translated) canvas.restore()
         }
     }
 
@@ -2616,6 +2641,20 @@ private class ExpandedIslandLiquidGlassDrawable(
     override fun onBoundsChange(bounds: Rect) {
         super.onBoundsChange(bounds)
         originalBackground?.bounds = bounds
+    }
+
+    override fun getOutline(outline: Outline) {
+        val view = viewRef.get()
+        val width = bounds.width().takeIf { it > 0 } ?: view?.width ?: 0
+        val height = bounds.height().takeIf { it > 0 } ?: view?.height ?: 0
+        if (width <= 0 || height <= 0) {
+            super.getOutline(outline)
+            return
+        }
+        val radius = (cornerRadiusSupplier?.invoke() ?: islandCornerRadiusPx)
+            .coerceAtMost(min(width, height) * 0.5f)
+            .coerceAtLeast(0f)
+        outline.setRoundRect(bounds.left, bounds.top, bounds.left + width, bounds.top + height, radius)
     }
 
     override fun isStateful(): Boolean = originalBackground?.isStateful == true

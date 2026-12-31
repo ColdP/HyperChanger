@@ -803,6 +803,21 @@
       false
     ],
     [
+      "notificationLiquidGlass",
+      "通知液态玻璃",
+      true
+    ],
+    [
+      "notificationLiquidGlassSummary",
+      "为通知中心、锁屏和悬浮通知中的普通通知与焦点通知启用液态玻璃材质",
+      false
+    ],
+    [
+      "notificationLiquidGlassPage",
+      "通知液态玻璃参数",
+      true
+    ],
+    [
       "统一通知背景材质",
       "统一通知背景材质",
       true
@@ -1193,6 +1208,63 @@
     [
       "压暗强度",
       "压暗强度",
+      false
+    ]
+  ],
+  "ISLAND_NOTIFICATION_LIQUID_GLASS": [
+    [
+      "notificationLiquidGlassPage",
+      "通知液态玻璃参数",
+      false
+    ],
+    [
+      "notificationLgSamplingGroup",
+      "采样与性能",
+      false
+    ],
+    [
+      "notificationLgSamplingResolution",
+      "采样分辨率",
+      false
+    ],
+    [
+      "notificationLgSamplingRate",
+      "采样率",
+      false
+    ],
+    [
+      "notificationLgOpticsGroup",
+      "折射与色散",
+      false
+    ],
+    [
+      "notificationLgRefractionStrength",
+      "折射强度",
+      false
+    ],
+    [
+      "notificationLgRefractionThickness",
+      "折射厚度",
+      false
+    ],
+    [
+      "notificationLgDispersionStrength",
+      "色散强度",
+      false
+    ],
+    [
+      "notificationLgActionsGroup",
+      "快捷操作",
+      false
+    ],
+    [
+      "notificationLgReset",
+      "恢复默认参数",
+      true
+    ],
+    [
+      "notificationLgResetSummary",
+      "将采样分辨率、采样率、折射与色散参数恢复为默认值",
       false
     ]
   ],
