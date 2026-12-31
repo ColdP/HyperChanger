@@ -38,7 +38,7 @@ HyperChanger 是面向小米 HyperOS 4 的现代 Xposed 模块，通过配套应
 
 当前源码版本以 [app/build.gradle.kts](app/build.gradle.kts) 中的 `versionName` 为准，README 不重复维护版本号。下载版本与更新说明请查看 [Releases](https://github.com/ColdP/HyperChanger/releases)。
 
-本次更新重点包括内置增强音乐引擎与导航岛、锁屏导航地图、超级岛液态玻璃与横屏左移、隔空投送双通道、桌面图标深色模式，以及控制中心信号栏自定义。完整变更见 [1.2.5 发布说明](RELEASE_NOTES_1.2.5.md)。此前版本请查看 [1.2.4 发布说明](RELEASE_NOTES_1.2.4.md)和 [1.2.3 发布说明](RELEASE_NOTES_1.2.3.md)。
+本次更新重点包括内置增强音乐引擎与导航岛、锁屏导航地图、超级岛液态玻璃与横屏左移、桌面图标深色模式，以及控制中心信号栏自定义。完整变更见 [1.2.5 发布说明](RELEASE_NOTES_1.2.5.md)。此前版本请查看 [1.2.4 发布说明](RELEASE_NOTES_1.2.4.md)和 [1.2.3 发布说明](RELEASE_NOTES_1.2.3.md)。
 
 项目仍处于测试阶段，主要适配 **HyperOS 4（Android 17）**。设备、地区、系统构建和应用版本的差异均可能影响功能；最低安装版本并不代表所有功能均受支持。
 
@@ -166,7 +166,7 @@ HyperChanger 是面向小米 HyperOS 4 的现代 Xposed 模块，通过配套应
 
 - 解除国行 GMS 限制并提供 Google 服务扩展选项；需要“Google Play 服务”作用域。
 - 移除小米运动健康表盘的 10 分钟试用限制。
-- 强制启用小米互传中的隔空投送可用性检查，并可选择自动、小米互传 XOS 或 Google Quick Share 通道。完整无线能力需要配套 KernelSU 模块和用户自备固件；实际传输仍依赖系统组件、硬件及对端支持。
+- 强制启用小米互传中的隔空投送可用性检查；实际传输仍依赖系统组件、硬件及对端支持。
 - 增加屏幕录制帧率与码率选项，自定义录制输出目录。
 - 提供快速截屏与任意界面截屏，可设置截图时自动隐藏状态栏，并选择同时隐藏超级岛。
 - 自定义小米智能卡的交通卡和门禁卡卡面，支持图片或 ZIP 导入、预览和导出。可调节圆角与色彩，并同步应用到智能卡列表及小米钱包的相关入口卡片。
@@ -241,7 +241,6 @@ HyperChanger 是面向小米 HyperOS 4 的现代 Xposed 模块，通过配套应
 | 瑞幸咖啡 | `com.lucky.luckyclient` |
 | 高德地图 | `com.autonavi.minimap` |
 | 小米互传 | `com.miui.mishare.connectivity` |
-| 系统分享 | `com.android.intentresolver` |
 | Google Play 服务 | `com.google.android.gms` |
 | 小米妙享服务 | `com.xiaomi.xmsf` |
 | 小爱语音 | `com.miui.voiceassist` |
@@ -346,7 +345,6 @@ HyperChanger/
 |   `-- src/main/resources/  libxposed 入口、元数据与作用域
 |-- hmc-enhanced/            内置增强音乐引擎
 |-- hyper-transit/           内置导航岛
-|-- ksu-airdrop/             隔空投送配套 KernelSU 模块源码
 |-- languages/example.json   语言包模板
 |-- gradle/                  Gradle Wrapper
 |-- README.md                中文主版

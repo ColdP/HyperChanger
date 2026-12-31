@@ -38,7 +38,7 @@ HyperChanger は、Xiaomi HyperOS 4 向けのモダンな Xposed モジュール
 
 ソースコードのバージョンは [app/build.gradle.kts](app/build.gradle.kts) の `versionName` を基準とし、README ではバージョン文字列を重複管理しません。ダウンロードと更新内容は [Releases](https://github.com/ColdP/HyperChanger/releases) を参照してください。
 
-今回の更新では、内蔵の強化音楽エンジンとナビアイランド、ロック画面ナビ地図、スーパーアイランドの液体ガラスと横画面左寄せ、デュアルチャネルのニアバイシェア、ランチャーアイコンのダークモード、コントロールセンター電波バーのカスタマイズを追加・改善しました。詳細は [1.2.5 リリースノート](RELEASE_NOTES_1.2.5.md)を参照してください。以前の内容は [1.2.4](RELEASE_NOTES_1.2.4.md) と [1.2.3](RELEASE_NOTES_1.2.3.md) のリリースノート（簡体字中国語）をご覧ください。
+今回の更新では、内蔵の強化音楽エンジンとナビアイランド、ロック画面ナビ地図、スーパーアイランドの液体ガラスと横画面左寄せ、ランチャーアイコンのダークモード、コントロールセンター電波バーのカスタマイズを追加・改善しました。詳細は [1.2.5 リリースノート](RELEASE_NOTES_1.2.5.md)を参照してください。以前の内容は [1.2.4](RELEASE_NOTES_1.2.4.md) と [1.2.3](RELEASE_NOTES_1.2.3.md) のリリースノート（簡体字中国語）をご覧ください。
 
 本プロジェクトはテスト段階にあり、主な対応環境は **HyperOS 4（Android 17）** です。端末、地域、システムビルド、アプリのバージョンによって動作が異なります。インストール可能な最小バージョンを満たしていても、すべての機能が利用できるとは限りません。
 
@@ -165,7 +165,7 @@ HyperChanger は、Xiaomi HyperOS 4 向けのモダンな Xposed モジュール
 
 - 中国版 ROM の GMS 制限を解除し、Google サービスの拡張オプションを利用できます。「Google Play 開発者サービス」のスコープが必要です。
 - Mi Fitness のウォッチフェイスの10分間試用制限を解除できます。
-- MiShare の AirDrop 利用可否チェックを上書きし、自動、Xiaomi MiShare XOS、Google Quick Share の経路を選べます。無線機能を十分に使うには付属の KernelSU モジュールと、利用者が用意するファームウェアが必要です。実際の転送にはシステムコンポーネント、ハードウェア、相手端末の対応が必要です。
+- MiShare の AirDrop 利用可否チェックを上書きできます。実際の転送にはシステムコンポーネント、ハードウェア、相手端末の対応が必要です。
 - 画面録画のフレームレートとビットレートの選択肢を追加し、保存先を変更できます。
 - クイックスクリーンショットと任意画面のスクリーンショットに対応しています。撮影時にステータスバーを自動で非表示にでき、スーパーアイランドも同時に隠せます。
 - Xiaomi スマートカードの交通カードや入退室カードの券面を変更できます。画像や ZIP の読み込み、プレビュー、書き出し、角丸や色の調整に対応しています。カード一覧や Mi Wallet の関連する項目にも適用できます。
@@ -240,7 +240,6 @@ Vector / LSPosed でモジュールを有効にし、使用する機能に必要
 | Luckin Coffee | `com.lucky.luckyclient` |
 | 高徳地図（AMap） | `com.autonavi.minimap` |
 | MiShare | `com.miui.mishare.connectivity` |
-| システム共有 | `com.android.intentresolver` |
 | Google Play 開発者サービス | `com.google.android.gms` |
 | Xiaomi 連携サービス | `com.xiaomi.xmsf` |
 | XiaoAi 音声 | `com.miui.voiceassist` |
@@ -345,7 +344,6 @@ HyperChanger/
 |   `-- src/main/resources/  libxposed エントリー、メタデータ、スコープ
 |-- hmc-enhanced/            内蔵の強化音楽エンジン
 |-- hyper-transit/           内蔵のナビアイランド
-|-- ksu-airdrop/             AirDrop 用の付属 KernelSU モジュールのソース
 |-- languages/example.json   言語パックのテンプレート
 |-- gradle/                  Gradle Wrapper
 |-- README.md                中国語のメイン README

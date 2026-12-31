@@ -38,7 +38,7 @@ HyperChanger is a modern Xposed module for Xiaomi HyperOS 4. Its companion app c
 
 The source version is defined by `versionName` in [app/build.gradle.kts](app/build.gradle.kts); the README does not duplicate the version string. See [Releases](https://github.com/ColdP/HyperChanger/releases) for downloads and release notes.
 
-This update focuses on the bundled enhanced music engine and navigation island, lock-screen navigation maps, Super Island liquid glass and landscape shift, dual-channel AirDrop, launcher icon dark mode, and Control Center signal-bar customization. See the complete [1.2.5 release notes](RELEASE_NOTES_1.2.5.md). Earlier notes are available for [1.2.4](RELEASE_NOTES_1.2.4.md) and [1.2.3](RELEASE_NOTES_1.2.3.md) in Simplified Chinese.
+This update focuses on the bundled enhanced music engine and navigation island, lock-screen navigation maps, Super Island liquid glass and landscape shift, launcher icon dark mode, and Control Center signal-bar customization. See the complete [1.2.5 release notes](RELEASE_NOTES_1.2.5.md). Earlier notes are available for [1.2.4](RELEASE_NOTES_1.2.4.md) and [1.2.3](RELEASE_NOTES_1.2.3.md) in Simplified Chinese.
 
 The project is still in testing and primarily targets **HyperOS 4 (Android 17)**. Device, region, system build, and app version differences can affect features. Meeting the minimum installation version does not imply full feature support.
 
@@ -165,7 +165,7 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 
 - Remove China-region GMS restrictions and expose additional Google services options; requires the Google Play services scope.
 - Remove the 10-minute watch-face trial limit in Mi Fitness.
-- Override MiShare's AirDrop availability checks and choose automatic, Xiaomi MiShare XOS, or Google Quick Share routing. Full radio support requires the companion KernelSU module and user-supplied firmware. Actual transfers still depend on system components, hardware, and the receiving device.
+- Override MiShare's AirDrop availability checks. Actual transfers still depend on system components, hardware, and the receiving device.
 - Add screen-recording frame-rate and bitrate options and configure a custom output directory.
 - Add quick and anywhere-screenshot options. Automatically hide the status bar, with an option to hide Super Island as well, when taking a screenshot.
 - Customize transit and access card artwork in Xiaomi Smart Card. Import images or ZIP archives, preview and export designs, adjust corners and colors, and apply the artwork to card lists and related Mi Wallet entries.
@@ -240,7 +240,6 @@ Enable the module in Vector / LSPosed and select the scopes required by your fea
 | Luckin Coffee | `com.lucky.luckyclient` |
 | AMap | `com.autonavi.minimap` |
 | MiShare | `com.miui.mishare.connectivity` |
-| System share sheet | `com.android.intentresolver` |
 | Google Play services | `com.google.android.gms` |
 | Xiaomi interconnect service | `com.xiaomi.xmsf` |
 | XiaoAi voice | `com.miui.voiceassist` |
@@ -345,7 +344,6 @@ HyperChanger/
 |   `-- src/main/resources/  libxposed entries, metadata, and scopes
 |-- hmc-enhanced/            Bundled enhanced music engine
 |-- hyper-transit/           Bundled navigation island
-|-- ksu-airdrop/             Companion KernelSU module sources for AirDrop
 |-- languages/example.json   Language-pack template
 |-- gradle/                  Gradle Wrapper
 |-- README.md                Primary Chinese README

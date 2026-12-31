@@ -1119,8 +1119,16 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.ENVIRONMENT_DETECTION -> "环境检测 root lsposed xposed bootloader environment detection"
     PageId.CLOUD_CONTROL -> "云控 cloud control"
     PageId.PRIVACY_GUARD -> "预装 隐私 拦截 privacy guard"
-    PageId.AIRDROP -> "隔空投送 小米互传 quick share airdrop xos mosey awdl ksu"
-    PageId.OTHER -> "其他 截屏 截图 录屏 屏幕录制 健康 互传 screenshot screen recorder health airdrop"
+    PageId.AIRDROP -> if (AIRDROP_SETTINGS_PAGE_VISIBLE) {
+        "隔空投送 小米互传 quick share airdrop xos mosey awdl ksu"
+    } else {
+        ""
+    }
+    PageId.OTHER -> if (AIRDROP_SETTINGS_PAGE_VISIBLE) {
+        "其他 截屏 截图 录屏 屏幕录制 健康 互传 screenshot screen recorder health airdrop"
+    } else {
+        "其他 截屏 截图 录屏 屏幕录制 健康 screenshot screen recorder health"
+    }
     else -> ""
 }
 
@@ -3481,15 +3489,17 @@ private fun OtherSectionPage(
                         temperatureSettings = temperatureStore.settings
                     },
                 )
-                SharedViewArrowPreference(
-                    title = tr("airdrop_page_title", "隔空投送"),
-                    summary = if (airDropSettings.forceEnable) {
-                        airDropChannelLabel(airDropSettings.channelMode)
-                    } else {
-                        tr("airdrop_tier_inactive", "未启用")
-                    },
-                    onClick = { open(PageId.AIRDROP) },
-                )
+                if (AIRDROP_SETTINGS_PAGE_VISIBLE) {
+                    SharedViewArrowPreference(
+                        title = tr("airdrop_page_title", "隔空投送"),
+                        summary = if (airDropSettings.forceEnable) {
+                            airDropChannelLabel(airDropSettings.channelMode)
+                        } else {
+                            tr("airdrop_tier_inactive", "未启用")
+                        },
+                        onClick = { open(PageId.AIRDROP) },
+                    )
+                }
             }
         }
         if (section == PageId.OTHER_EXPERIMENTAL) item {

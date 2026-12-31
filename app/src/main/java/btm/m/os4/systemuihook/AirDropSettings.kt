@@ -7,6 +7,9 @@ import android.content.SharedPreferences
 import io.github.libxposed.service.XposedService
 import org.json.JSONObject
 
+/** Hide the AirDrop secondary settings page and its search entries. */
+internal const val AIRDROP_SETTINGS_PAGE_VISIBLE = false
+
 /** Channel routing mode for dual-channel AirDrop integration. */
 enum class AirDropChannelMode(val key: String) {
     AUTO("auto"),

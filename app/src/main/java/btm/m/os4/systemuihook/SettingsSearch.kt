@@ -58,6 +58,9 @@ internal fun rememberSettingsSearchCatalog(language: Map<String, String>): Map<S
                     if (!CONTROL_CENTER_MULTI_PAGE_FEATURE_ENABLED && page == "CONTROL_CENTER_MULTI_PAGE") {
                         return@forEach
                     }
+                    if (!AIRDROP_SETTINGS_PAGE_VISIBLE && page == "AIRDROP") {
+                        return@forEach
+                    }
                     val entries = json.getJSONArray(page)
                     val texts = mutableListOf<String>()
                     val titles = mutableListOf<SettingsSearchPreferenceTitle>()
@@ -65,6 +68,9 @@ internal fun rememberSettingsSearchCatalog(language: Map<String, String>): Map<S
                         val entry = entries.getJSONArray(i)
                         val key = entry.getString(0)
                         if (!CONTROL_CENTER_MULTI_PAGE_FEATURE_ENABLED && key.startsWith("cc_multi_page_")) {
+                            continue
+                        }
+                        if (!AIRDROP_SETTINGS_PAGE_VISIBLE && isHiddenAirDropSearchEntry(key, entry.getString(1))) {
                             continue
                         }
                         val fallback = entry.getString(1)
@@ -80,4 +86,11 @@ internal fun rememberSettingsSearchCatalog(language: Map<String, String>): Map<S
         }
     }
     return catalog?.takeIf { it.language == language }?.pages
+}
+
+private fun isHiddenAirDropSearchEntry(key: String, fallback: String): Boolean {
+    val haystack = "$key $fallback"
+    return haystack.contains("airdrop", ignoreCase = true) ||
+        haystack.contains("隔空投送") ||
+        haystack.contains("AirDrop")
 }
