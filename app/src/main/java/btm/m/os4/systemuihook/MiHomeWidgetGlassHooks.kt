@@ -48,6 +48,14 @@ internal object MiHomeWidgetGlassHooks {
     @Volatile private var paInstalled = false
     @Volatile private var paEnabled = true
     private val preDrawGuards = Collections.synchronizedMap(WeakHashMap<View, ViewTreeObserver.OnPreDrawListener>())
+    // Exact, confirmed bvi / root-background instances. The old setVisibility hook walked up to
+    // 12 ancestors and ran findViewById() (a full subtree search) on every matching call during
+    // fling, saturating the PA main thread and also mis-firing on same-id views inside a shared
+    // large container. Membership is established only by applyClean() on a verified Mi Home tree.
+    private val knownBvi = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+    private val knownBgRoot = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+    private val bviOrigAlpha = Collections.synchronizedMap(WeakHashMap<View, Float>())
+    private val bviOrigVis = Collections.synchronizedMap(WeakHashMap<View, Int>())
     private val actionsField: Field? by lazy {
         runCatching { RemoteViews::class.java.getDeclaredField("mActions").apply { isAccessible = true } }.getOrNull()
     }
@@ -76,7 +84,11 @@ internal object MiHomeWidgetGlassHooks {
     private fun refresh(prefs: SharedPreferences) {
         val sub = prefs.getBoolean(KEY_WIDGET_MIHOME_GLASS, true)
         enabled = prefs.getBoolean(KEY_WIDGET_GLASS, false) && sub
+        val wasPa = paEnabled
         paEnabled = sub
+        // Switching the feature off must hand the bvi alpha/visibility back so a recycled view
+        // cannot stay GONE/transparent after the user disables the glass.
+        if (wasPa && !sub) restoreAllBvi()
     }
 
     fun install(module: XposedModule, loader: ClassLoader, prefs: SharedPreferences) {
@@ -191,7 +203,7 @@ internal object MiHomeWidgetGlassHooks {
                     val target = chain.getArg(0) as? Int
                     val view = chain.thisObject as? View
                     if (paEnabled && target != View.GONE && view != null
-                        && view.getId() == BG_IMAGE_VIEW_ID && hasMiHomeBviAncestor(view)
+                        && view.getId() == BG_IMAGE_VIEW_ID && knownBvi.contains(view)
                     ) {
                         return@intercept chain.proceedWith(view, arrayOf<Any>(View.GONE))
                     }
@@ -209,7 +221,7 @@ internal object MiHomeWidgetGlassHooks {
                     .intercept { chain ->
                         val view = chain.thisObject as? View
                         if (paEnabled && view != null && view.getId() == ROOT_BG_VIEW_ID
-                            && hasMiHomeBviAncestor(view)
+                            && knownBgRoot.contains(view)
                         ) {
                             runCatching { view.background = null }
                             return@intercept null
@@ -223,17 +235,23 @@ internal object MiHomeWidgetGlassHooks {
         }
     }
 
-    private fun hasMiHomeBviAncestor(view: View): Boolean {
-        var p = view.parent
-        var depth = 0
-        while (p != null && depth < 12) {
-            if (p is ViewGroup && runCatching { p.findViewById<View>(BG_IMAGE_VIEW_ID) != null }.getOrDefault(false)) {
-                return true
-            }
-            p = p.parent
-            depth++
+    private fun rememberBvi(bvi: View) {
+        knownBvi.add(bvi)
+        if (!bviOrigAlpha.containsKey(bvi)) {
+            bviOrigAlpha[bvi] = bvi.alpha
+            bviOrigVis[bvi] = bvi.visibility
         }
-        return false
+    }
+
+    private fun restoreBvi(bvi: View) {
+        bviOrigAlpha.remove(bvi)?.let { runCatching { bvi.alpha = it } }
+        bviOrigVis.remove(bvi)?.let { runCatching { bvi.visibility = it } }
+    }
+
+    private fun restoreAllBvi() {
+        val all = synchronized(knownBvi) { ArrayList(knownBvi) }
+        for (bvi in all) restoreBvi(bvi)
+        android.util.Log.i(TAG, "restoreAllBvi count=${all.size}")
     }
 
     private fun isMiHomeEnvTree(root: View): Boolean {
@@ -265,12 +283,26 @@ internal object MiHomeWidgetGlassHooks {
         vto.addOnPreDrawListener(listener)
     }
 
+    private val cleanBviCache = Collections.synchronizedMap(WeakHashMap<View, View>())
+    private val cleanBgRootCache = Collections.synchronizedMap(WeakHashMap<View, View>())
+
     private fun applyClean(root: View) {
         runCatching {
             if (!paEnabled) return
-            val bvi: View = root.findViewById<View>(BG_IMAGE_VIEW_ID) ?: return
-            val bgRoot = if (root.getId() == ROOT_BG_VIEW_ID) root
-                else (root.findViewById<View>(ROOT_BG_VIEW_ID) ?: root)
+            var bvi = cleanBviCache[root]
+            if (bvi == null || !bvi.isAttachedToWindow) {
+                bvi = root.findViewById<View>(BG_IMAGE_VIEW_ID) ?: return
+                cleanBviCache[root] = bvi
+            }
+            // Record identity and original alpha/visibility BEFORE mutating this frame.
+            rememberBvi(bvi)
+            var bgRoot = cleanBgRootCache[root]
+            if (bgRoot == null || !bgRoot.isAttachedToWindow) {
+                bgRoot = if (root.getId() == ROOT_BG_VIEW_ID) root
+                    else (root.findViewById<View>(ROOT_BG_VIEW_ID) ?: root)
+                cleanBgRootCache[root] = bgRoot
+            }
+            knownBgRoot.add(bgRoot)
             if (bgRoot.background != null) bgRoot.background = null
             if (bvi.background != null) bvi.background = null
             (bvi as? android.widget.ImageView)?.let { if (it.drawable != null) it.setImageDrawable(null) }
