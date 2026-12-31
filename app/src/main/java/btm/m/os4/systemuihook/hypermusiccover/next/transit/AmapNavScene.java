@@ -40,6 +40,30 @@ public final class AmapNavScene extends LiveAlertScene {
         return true;
     }
 
+    /**
+     * The bundled HMCE AMap map ({@code amapmap}) owns the lock screen while enabled. It binds the
+     * same AMapImmerseNaviService with the same card id, so the legacy walking map must stay fully
+     * off: no island tap, never ready, no arm/bind, no probe. Bus/subway transit (AmapTransitScene)
+     * and the rear screen are separate and keep working.
+     */
+    private static boolean bundledMapEnabled() {
+        try {
+            return com.os4.musiccover.AmapNav.wanted();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    @Override
+    public boolean serves(String pkg, boolean focus) {
+        return !bundledMapEnabled() && super.serves(pkg, focus);
+    }
+
+    @Override
+    public boolean ready() {
+        return !bundledMapEnabled() && super.ready();
+    }
+
     private AmapNavScene() {
         super(ID, PKG, "com.autonavi.minimap.immersenavi.AMapImmerseNaviService", "536879184");
     }
@@ -107,6 +131,9 @@ public final class AmapNavScene extends LiveAlertScene {
     /** The navigation ended: the next one starts following. */
     @Override
     public void setArmed(boolean armed) {
+        // The bundled map owns the surface: collapse an arm to disarmed so the host releases this
+        // scene and it never binds the shared service while the switch is on.
+        if (armed && bundledMapEnabled()) armed = false;
         if (!armed) {
             mMain.removeCallbacks(mFlush);
             mOverview = false;
@@ -150,6 +177,7 @@ public final class AmapNavScene extends LiveAlertScene {
      * or has no page up.
      */
     public void ask(Context ctx) {
+        if (bundledMapEnabled()) return;
         try {
             ProbeGuard.send(ctx, new Intent(AMAP_PROBE).setPackage(PKG).putExtra("ask", true));
         } catch (Throwable t) {

@@ -866,4 +866,6 @@
     <string name="hypermask_remove_failed">Could not remove HyperMask. Check root access and try again.</string>
     <string name="hypermask_style_title">Track change animation</string>
     <string name="hypermask_style_deck">Card deck</string>
+    <string name="amap_map">AMap navigation on the lock screen</string>
+    <string name="amap_map_summary">Full-screen map while AMap guides you on foot or by bike.\nAnyone holding your locked phone can see where you are.</string>
 </resources>

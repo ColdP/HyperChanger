@@ -1178,6 +1178,7 @@ public class Main extends XposedModule {
         SubScreenRebind.INSTANCE.install(cl);
         // "Has notifications" as the clock faces are told it, less the rows nobody can see.
         NotifPresence.install(cl);
+        AmapNav.install(cl);
 
         try {
             sContainerCls = Xp.findClass(CLS_CONTAINER, cl);
@@ -2293,6 +2294,7 @@ public class Main extends XposedModule {
                 + "\nislandrim=" + (IslandRoundEnds.rimWanted() ? 1 : 0)
                 + "\nislandlength=" + IslandLength.extraDp()
                 + "\nclockfulldepth=" + (ClockFullDepth.wanted() ? 1 : 0)
+                + "\namapmap=" + (AmapNav.wanted() ? 1 : 0)
                 + "\nlockwidgets=" + (LockWidgets.enabled() ? 1 : 0)
                 + "\nlockwidgetstop=" + (LockWidgets.top() ? 1 : 0)
                 + "\nlockwidgetspec=" + LockWidgets.spec()
@@ -2512,6 +2514,7 @@ public class Main extends XposedModule {
                 else if ("islandrim".equals(k)) IslandRoundEnds.configureRim("1".equals(v));
                         else if ("islandlength".equals(k)) IslandLength.configure(Integer.parseInt(v));
             else if ("clockfulldepth".equals(k)) ClockFullDepth.configure("1".equals(v));
+            else if ("amapmap".equals(k)) AmapNav.configure("1".equals(v));
             else if ("lockwidgets".equals(k)) LockWidgets.configure("1".equals(v), LockWidgets.top(), LockWidgets.spec(), LockWidgets.backed());
             else if ("lockwidgetstop".equals(k)) LockWidgets.configure(LockWidgets.enabled(), "1".equals(v), LockWidgets.spec(), LockWidgets.backed());
             else if ("lockwidgetspec".equals(k)) LockWidgets.configure(LockWidgets.enabled(), LockWidgets.top(), v, LockWidgets.backed());
@@ -3025,6 +3028,9 @@ public class Main extends XposedModule {
                         saveStateSoon();
                     } else if ("clockfulldepth".equals(op)) {
                         ClockFullDepth.configure(i.getBooleanExtra("on", false));
+                        saveStateSoon();
+                    } else if ("amapmap".equals(op)) {
+                        AmapNav.configure(i.getBooleanExtra("on", false));
                         saveStateSoon();
                     } else if ("islandlength".equals(op)) {
                         IslandLength.configure(i.getIntExtra("v", IslandLength.extraDp()));
@@ -3729,6 +3735,7 @@ public class Main extends XposedModule {
         out.putBoolean("islandrim", IslandRoundEnds.rimWanted());
                         out.putInt("islandlength", IslandLength.extraDp());
         out.putBoolean("clockfulldepth", ClockFullDepth.wanted());
+        out.putBoolean("amapmap", AmapNav.wanted());
         out.putBoolean("lockwidgets", LockWidgets.enabled());
         out.putBoolean("lockwidgetstop", LockWidgets.top());
         out.putString("lockwidgetspec", LockWidgets.spec());

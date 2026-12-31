@@ -478,6 +478,18 @@ internal fun TweaksPageView(
                 }
                 }
                 if (t == 0) {
+                GlassPanel(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+                    SwitchPreference(
+                        title = stringResource(R.string.amap_map),
+                        summary = stringResource(R.string.amap_map_summary),
+                        checked = module.amapMap,
+                        enabled = module.alive,
+                        onCheckedChange = {
+                            module = module.copy(amapMap = it)
+                            ModuleBridge.setAmapMap(context, it)
+                        },
+                    )
+                }
                 SmallTitle(text = stringResource(R.string.fingerprint_section))
                 // No in-display print (none, or on the power key): nothing here has anything to act on.
                 val fpEnabled = module.alive && module.fingerprintSensor

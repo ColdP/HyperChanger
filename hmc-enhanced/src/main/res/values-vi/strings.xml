@@ -865,4 +865,6 @@
     <string name="hypermask_remove_failed">Kh&#244;ng th&#7875; g&#7905; HyperMask. H&#227;y ki&#7875;m tra quy&#7873;n root v&#224; th&#7917; l&#7841;i.</string>
     <string name="hypermask_style_title">Ho&#7841;t &#7843;nh chuy&#7875;n b&#224;i</string>
     <string name="hypermask_style_deck">X&#7845;p th&#7867;</string>
+    <string name="amap_map">Bản đồ AMap trên màn hình khóa</string>
+    <string name="amap_map_summary">Hiện bản đồ toàn màn hình khi AMap dẫn đường đi bộ hoặc đạp xe.\nAi cầm máy đang khóa cũng thấy được vị trí của bạn.</string>
 </resources>
