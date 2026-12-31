@@ -10850,6 +10850,8 @@ class HyperSystemUiModule : XposedModule() {
                             // The platform method only clears the animation/icon surface. The
                             // FOD view remains attached and continues receiving touch events.
                             dismissIcon.invoke(chain.thisObject)
+                        } else {
+                            FingerprintCustomIconHelper.applyToView(chain.thisObject, preferences)
                         }
                         result
                     }
