@@ -1061,8 +1061,8 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.POWER_MENU -> "电源菜单 多功能菜单 关机 重启 recovery fastboot fastbootd edl 9008 power menu global actions"
     PageId.GESTURE_HANDLE_STYLE -> "手势提示线 小白条 gesture handle navigation bar"
     PageId.ISLAND -> "通知 超级岛 灵动岛 dynamic island notifications"
-    PageId.ISLAND_COLLAPSED -> "超级岛 收起态 胶囊 dynamic island collapsed capsule"
-    PageId.ISLAND_EXPANDED, PageId.ISLAND_EXPANDED_BACKGROUND, PageId.ISLAND_EXPANDED_GRADIENT -> "超级岛 展开态 背景 渐变 线性渐变 dynamic island expanded background gradient"
+    PageId.ISLAND_COLLAPSED -> "超级岛 收起态 胶囊 横屏 左移 偏移 时钟 dynamic island collapsed capsule landscape left shift offset clock"
+    PageId.ISLAND_EXPANDED, PageId.ISLAND_EXPANDED_BACKGROUND, PageId.ISLAND_EXPANDED_GRADIENT -> "超级岛 展开态 背景 材质 柔光玻璃 液态玻璃 采样分辨率 采样率 折射强度 折射厚度 色散强度 渐变 线性渐变 横屏 左移 偏移 dynamic island expanded background material soft glass liquid glass sampling resolution rate refraction strength thickness dispersion gradient landscape left shift offset"
     PageId.IOS_NOTIFICATION_CENTER -> "苹果 通知中心 分段展开 清除按钮 ios notification center"
     PageId.IOS_NOTIFICATION_HEADER_SETTINGS -> "通知 横条 标题 清除 ios notification header clear"
     PageId.IOS_NOTIFICATION_CLOCK_GLASS -> "通知中心 大时钟 玻璃 notification clock glass"
@@ -1672,6 +1672,7 @@ private fun Root(
                     StatusBarIconImportStore(context).syncRemote(it)
                     NotificationIslandSettingsStore(context).syncRemote(it)
                     ExpandedIslandGlassSettingsStore(context).syncRemote(it)
+                    ExpandedIslandLiquidGlassSettingsStore(context).syncRemote(it)
                     ExpandedIslandGradientSettingsStore(context).syncRemote(it)
                     NotificationStackBlurSettingsStore(context).syncRemote(it)
                     ControlCenterHeaderHeightSettingsStore(context).syncRemote(it)
@@ -1692,6 +1693,7 @@ private fun Root(
                     ControlCenterTopContentSettingsStore(context).syncRemote(it)
                     IslandSmoothingSettingsStore(context).syncRemote(it)
                     IslandSpacingSettingsStore(context).syncRemote(it)
+                    MultiSmallIslandSettings.Store(context).syncRemote(it)
                     DynamicIslandAppearanceSettingsStore(context).syncRemote(it)
                     LockscreenFaceUnlockSettingsStore(context).syncRemote(it)
                     LockscreenCurtainUnlockSettingsStore(context).syncRemote(it)
@@ -10540,6 +10542,10 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
     var smoothingSettings by remember { mutableStateOf(smoothingStore.settings) }
     val spacingStore = remember(context) { IslandSpacingSettingsStore(context) }
     var spacingSettings by remember { mutableStateOf(spacingStore.settings) }
+    val multiSmallStore = remember(context) { MultiSmallIslandSettings.Store(context) }
+    var multiSmallSettings by remember { mutableStateOf(multiSmallStore.settings) }
+    val landscapeShiftStore = remember(context) { LandscapeIslandShiftSettingsStore(context) }
+    var landscapeShiftSettings by remember { mutableStateOf(landscapeShiftStore.settings) }
     val appearanceStore = remember(context) { DynamicIslandAppearanceSettingsStore(context) }
     var appearanceSettings by remember { mutableStateOf(appearanceStore.settings) }
     fun updateWidth(transform: (IslandWidthSettings) -> IslandWidthSettings) {
@@ -10549,6 +10555,14 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
     fun updateSpacing(transform: (IslandSpacingSettings) -> IslandSpacingSettings) {
         spacingStore.update(service, transform)
         spacingSettings = spacingStore.settings
+    }
+    fun updateMultiSmall(transform: (MultiSmallIslandConfig) -> MultiSmallIslandConfig) {
+        multiSmallStore.update(service, transform)
+        multiSmallSettings = multiSmallStore.settings
+    }
+    fun updateLandscapeShift(transform: (LandscapeIslandShiftSettings) -> LandscapeIslandShiftSettings) {
+        landscapeShiftStore.update(service, transform)
+        landscapeShiftSettings = landscapeShiftStore.settings
     }
     fun updateSmoothing(transform: (IslandSmoothingSettings) -> IslandSmoothingSettings) {
         smoothingStore.update(service, transform)
@@ -10565,6 +10579,10 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
         smoothingSettings = smoothingStore.settings
         service?.let(spacingStore::syncRemote)
         spacingSettings = spacingStore.settings
+        service?.let(multiSmallStore::syncRemote)
+        multiSmallSettings = multiSmallStore.settings
+        service?.let(landscapeShiftStore::syncRemote)
+        landscapeShiftSettings = landscapeShiftStore.settings
         service?.let(appearanceStore::syncRemote)
         appearanceSettings = appearanceStore.settings
     }
@@ -10628,6 +10646,31 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
             }
         }
         item {
+            Group(tr("islandMultiSmallGroup", "多小岛")) {
+                SwitchPreference(
+                    title = tr("islandMultiSmallEnabled", "允许同时显示两个小岛"),
+                    summary = tr("islandMultiSmallEnabledSummary", "存在三个及以上超级岛活动时，在主岛左侧显示第二个收起态小岛，并自动居中主岛与让位时钟"),
+                    checked = multiSmallSettings.enabled,
+                    onCheckedChange = { enabled -> updateMultiSmall { it.copy(enabled = enabled) } },
+                )
+                SwitchPreference(
+                    title = tr("islandExpandAllOnLongPress", "长按展开所有超级岛"),
+                    summary = tr("islandExpandAllOnLongPressSummary", "长按任意收起态超级岛时，将当前所有超级岛纵向排列同时展开"),
+                    checked = multiSmallSettings.expandAllOnLongPress,
+                    onCheckedChange = { enabled -> updateMultiSmall { it.copy(expandAllOnLongPress = enabled) } },
+                )
+                AnimatedVisibility(visible = multiSmallSettings.expandAllOnLongPress) {
+                    ParameterIntSlide(
+                        title = tr("islandExpandAllCardGap", "多岛展开卡片间距"),
+                        value = multiSmallSettings.expandAllCardGapDp,
+                        range = MultiSmallIslandSettings.EXPAND_ALL_CARD_GAP_RANGE,
+                        suffix = " dp",
+                        defaultValue = MultiSmallIslandSettings.DEFAULT_EXPAND_ALL_CARD_GAP_DP,
+                    ) { gapDp -> updateMultiSmall { it.copy(expandAllCardGapDp = gapDp) } }
+                }
+            }
+        }
+        item {
             Group(tr("islandSpacingGroup", "岛间距")) {
                 SwitchPreference(
                     title = tr("islandSpacingEnabled", "自定义大小岛间距"),
@@ -10645,6 +10688,40 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
                 }
             }
         }
+        item {
+            Group(tr("islandLandscapeShiftGroup", "横屏左移")) {
+                SwitchPreference(
+                    title = tr("islandLandscapeCollapsedShiftEnabled", "横屏时收起态左移"),
+                    summary = tr("islandLandscapeCollapsedShiftSummary", "横屏状态下将收起态超级岛移至状态栏左侧"),
+                    checked = landscapeShiftSettings.collapsedEnabled,
+                    onCheckedChange = { enabled -> updateLandscapeShift { it.copy(collapsedEnabled = enabled) } },
+                )
+                AnimatedVisibility(visible = landscapeShiftSettings.collapsedEnabled) {
+                    Column {
+                        SwitchPreference(
+                            title = tr("islandLandscapeCollapsedAnchorClock", "紧贴状态栏时钟右侧"),
+                            summary = tr("islandLandscapeCollapsedAnchorClockSummary", "自动跟随横屏状态栏时钟位置并紧挨其右侧排列；关闭后以屏幕左侧安全区为起点"),
+                            checked = landscapeShiftSettings.collapsedAnchorClock,
+                            onCheckedChange = { enabled -> updateLandscapeShift { it.copy(collapsedAnchorClock = enabled) } },
+                        )
+                        ParameterIntSlide(
+                            title = tr("islandLandscapeOffsetX", "水平位置偏移"),
+                            value = landscapeShiftSettings.collapsedOffsetXDp,
+                            range = LANDSCAPE_ISLAND_COLLAPSED_OFFSET_X_RANGE,
+                            suffix = " dp",
+                            defaultValue = LANDSCAPE_ISLAND_COLLAPSED_OFFSET_X_DEFAULT,
+                        ) { offset -> updateLandscapeShift { it.copy(collapsedOffsetXDp = offset) } }
+                        ParameterIntSlide(
+                            title = tr("islandLandscapeOffsetY", "垂直位置偏移"),
+                            value = landscapeShiftSettings.collapsedOffsetYDp,
+                            range = LANDSCAPE_ISLAND_COLLAPSED_OFFSET_Y_RANGE,
+                            suffix = " dp",
+                            defaultValue = LANDSCAPE_ISLAND_COLLAPSED_OFFSET_Y_DEFAULT,
+                        ) { offset -> updateLandscapeShift { it.copy(collapsedOffsetYDp = offset) } }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -10654,6 +10731,18 @@ private fun IslandExpandedPage(openPage: (PageId) -> Unit, back: () -> Unit) = A
     back,
     restartScopes = setOf(ScopeApplication.SYSTEM_UI),
 ) { p, scroll ->
+    val context = LocalContext.current
+    val service by HookApplication.service.collectAsStateWithLifecycle()
+    val landscapeShiftStore = remember(context) { LandscapeIslandShiftSettingsStore(context) }
+    var landscapeShiftSettings by remember { mutableStateOf(landscapeShiftStore.settings) }
+    fun updateLandscapeShift(transform: (LandscapeIslandShiftSettings) -> LandscapeIslandShiftSettings) {
+        landscapeShiftStore.update(service, transform)
+        landscapeShiftSettings = landscapeShiftStore.settings
+    }
+    LaunchedEffect(service) {
+        service?.let(landscapeShiftStore::syncRemote)
+        landscapeShiftSettings = landscapeShiftStore.settings
+    }
     val (s, update) = rememberNotificationIslandSettings()
     AppList(p, scroll, 28) {
         item {
@@ -10707,6 +10796,40 @@ private fun IslandExpandedPage(openPage: (PageId) -> Unit, back: () -> Unit) = A
                 )
             }
         }
+        item {
+            Group(tr("islandLandscapeShiftGroup", "横屏左移")) {
+                SwitchPreference(
+                    title = tr("islandLandscapeExpandedShiftEnabled", "横屏时展开态左移"),
+                    summary = tr("islandLandscapeExpandedShiftSummary", "横屏状态下将展开态超级岛卡片移至屏幕左侧"),
+                    checked = landscapeShiftSettings.expandedEnabled,
+                    onCheckedChange = { enabled -> updateLandscapeShift { it.copy(expandedEnabled = enabled) } },
+                )
+                AnimatedVisibility(visible = landscapeShiftSettings.expandedEnabled) {
+                    Column {
+                        SwitchPreference(
+                            title = tr("islandLandscapeExpandedAlignCollapsed", "对齐收起态左边缘"),
+                            summary = tr("islandLandscapeExpandedAlignCollapsedSummary", "开启后以横屏收起态左边缘为基准；关闭或收起态未左移时以屏幕左侧安全区为基准"),
+                            checked = landscapeShiftSettings.expandedAlignWithCollapsed,
+                            onCheckedChange = { enabled -> updateLandscapeShift { it.copy(expandedAlignWithCollapsed = enabled) } },
+                        )
+                        ParameterIntSlide(
+                            title = tr("islandLandscapeOffsetX", "水平位置偏移"),
+                            value = landscapeShiftSettings.expandedOffsetXDp,
+                            range = LANDSCAPE_ISLAND_EXPANDED_OFFSET_X_RANGE,
+                            suffix = " dp",
+                            defaultValue = LANDSCAPE_ISLAND_EXPANDED_OFFSET_X_DEFAULT,
+                        ) { offset -> updateLandscapeShift { it.copy(expandedOffsetXDp = offset) } }
+                        ParameterIntSlide(
+                            title = tr("islandLandscapeOffsetY", "垂直位置偏移"),
+                            value = landscapeShiftSettings.expandedOffsetYDp,
+                            range = LANDSCAPE_ISLAND_EXPANDED_OFFSET_Y_RANGE,
+                            suffix = " dp",
+                            defaultValue = LANDSCAPE_ISLAND_EXPANDED_OFFSET_Y_DEFAULT,
+                        ) { offset -> updateLandscapeShift { it.copy(expandedOffsetYDp = offset) } }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -10715,44 +10838,96 @@ private fun IslandExpandedBackgroundPage(back: () -> Unit) {
     val context = LocalContext.current
     val service by HookApplication.service.collectAsStateWithLifecycle()
     val store = remember(context) { ExpandedIslandGlassSettingsStore(context) }
+    val liquidStore = remember(context) { ExpandedIslandLiquidGlassSettingsStore(context) }
     var state by remember { mutableStateOf(store.settings) }
+    var liquidState by remember { mutableStateOf(liquidStore.settings) }
     val changed = LocalNotificationSettingsChanged.current
     val (s, update) = rememberNotificationIslandSettings()
-    LaunchedEffect(service) { service?.let { store.syncRemote(it); state = store.settings } }
+    DisposableEffect(liquidStore) {
+        val preferences = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key.startsWith(EXPANDED_ISLAND_LIQUID_GLASS_PREFIX)) {
+                liquidStore.reload()
+                liquidState = liquidStore.settings
+            }
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    LaunchedEffect(service) {
+        service?.let {
+            store.syncRemote(it)
+            state = store.settings
+            liquidStore.syncRemote(it)
+            liquidState = liquidStore.settings
+        }
+    }
     fun updateGlass(transform: (ExpandedIslandGlassSettings) -> ExpandedIslandGlassSettings) {
         store.update(service, transform)
         state = store.settings
         changed()
     }
+    fun updateLiquid(transform: (ExpandedIslandLiquidGlassSettings) -> ExpandedIslandLiquidGlassSettings) {
+        val before = liquidStore.settings
+        liquidStore.update(service, transform)
+        liquidState = liquidStore.settings
+        if (before != liquidState) changed()
+    }
     AppPage(tr("超级岛展开态背景参数", "超级岛展开态背景参数"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI)) { p, scroll ->
         AppList(p, scroll, 28) {
             item {
-                Group(tr("柔光玻璃", "柔光玻璃")) {
-                    SwitchPreference(
-                        title = tr("使用全局柔光玻璃参数", "使用全局柔光玻璃参数"),
-                        checked = state.useGlobal,
-                        onCheckedChange = { value -> updateGlass { it.copy(useGlobal = value) } },
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
+                    OverlayDropdownPreference(
+                        title = tr("expandedIslandBackgroundMaterial", "超级岛展开态背景材质"),
+                        items = listOf(
+                            tr("followSystem", "跟随系统"),
+                            tr("expandedIslandMaterialLiquidGlass", "液态玻璃"),
+                        ),
+                        selectedIndex = if (liquidState.materialMode == ExpandedIslandMaterialMode.LIQUID_GLASS) 1 else 0,
+                        onSelectedIndexChange = { index ->
+                            val mode = if (index == 1) {
+                                ExpandedIslandMaterialMode.LIQUID_GLASS
+                            } else {
+                                ExpandedIslandMaterialMode.FOLLOW_SYSTEM
+                            }
+                            updateLiquid { it.copy(materialMode = mode) }
+                        },
                     )
-                    AnimatedVisibility(
-                        visible = !state.useGlobal,
-                        enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
-                        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
-                    ) {
-                        SoftGlassMaterialSliders(state.glass, includeBackdrop = false) { transform ->
-                            updateGlass { it.copy(glass = transform(it.glass)) }
+                }
+            }
+            if (liquidState.materialMode == ExpandedIslandMaterialMode.FOLLOW_SYSTEM) {
+                item {
+                    Group(tr("柔光玻璃", "柔光玻璃")) {
+                        SwitchPreference(
+                            title = tr("使用全局柔光玻璃参数", "使用全局柔光玻璃参数"),
+                            checked = state.useGlobal,
+                            onCheckedChange = { value -> updateGlass { it.copy(useGlobal = value) } },
+                        )
+                        AnimatedVisibility(
+                            visible = !state.useGlobal,
+                            enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
+                            exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
+                        ) {
+                            SoftGlassMaterialSliders(state.glass, includeBackdrop = false) { transform ->
+                                updateGlass { it.copy(glass = transform(it.glass)) }
+                            }
                         }
                     }
                 }
-            }
-            item {
-                Group(tr("islandExpandedBackgroundGroup", "背景")) {
-                    ParameterIntSlide(
-                        tr("背景不透明度", "背景不透明度"),
-                        s.expandedIslandBackgroundOpacity,
-                        0..100,
-                        "%",
-                        defaultValue = 97,
-                    ) { value -> update { it.copy(expandedIslandBackgroundOpacity = value) } }
+                item {
+                    Group(tr("islandExpandedBackgroundGroup", "背景")) {
+                        ParameterIntSlide(
+                            tr("背景不透明度", "背景不透明度"),
+                            s.expandedIslandBackgroundOpacity,
+                            0..100,
+                            "%",
+                            defaultValue = 97,
+                        ) { value -> update { it.copy(expandedIslandBackgroundOpacity = value) } }
+                    }
+                }
+            } else {
+                item {
+                    ExpandedIslandLiquidGlassControls(liquidState, ::updateLiquid)
                 }
             }
         }

@@ -29,7 +29,33 @@ internal class SystemUiHooks(
     private val logTag: String,
 ) {
     private val islandSimulationGlowBridgeClasses = mutableSetOf<Class<*>>()
+    private val multiSmallIslandHook = MultiSmallIslandHook(module, hookDeoptimized, logTag)
+    private val landscapeIslandShiftHook = LandscapeIslandShiftHook(module, logTag)
     private val powerMenuHooks = PowerMenuHooks(module, hookDeoptimized, logTag)
+
+    fun installMultiSmallIslandClockHook(classLoader: ClassLoader, preferences: SharedPreferences) {
+        if (ModuleSafetyRuntime.allows(SafetySection.ISLAND) && MultiSmallIslandSettings.isEnabled(preferences)) {
+            multiSmallIslandHook.installClock(classLoader)
+        }
+    }
+
+    fun installMultiSmallIslandHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
+        if (ModuleSafetyRuntime.allows(SafetySection.ISLAND) && MultiSmallIslandSettings.isAnyEnabled(preferences)) {
+            multiSmallIslandHook.install(classLoader, preferences)
+        }
+    }
+
+    fun installLandscapeIslandShiftClockHook(classLoader: ClassLoader, preferences: SharedPreferences) {
+        if (ModuleSafetyRuntime.allows(SafetySection.ISLAND) && isLandscapeIslandShiftAnyEnabled(preferences)) {
+            landscapeIslandShiftHook.installClock(classLoader)
+        }
+    }
+
+    fun installLandscapeIslandShiftHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
+        if (ModuleSafetyRuntime.allows(SafetySection.ISLAND) && isLandscapeIslandShiftAnyEnabled(preferences)) {
+            landscapeIslandShiftHook.install(classLoader, preferences)
+        }
+    }
 
     fun installPowerMenuHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
         powerMenuHooks.install(classLoader, preferences)

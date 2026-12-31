@@ -1393,6 +1393,8 @@ class HyperSystemUiModule : XposedModule() {
                     statusBarHooks.installImportedIconHooks(preferences)
                     if (param.packageName == SYSTEM_UI) {
                         statusBarHooks.installAdjustmentHooks(param.defaultClassLoader, preferences)
+                        systemUiHooks.installMultiSmallIslandClockHook(param.defaultClassLoader, preferences)
+                        systemUiHooks.installLandscapeIslandShiftClockHook(param.defaultClassLoader, preferences)
                     }
                     islandSmoothingHook.install(param.defaultClassLoader, preferences)
                     if (param.packageName == SYSTEM_UI) {
@@ -3697,6 +3699,8 @@ class HyperSystemUiModule : XposedModule() {
         installMediaSourceIconHooks(classLoader, preferences)
         systemUiHooks.installDynamicIslandMiniBarHook(classLoader, preferences)
         systemUiHooks.installDynamicIslandAppearanceHooks(classLoader, preferences)
+        systemUiHooks.installMultiSmallIslandHooks(classLoader, preferences)
+        systemUiHooks.installLandscapeIslandShiftHooks(classLoader, preferences)
         os4100ScreenRecorderIslandHook.installPluginHooks(classLoader, preferences)
         if (!focusIslandWhitelistPluginHooksInstalled) {
             focusIslandWhitelistPluginHooksInstalled =
@@ -4554,6 +4558,14 @@ class HyperSystemUiModule : XposedModule() {
                     val view = chain.getArg(0) as? View
                     if (view?.javaClass?.name != "miui.systemui.dynamicisland.window.DynamicIslandWindowView" ||
                         !preferences.getBoolean(KEY_EXPANDED_ISLAND_BACKGROUND_ENABLED, false)) return@intercept chain.proceed()
+                    if (expandedIslandLiquidGlassHook.isActive(preferences)) {
+                        expandedIslandMaterialApplying.set(true)
+                        try {
+                            return@intercept chain.proceed(arrayOf(view, chain.getArg(1), 0, 0))
+                        } finally {
+                            expandedIslandMaterialApplying.remove()
+                        }
+                    }
                     val glass = resolveExpandedIslandGlass(preferences)
                     expandedIslandMaterialApplying.set(true)
                     try {
@@ -4575,35 +4587,72 @@ class HyperSystemUiModule : XposedModule() {
             val baseClass = classLoader.loadClass(DYNAMIC_ISLAND_BASE_CONTENT_CLASS)
             val method = baseClass.getDeclaredMethod("updateBackgroundBg", View::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
             val tokenField = baseClass.getDeclaredField("EXPANDED_GLASS_TOKEN").apply { isAccessible = true }
-            hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE).setId("dynamic-island-expanded-native-material").intercept { chain ->
-                val view = chain.getArg(0) as? View
-                if (view != null) expandedIslandGlassSurfaces.add(view)
-                val result = chain.proceed()
-                applyExpandedIslandNativeMaterial(view, tokenField.get(null), preferences, classLoader)
-                applyExpandedIslandGradient(view, preferences)
-                // The window owns the glass samples (50/500 in this plugin). Re-run its
-                // native update so edits and disabling take effect on the next expansion.
+            fun refreshWindowBlur(surface: View?) {
                 runCatching {
-                    val window = generateSequence(view) { it.parent as? View }.firstOrNull {
+                    val window = generateSequence(surface) { it.parent as? View }.firstOrNull {
                         it.javaClass.name == "miui.systemui.dynamicisland.window.DynamicIslandWindowView"
                     } ?: return@runCatching
                     val opened = classLoader.loadClass(MI_BLUR_COMPAT_CLASS)
                         .getMethod("getBackgroundMaterialOpened", Context::class.java).invoke(null, window.context)
                     window.javaClass.getMethod("updateWindowBlur", Boolean::class.javaPrimitiveType).invoke(window, opened)
                 }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Could not refresh expanded-island glass samples", it) }
+            }
+            hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE).setId("dynamic-island-expanded-native-material").intercept { chain ->
+                val view = chain.getArg(0) as? View
+                val isPromoted = (chain.getArg(1) as? Boolean) == true
+                if (view != null) {
+                    expandedIslandGlassSurfaces.add(view)
+                    synchronized(expandedIslandSurfaceOwners) {
+                        expandedIslandSurfaceOwners[view] = java.lang.ref.WeakReference(chain.thisObject) to isPromoted
+                    }
+                }
+                val result = chain.proceed()
+                val liquidActive = expandedIslandLiquidGlassHook.applyToView(view, preferences)
+                if (!liquidActive) {
+                    applyExpandedIslandNativeMaterial(view, tokenField.get(null), preferences, classLoader)
+                }
+                applyExpandedIslandGradient(view, preferences)
+                // The window owns the glass samples (50/500 in this plugin). Re-run its
+                // native update so edits and disabling take effect on the next expansion.
+                refreshWindowBlur(view)
                 result
             }
             if (!expandedIslandGradientListenerInstalled) {
                 expandedIslandGradientListenerInstalled = true
                 val listener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
-                    if (key == null || key.startsWith(EXPANDED_ISLAND_GRADIENT_PREFIX)) {
+                    val isGradientKey = key == null || key.startsWith(EXPANDED_ISLAND_GRADIENT_PREFIX)
+                    val isLiquidKey = key == null ||
+                        key.startsWith(EXPANDED_ISLAND_LIQUID_GLASS_PREFIX) ||
+                        key == KEY_EXPANDED_ISLAND_BACKGROUND_ENABLED
+                    if (isGradientKey || isLiquidKey) {
                         softGlassRefreshHandler.post {
                             val targets = synchronized(expandedIslandGlassSurfaces) {
                                 expandedIslandGlassSurfaces.toList()
                             }
-                            targets.forEach { surface ->
-                                if (surface.isAttachedToWindow) {
-                                    applyExpandedIslandGradient(surface, prefs)
+                            if (isLiquidKey) {
+                                expandedIslandLiquidGlassHook.onPreferencesChanged(prefs, targets) { surface ->
+                                    val ownerEntry = synchronized(expandedIslandSurfaceOwners) {
+                                        expandedIslandSurfaceOwners[surface]
+                                    }
+                                    val owner = ownerEntry?.first?.get()
+                                    if (owner != null) {
+                                        runCatching { method.invoke(owner, surface, ownerEntry.second) }
+                                    } else {
+                                        applyExpandedIslandNativeMaterial(surface, tokenField.get(null), prefs, classLoader)
+                                        applyExpandedIslandGradient(surface, prefs)
+                                    }
+                                }
+                                targets.forEach { surface ->
+                                    if (surface.isAttachedToWindow) {
+                                        applyExpandedIslandGradient(surface, prefs)
+                                        refreshWindowBlur(surface)
+                                    }
+                                }
+                            } else if (isGradientKey) {
+                                targets.forEach { surface ->
+                                    if (surface.isAttachedToWindow) {
+                                        applyExpandedIslandGradient(surface, prefs)
+                                    }
                                 }
                             }
                         }
@@ -4612,6 +4661,7 @@ class HyperSystemUiModule : XposedModule() {
                 expandedIslandGradientPrefsListener = listener
                 preferences.registerOnSharedPreferenceChangeListener(listener)
             }
+            expandedIslandLiquidGlassHook.installTransitionHook(classLoader, preferences)
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed 18.3 expanded-island material hook")
         }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install 18.3 expanded-island material hook", it) }
     }
@@ -4638,6 +4688,8 @@ class HyperSystemUiModule : XposedModule() {
     }
 
     private val expandedIslandMaterialApplying = ThreadLocal<Boolean>()
+    private val expandedIslandLiquidGlassHook by lazy { ExpandedIslandLiquidGlassHook(this, TAG) }
+    private val expandedIslandSurfaceOwners = WeakHashMap<View, Pair<java.lang.ref.WeakReference<Any>, Boolean>>()
     private val expandedIslandGlassSurfaces = Collections.synchronizedSet(
         Collections.newSetFromMap(WeakHashMap<View, Boolean>()),
     )

@@ -125,7 +125,7 @@ object ModulePresetCodec {
                 completeControlCenterTopContentPreset(values)
                 completeControlCenterTopButtonsPlacementPreset(values)
                 completeControlCenterTopButtonsGeometryPreset(values)
-                MultiSmallIslandSettings.removeFromPreset(values)
+                MultiSmallIslandSettings.completePreset(values)
                 PowerMenuSettings.completePreset(values)
                 completeCapsuleNotificationPreset(values)
                 completeLockscreenCapsuleBehaviorPreset(values)
@@ -193,6 +193,8 @@ object ModulePresetCodec {
                 completeDynamicWallpaperPortPreset(values)
                 completeVideoDepthPreset(values)
                 completeExpandedIslandGradientPreset(values)
+                completeExpandedIslandLiquidGlassPreset(values)
+                completeLandscapeIslandShiftPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
@@ -299,7 +301,7 @@ object ModulePresetCodec {
                 completeControlCenterTopContentPreset(values)
                 completeControlCenterTopButtonsPlacementPreset(values)
                 completeControlCenterTopButtonsGeometryPreset(values)
-                MultiSmallIslandSettings.removeFromPreset(values)
+                MultiSmallIslandSettings.completePreset(values)
                 PowerMenuSettings.completePreset(values)
                 completeCapsuleNotificationPreset(values)
                 completeLockscreenCapsuleBehaviorPreset(values)
@@ -352,6 +354,8 @@ object ModulePresetCodec {
                 completeDynamicWallpaperPortPreset(values)
                 completeVideoDepthPreset(values)
                 completeExpandedIslandGradientPreset(values)
+                completeExpandedIslandLiquidGlassPreset(values)
+                completeLandscapeIslandShiftPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
@@ -464,7 +468,7 @@ object ModulePresetCodec {
                 completeControlCenterTopContentPreset(values)
                 completeControlCenterTopButtonsPlacementPreset(values)
                 completeControlCenterTopButtonsGeometryPreset(values)
-                MultiSmallIslandSettings.removeFromPreset(values)
+                MultiSmallIslandSettings.completePreset(values)
                 PowerMenuSettings.completePreset(values)
                 completeCapsuleNotificationPreset(values)
                 completeLockscreenCapsuleBehaviorPreset(values)
@@ -517,6 +521,8 @@ object ModulePresetCodec {
                 completeDynamicWallpaperPortPreset(values)
                 completeVideoDepthPreset(values)
                 completeExpandedIslandGradientPreset(values)
+                completeExpandedIslandLiquidGlassPreset(values)
+                completeLandscapeIslandShiftPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false

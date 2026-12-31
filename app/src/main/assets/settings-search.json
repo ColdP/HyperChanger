@@ -958,6 +958,31 @@
       "islandSpacingOffset",
       "大小岛间距调整",
       true
+    ],
+    [
+      "islandLandscapeShiftGroup",
+      "横屏左移",
+      false
+    ],
+    [
+      "islandLandscapeCollapsedShiftEnabled",
+      "横屏时收起态左移",
+      true
+    ],
+    [
+      "islandLandscapeCollapsedAnchorClock",
+      "紧贴状态栏时钟右侧",
+      true
+    ],
+    [
+      "islandLandscapeOffsetX",
+      "水平位置偏移",
+      true
+    ],
+    [
+      "islandLandscapeOffsetY",
+      "垂直位置偏移",
+      true
     ]
   ],
   "ISLAND_EXPANDED": [
@@ -1004,6 +1029,31 @@
     [
       "关闭媒体超级岛底部的氛围光感",
       "关闭媒体超级岛底部的氛围光感",
+      true
+    ],
+    [
+      "islandLandscapeShiftGroup",
+      "横屏左移",
+      false
+    ],
+    [
+      "islandLandscapeExpandedShiftEnabled",
+      "横屏时展开态左移",
+      true
+    ],
+    [
+      "islandLandscapeExpandedAlignCollapsed",
+      "对齐收起态左边缘",
+      true
+    ],
+    [
+      "islandLandscapeOffsetX",
+      "水平位置偏移",
+      true
+    ],
+    [
+      "islandLandscapeOffsetY",
+      "垂直位置偏移",
       true
     ]
   ],
@@ -1068,6 +1118,41 @@
     [
       "超级岛展开态背景参数",
       "超级岛展开态背景参数",
+      false
+    ],
+    [
+      "expandedIslandBackgroundMaterial",
+      "超级岛展开态背景材质",
+      false
+    ],
+    [
+      "expandedIslandMaterialLiquidGlass",
+      "液态玻璃",
+      false
+    ],
+    [
+      "expandedIslandLgSamplingResolution",
+      "采样分辨率",
+      false
+    ],
+    [
+      "expandedIslandLgSamplingRate",
+      "采样率",
+      false
+    ],
+    [
+      "expandedIslandLgRefractionStrength",
+      "折射强度",
+      false
+    ],
+    [
+      "expandedIslandLgRefractionThickness",
+      "折射厚度",
+      false
+    ],
+    [
+      "expandedIslandLgDispersionStrength",
+      "色散强度",
       false
     ],
     [
