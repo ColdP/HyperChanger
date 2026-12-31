@@ -109,11 +109,15 @@ final class LyricSource {
                 Xp.log("[MCPre] Spotify page for \"" + title + "\": "
                         + (page == null ? "unavailable" : "album=" + album + " " + durationMs + "ms"));
             }
-            boolean extended = LockLyrics.sSearchMode == LockLyrics.SEARCH_EXTENDED;
+            boolean hybrid = LockLyrics.sSearchMode == LockLyrics.SEARCH_HYBRID;
+            boolean extended = LockLyrics.sSearchMode != LockLyrics.SEARCH_ORIGINAL && !hybrid;
             NcmLyrics.Query q = NcmLyrics.build(title, artist, album, durationMs);
-            if (q != null) online(pkg, q, r, extended);
+            if (q != null) {
+                online(pkg, q, r, extended);
+                if (hybrid && r.lines.isEmpty()) online(pkg, q, r, true);
+            }
             boolean instrumental = sanitizeResult(r);
-            if (!extended && r.lines.isEmpty() && q != null && !instrumental) {
+            if (r.lines.isEmpty() && q != null && !instrumental) {
                 web(pkg, q, r);
                 instrumental = sanitizeResult(r);
             }
@@ -124,7 +128,7 @@ final class LyricSource {
             r.why = "queue lyric lookup failed";
             Xp.w("[MCLyric] queue lyric lookup failed: " + t);
         }
-        cb.onLines(r.lines, r.why, r.source);
+                    cb.onLines(SimpChinese.convertLines(r.lines), r.why, r.source);
     }
 
     private static String spotifyTrackId(String id) {
@@ -850,7 +854,8 @@ final class LyricSource {
         // this one, and believing it is what cost five songs their lyrics. See infoFor().
         final String info = infoFor(c);
         final String dir = dirFor(c);
-        final boolean extended = LockLyrics.sSearchMode == LockLyrics.SEARCH_EXTENDED;
+        final boolean extended = LockLyrics.sSearchMode != LockLyrics.SEARCH_ORIGINAL;
+        final boolean hybrid = LockLyrics.sSearchMode == LockLyrics.SEARCH_HYBRID;
         // An id is only worth having when there is a directory it belongs to; without one it
         // cannot be looked up anywhere, and pretending otherwise is how a lookup lands in the
         // wrong platform's id space.
@@ -920,6 +925,13 @@ final class LyricSource {
                     // A catalogue that places the song and answers that it is instrumental has
                     // answered: the song has no words, and the next catalogue is not asked for some.
                     boolean instrumental = sanitizeResult(r);
+                    if (hybrid && r.lines.isEmpty() && q != null && !instrumental && !superseded(gen)) {
+                        // Hybrid race already ran original relaxed matching in parallel with the
+                        // word-first route (8s budget); only the remaining web catalogues are
+                        // left to ask sequentially so we never pay a second serial by-name lookup.
+                        web(pkg, q, r);
+                        instrumental = sanitizeResult(r);
+                    }
                     Xp.log("[MCLyric] " + pkg + " -> " + r.why);
                     onMainCurrent(gen, cb, r.lines, r.why, r.source);
                     // The other two catalogues, in order, and only for a song the first three could
@@ -1132,7 +1144,7 @@ final class LyricSource {
         }
         boolean[] finished = new boolean[lenders.size()];
         int next = 0;
-        long deadline = android.os.SystemClock.uptimeMillis() + (LockLyrics.sSearchMode == LockLyrics.SEARCH_EXTENDED ? RACE_BUDGET_MS : 8000L);
+        long deadline = android.os.SystemClock.uptimeMillis() + (LockLyrics.sSearchMode != LockLyrics.SEARCH_ORIGINAL ? RACE_BUDGET_MS : 8000L);
         while (next < lenders.size() && (want[0] || want[1])) {
             if (finished[next]) {
                 if (superseded(gen)) return;
@@ -1273,6 +1285,8 @@ final class LyricSource {
         final Rows db = new Rows();
         final Rows ncm = new Rows();
         final Rows hub = new Rows();
+        final Rows orig = new Rows();
+        final boolean hybridMode = extended && LockLyrics.sSearchMode == LockLyrics.SEARCH_HYBRID;
         // Tags rather than the rows themselves: a row says nothing about which route produced it
         // once that route has come up empty, and "which one just finished" is the whole question.
         final BlockingQueue<Integer> done = new LinkedBlockingQueue<>();
@@ -1321,8 +1335,22 @@ final class LyricSource {
                 }
             }, "MCLyricNcm").start();
         }
+        if (hybridMode) {
+            pending++;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        onlineOriginal(pkg, q, orig);
+                    } finally {
+                        done.offer(4);
+                    }
+                }
+            }, "MCLyricOrig").start();
+        }
         boolean haveNcm = false;
-        long deadline = android.os.SystemClock.uptimeMillis() + (extended ? RACE_BUDGET_MS : 8000L);
+        long deadline = android.os.SystemClock.uptimeMillis()
+                + (extended && !hybridMode ? RACE_BUDGET_MS : 8000L);
         while (pending > 0) {
             long left = deadline - android.os.SystemClock.uptimeMillis();
             if (left <= 0) {
@@ -1351,6 +1379,13 @@ final class LyricSource {
                 out.lines = hub.lines;
                 out.why = join(out.why, hub.why);
                 out.source = hub.source;
+                return;
+            }
+            if (tag == 4 && !orig.lines.isEmpty()) {
+                synchronized (progressGuard) { cancelled.set(true); }
+                out.lines = orig.lines;
+                out.why = join(out.why, orig.why);
+                out.source = orig.source;
                 return;
             }
             if (tag == 2 && !ncm.lines.isEmpty()) {
@@ -1737,20 +1772,22 @@ final class LyricSource {
     private static void onMainCurrent(final int gen, final Callback cb,
                                       final List<LyricLine> lines, final String why,
                                       final int source) {
+        final List<LyricLine> shownLines = SimpChinese.convertLines(lines);
         Main.main().post(new Runnable() {
             @Override
             public void run() {
-                if (!superseded(gen)) cb.onLines(lines, why, source);
+                if (!superseded(gen)) cb.onLines(shownLines, why, source);
             }
         });
     }
 
     private static void onMain(final Callback cb, final List<LyricLine> lines,
                                final String why, final int source) {
+        final List<LyricLine> shownLines = SimpChinese.convertLines(lines);
         Main.main().post(new Runnable() {
             @Override
             public void run() {
-                cb.onLines(lines, why, source);
+                cb.onLines(shownLines, why, source);
             }
         });
     }

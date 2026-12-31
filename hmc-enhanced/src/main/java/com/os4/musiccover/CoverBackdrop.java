@@ -57,6 +57,11 @@ final class CoverBackdrop {
         if (!force && previous != 0L && ((previous & 1L) != 0L) == next) return;
         long sequence = Math.max((previous >>> 1) + 1L, SystemClock.uptimeMillis());
         decision = sequence << 1 | (next ? 1L : 0L);
+        Xp.log(Main.TAG + "HMCBACKDROP sync hidden=" + next + " force=" + force
+                + " seq=" + sequence + " coverMode=" + Main.coverModeOn()
+                + " lyrics=" + LockLyrics.hasLyrics()
+                + " nav=" + AmapNav.mapOverlayActive()
+                + " at=" + SystemClock.uptimeMillis());
         Intent out = CoverPush.wallpaperIntent("backdrop");
         putState(out);
         if (Main.sAppCtx != null) ProbeGuard.send(Main.sAppCtx, out);

@@ -52,6 +52,8 @@ object ModuleBridge {
         val coverStyle: Int = 0,
         val hidePlayerBackground: Boolean = false,
         val lockCover: Boolean = true,
+        /** Auto-open the music cover on a fresh lock while music plays; off = normal lock screen. */
+        val autoOpenCover: Boolean = true,
         /** Something can show lyrics: the big cover, the Flip's outer screen or a rear extension. */
         val lyricsUsed: Boolean = true,
         val coverOnTap: Boolean = false,
@@ -512,6 +514,9 @@ object ModuleBridge {
 
     fun setLockCover(context: Context, on: Boolean) =
         send(context, "lockcover") { putExtra("on", on) }
+
+    fun setAutoOpenCover(context: Context, on: Boolean) =
+        send(context, "autoopen") { putExtra("on", on) }
 
     fun setCoverOnTap(context: Context, on: Boolean) =
         send(context, "coverontap") { putExtra("on", on) }
@@ -1073,6 +1078,7 @@ object ModuleBridge {
             coverStyle = b.getInt("coverstyle", 0),
             hidePlayerBackground = b.getBoolean("hideplayerbackground", false),
             lockCover = b.getBoolean("lockcover", true),
+            autoOpenCover = b.getBoolean("autoopen", true),
             lyricsUsed = b.getBoolean("lyricsused", true),
             coverOnTap = b.getBoolean("coverontap", false),
             splitLyrics = b.getBoolean("splitlyrics", false),

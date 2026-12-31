@@ -115,14 +115,14 @@ final class LyricMatch {
 
         /** Two or more credited names: "A / B" gets a second, album-keyed search. */
         boolean multiCredit() {
-            if (LockLyrics.sSearchMode != LockLyrics.SEARCH_EXTENDED) return original.multiCredit();
+            if (LockLyrics.sSearchMode == LockLyrics.SEARCH_ORIGINAL) return original.multiCredit();
             return credits >= 2;
         }
     }
 
     /** The highest scorer, passing or not; null candidate for an empty list. */
     static Pick best(List<Candidate> candidates, Wanted w) {
-        if (LockLyrics.sSearchMode != LockLyrics.SEARCH_EXTENDED) {
+        if (LockLyrics.sSearchMode == LockLyrics.SEARCH_ORIGINAL) {
             List<OriginalLyricMatch.Candidate> originals = new ArrayList<>();
             for (Candidate c : candidates) originals.add(originalCandidate(c));
             OriginalLyricMatch.Pick pick = OriginalLyricMatch.best(originals, w.original);
@@ -148,9 +148,17 @@ final class LyricMatch {
     }
 
     static int score(Candidate c, Wanted w) {
-        if (LockLyrics.sSearchMode != LockLyrics.SEARCH_EXTENDED) {
+        if (LockLyrics.sSearchMode == LockLyrics.SEARCH_ORIGINAL) {
             return OriginalLyricMatch.score(originalCandidate(c), w.original);
         }
+        if (LockLyrics.sSearchMode == LockLyrics.SEARCH_HYBRID) {
+            return Math.max(scoreExtended(c, w),
+                    OriginalLyricMatch.score(originalCandidate(c), w.original));
+        }
+        return scoreExtended(c, w);
+    }
+
+    private static int scoreExtended(Candidate c, Wanted w) {
         String t = clean(c.title);
         if (w.title.isEmpty() || !w.title.equals(t)
                 || !hasCommonArtist(w.artists, cleanedArtists(c.artist))) return 0;

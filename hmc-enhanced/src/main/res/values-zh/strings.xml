@@ -379,9 +379,11 @@
     <string name="lyrics_export_summary">把锁屏正在显示的歌词保存为 .lrc 文件</string>
     <string name="lyrics_export_none">当前没有显示歌词</string>
     <string name="lyrics_search_original">原版</string>
-    <string name="lyrics_search_extended">扩展</string>
+    <string name="lyrics_search_extended">拓展</string>
     <string name="lyrics_search_original_summary">使用原有歌词来源优先级与解析方式。</string>
-    <string name="lyrics_search_extended_summary">使用扩展来源搜索与增强解析，可在下方设置歌词来源。</string>
+    <string name="lyrics_search_extended_summary">使用拓展来源搜索与增强解析，可在下方设置歌词来源。</string>
+    <string name="lyrics_search_hybrid">综合</string>
+    <string name="lyrics_search_hybrid_summary">融合原版与拓展匹配、6 个歌词源并发搜索与繁体自动转简体，找不到逐字时自动用逐行歌词兜底。</string>
     <string name="lyrics_display_section">显示</string>
     <string name="lyrics_behavior_section">行为</string>
     <string name="lyrics_tab_sources">来源</string>
@@ -476,6 +478,8 @@
     <string name="cover_hide_player_background_summary">背景模糊会消失，露出原本的壁纸。\nHyperCanvas 会被锁定并停用以避免冲突；若之前已启用，系统界面会自动重启。</string>
     <string name="lock_cover">锁屏大封面</string>
     <string name="lock_cover_summary">播放音乐时，大封面会铺满锁屏。\n关闭后保留你的壁纸，只显示播放器或锁屏胶囊。\n歌词显示在模糊背景上，也会一起关闭。</string>
+    <string name="cover_auto_open">自动打开音乐锁屏</string>
+    <string name="cover_auto_open_summary">播放音乐时锁屏自动进入音乐锁屏；关闭后默认停留在普通锁屏，仍可点按媒体卡片进入。手动退出仅对当前亮屏有效，重新锁屏会再次自动进入。导航锁屏不受影响。</string>
     <string name="lyrics_online_needs_trans">请先在“显示”页打开“显示翻译”</string>
     <string name="lyrics_need_cover">歌词已暂停，在“锁屏封面”里打开“锁屏大封面”即可恢复</string>
     <string name="cover_on_tap">点按显示封面</string>

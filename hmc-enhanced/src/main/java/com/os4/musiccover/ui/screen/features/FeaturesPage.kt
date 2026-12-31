@@ -780,6 +780,16 @@ private fun CoverGroup(
                     ModuleBridge.setLockCover(context, it)
                 },
             )
+            SwitchPreference(
+                title = stringResource(R.string.cover_auto_open),
+                summary = stringResource(R.string.cover_auto_open_summary),
+                checked = module.autoOpenCover,
+                enabled = enabled,
+                onCheckedChange = {
+                    onChange(module.copy(autoOpenCover = it))
+                    ModuleBridge.setAutoOpenCover(context, it)
+                },
+            )
             GlassDropdownPreference(backdrop = LocalPopupBackdrop.current,
                 title = stringResource(R.string.cover_style),
                 items = listOf(stringResource(R.string.cover_style_full),
@@ -1422,11 +1432,15 @@ private fun LyricSearchControls(
             LyricSourceStatus(module)
             GlassDropdownPreference(backdrop = LocalPopupBackdrop.current,
                 title = stringResource(R.string.lyrics_search_mode),
-                summary = stringResource(if (module.lyricsSearchMode == 1)
-                    R.string.lyrics_search_extended_summary else R.string.lyrics_search_original_summary),
+                summary = stringResource(when (module.lyricsSearchMode) {
+                    1 -> R.string.lyrics_search_extended_summary
+                    2 -> R.string.lyrics_search_hybrid_summary
+                    else -> R.string.lyrics_search_original_summary
+                }),
                 items = listOf(stringResource(R.string.lyrics_search_original),
-                    stringResource(R.string.lyrics_search_extended)),
-                selectedIndex = module.lyricsSearchMode.coerceIn(0, 1),
+                    stringResource(R.string.lyrics_search_extended),
+                    stringResource(R.string.lyrics_search_hybrid)),
+                selectedIndex = module.lyricsSearchMode.coerceIn(0, 2),
                 enabled = enabled,
                 onSelectedIndexChange = {
                     onChange(module.copy(lyricsSearchMode = it))
@@ -1435,7 +1449,7 @@ private fun LyricSearchControls(
             )
             LyricExportPreference(enabled)
         }
-        if (module.lyricsSearchMode == 1) {
+        if (module.lyricsSearchMode == 1 || module.lyricsSearchMode == 2) {
             SmallTitle(text = stringResource(R.string.extras_lyric_providers))
             GlassPanel(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
             SwitchPreference(

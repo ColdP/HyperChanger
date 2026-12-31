@@ -136,11 +136,11 @@ final class LockLyrics {
     static volatile boolean sProviderBiniLyrics = true;
     static volatile boolean sProviderVariants = true;
     static volatile boolean sOfflineCache = true;
-    static final int SEARCH_ORIGINAL = 0, SEARCH_EXTENDED = 1;
+    static final int SEARCH_ORIGINAL = 0, SEARCH_EXTENDED = 1, SEARCH_HYBRID = 2;
     static volatile int sSearchMode = SEARCH_ORIGINAL;
 
     static boolean setSearchMode(int mode) {
-        int next = mode == SEARCH_EXTENDED ? SEARCH_EXTENDED : SEARCH_ORIGINAL;
+        int next = (mode == SEARCH_EXTENDED || mode == SEARCH_HYBRID) ? mode : SEARCH_ORIGINAL;
         if (sSearchMode == next) return false;
         sSearchMode = next;
         return true;

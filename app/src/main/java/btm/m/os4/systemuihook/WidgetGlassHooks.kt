@@ -2,7 +2,11 @@
 package btm.m.os4.systemuihook
 
 import android.content.SharedPreferences
+import android.graphics.Color
 import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.widget.ImageView
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import io.github.libxposed.api.XposedInterface.HookBuilder
 import io.github.libxposed.api.XposedModule
@@ -30,6 +34,17 @@ internal class WidgetGlassHooks(
     @Volatile private var settings = WidgetGlassSettings()
     @Volatile private var androidGlass = false
     private var listener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    @Volatile private var prefsRef: SharedPreferences? = null
+    @Volatile private var samplerUpdate: java.lang.reflect.Method? = null
+    @Volatile private var glassTagId = 0
+    private val hostGuards = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, ViewTreeObserver.OnPreDrawListener>())
+    private val hookedBlurClasses = java.util.Collections.synchronizedSet(mutableSetOf<Class<*>>())
+    private val targetCache = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, String?>())
+    private val kickedHosts = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, Boolean>())
+    private val lastKickMs = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, Long>())
+    private val backdropLogged = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val kickTimes = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, Long>())
+    private val kickCounts = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, Int>())
 
     fun install(loader: ClassLoader, preferences: SharedPreferences) {
         if (installed || !ModuleSafetyRuntime.allows(SafetySection.GLASS)) return
@@ -47,6 +62,7 @@ internal class WidgetGlassHooks(
         if (widgetTypes.isEmpty()) return
         installed = true
         settings = initial
+        prefsRef = preferences
         global = SoftGlassRuntimeSettings(preferences)
         listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key.startsWith(ASSISTANT_WIDGET_GLASS_PREFIX)) settings = readWidgetGlassSettings(preferences)
@@ -54,6 +70,7 @@ internal class WidgetGlassHooks(
         }.also(preferences::registerOnSharedPreferenceChangeListener)
         installMamlWriter(loader)
         installWidgetSampling(loader)
+        installBackdropCleaner(loader)
         runCatching {
             hookDeoptimized(View::class.java.getMethod("setMiGlass", FloatArray::class.java))
                 .setExceptionMode(ExceptionMode.PROTECTIVE).setId("widget-glass:assistant:recipe").intercept { chain ->
@@ -100,7 +117,7 @@ internal class WidgetGlassHooks(
             var registeredTag = runCatching {
                 loader.loadClass("com.miui.personalassistant.R\$id").getField(tagName).getInt(null)
             }.getOrDefault(0)
-            val helper = listOf("n", "o", "l").firstNotNullOfOrNull { name ->
+            val helper = listOf("p", "q", "o", "n", "m", "l").firstNotNullOfOrNull { name ->
                 runCatching {
                     val type = loader.loadClass("com.miui.personalassistant.homepage.utils.$name")
                     val token = type.getDeclaredMethod("c")
@@ -110,6 +127,7 @@ internal class WidgetGlassHooks(
                     update
                 }.getOrNull()
             } ?: error("Widget GlassEffectUtil sampler signature not found")
+            samplerUpdate = helper
             hookDeoptimized(helper).setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("widget-glass:assistant:sampling").intercept { chain ->
                     val view = chain.getArg(0) as? View
@@ -177,6 +195,265 @@ internal class WidgetGlassHooks(
                     }
                 }
         }.onFailure { log("Personal Assistant MAML widget glass writer unavailable", it) }
+    }
+
+    /**
+     * Ordinary AppWidgetHostView cards (Mi Home environment, Express, Screen Time) draw their own
+     * opaque white/black backdrop inside RemoteViews. Strip only those inner layers (never the
+     * host's blur/glass views), keep the stack-only sampling tag registered on the host, and
+     * allow needBackgroundBlur/supportWidgetBackgroundBlur so PA's native glass renders through.
+     */
+    private fun installBackdropCleaner(loader: ClassLoader) {
+        runCatching {
+            val rvMethods = android.widget.RemoteViews::class.java.declaredMethods.filter {
+                it.name == "apply" || it.name == "reapply"
+            }
+            for (m in rvMethods) {
+                runCatching {
+                    hookDeoptimized(m).setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("widget-glass:backdrop:${m.name}:${m.parameterTypes.size}")
+                        .intercept { chain ->
+                            val res = chain.proceed()
+                            if (settings.glass.enabled || androidGlass) {
+                                runCatching {
+                                    val v = (res as? View) ?: (chain.getArg(1) as? View)
+                                    if (v != null) attachBackdropsIn(v)
+                                }
+                            }
+                            res
+                        }
+                }
+            }
+            val upd = android.appwidget.AppWidgetHostView::class.java.getMethod(
+                "updateAppWidget", android.widget.RemoteViews::class.java
+            )
+            runCatching {
+                hookDeoptimized(upd).setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("widget-glass:backdrop:updateAppWidget")
+                    .intercept { chain ->
+                        val res = chain.proceed()
+                        if (settings.glass.enabled || androidGlass) {
+                            (chain.thisObject as? View)?.let { h -> runCatching { attachBackdropsIn(h) } }
+                        }
+                        res
+                    }
+            }
+            android.util.Log.i("WidgetGlass", "backdrop cleaner installed rv=${rvMethods.size}")
+        }.onFailure { log("Widget glass backdrop cleaner unavailable", it) }
+    }
+
+    private fun enabledForTarget(): Boolean = settings.glass.enabled || androidGlass
+
+    private fun targetKindOf(host: View): String? {
+        // Only cache positive matches: negative results may just mean children not inflated yet.
+        targetCache[host]?.let { if (it != "NONE") return it }
+        val kind = runCatching {
+            val id = host.javaClass.getMethod("getAppWidgetId").invoke(host) as Int
+            val info = android.appwidget.AppWidgetManager.getInstance(host.context).getAppWidgetInfo(id)
+            val pkg = info?.provider?.packageName ?: return null
+            when (pkg) {
+                "com.xiaomi.smarthome" -> {
+                    if (prefsRef?.getBoolean("widgets_v1_mihome_env_glass", true) == false) null else "MIHOME"
+                }
+                "com.xiaomi.misettings" -> "TIME"
+                "com.miui.personalassistant" -> {
+                    val provCls = info.provider?.className.orEmpty()
+                    val r1 = host.resources.getIdentifier("express_42_empty_container", "id", "com.miui.personalassistant")
+                    val r2 = host.resources.getIdentifier("express_image_view_bg", "id", "com.miui.personalassistant")
+                    val hasExp = (r1 != 0 && host.findViewById<View>(r1) != null) || (r2 != 0 && host.findViewById<View>(r2) != null)
+                    if (hasExp || provCls.contains("ExpressWidgetProvider")) "EXPRESS" else null
+                }
+                else -> null
+            }
+        }.getOrNull()
+        if (kind != null) {
+            targetCache[host] = kind
+            android.util.Log.i("WidgetGlass", "backdrop target kind=" + kind + " cls=" + host.javaClass.name + " bg=" + host.background?.javaClass?.name)
+        }
+        return kind
+    }
+
+    private fun isBlurLayer(v: View): Boolean {
+        val n = v.javaClass.name.lowercase()
+        return n.contains("blur") || n.contains("glass") || n.contains("layerview")
+    }
+
+    private fun ensureBlurHooks(host: View) {
+        val cls = host.javaClass
+        if (!hookedBlurClasses.add(cls)) return
+        runCatching {
+            val m = cls.getMethod("needBackgroundBlur")
+            hookDeoptimized(m).setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("widget-glass:needblur:${cls.name}")
+                .intercept { chain ->
+                    if (enabledForTarget() && targetKindOf(chain.thisObject as View) != null) true
+                    else chain.proceed()
+                }
+        }
+        runCatching {
+            val m = cls.getMethod("supportWidgetBackgroundBlur")
+            hookDeoptimized(m).setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("widget-glass:supblur:${cls.name}")
+                .intercept { chain ->
+                    if (enabledForTarget() && targetKindOf(chain.thisObject as View) != null) true
+                    else chain.proceed()
+                }
+        }
+    }
+
+    private fun attachBackdropsIn(root: View) {
+        // RemoteViews.apply returns the inner content root (android:id/background), not the host;
+        // walk UP ancestors so we always reach the owning AppWidgetHostView as well.
+        var p: View? = root
+        while (p != null) {
+            if (p is android.appwidget.AppWidgetHostView) attachBackdropGuard(p)
+            p = p.parent as? View
+        }
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                val c = root.getChildAt(i) ?: continue
+                attachBackdropsIn(c)
+            }
+        }
+    }
+
+    private fun attachBackdropGuard(host: View) {
+        val kind = targetKindOf(host) ?: return
+        ensureBlurHooks(host)
+        cleanHostBackdrop(host)
+        if (hostGuards.containsKey(host)) return
+        val listener = ViewTreeObserver.OnPreDrawListener {
+            if (!host.isAttachedToWindow) {
+                runCatching { host.viewTreeObserver.removeOnPreDrawListener(hostGuards[host]) }
+                hostGuards.remove(host)
+                return@OnPreDrawListener false
+            }
+            if (enabledForTarget() && targetKindOf(host) != null) cleanHostBackdrop(host)
+            true
+        }
+        hostGuards[host] = listener
+        runCatching { host.viewTreeObserver.addOnPreDrawListener(listener) }
+    }
+
+    private fun cleanHostBackdrop(host: View) {
+        runCatching {
+            val kind = targetKindOf(host) ?: return
+            if (glassTagId == 0) {
+                glassTagId = host.resources.getIdentifier("pa_tag_widget_container_glass_registered", "id", "com.miui.personalassistant")
+            }
+            if (glassTagId != 0) host.setTag(glassTagId, true)
+            if (!backdropLogged.contains(kind)) {
+                backdropLogged.add(kind)
+                android.util.Log.i("WidgetGlass", "backdrop clean active kind=" + kind + " tag=" + glassTagId)
+            }
+            // Clear direct RemoteViews backdrop containers on the host (never blur/glass views or host.background).
+            for (i in 0 until ((host as? ViewGroup)?.childCount ?: 0)) {
+                val c = (host as ViewGroup).getChildAt(i) ?: continue
+                if (isBlurLayer(c)) continue
+                val isBg = c.id == android.R.id.background || c is ViewGroup
+                if (!isBg) continue
+                if (c.background != null) c.background = null
+                if (c is ViewGroup) {
+                    for (j in 0 until c.childCount) {
+                        val gc = c.getChildAt(j) ?: continue
+                        if (isBlurLayer(gc)) continue
+                        when {
+                            gc is android.widget.ImageView && (gc.layoutParams?.width == ViewGroup.LayoutParams.MATCH_PARENT) -> {
+                                gc.setImageDrawable(null)
+                                if (gc.background != null) gc.background = null
+                                if (gc.alpha != 0f) gc.alpha = 0f
+                            }
+                            gc is ViewGroup -> {
+                                val isContentRow = gc.layoutParams != null &&
+                                    gc.layoutParams.width != ViewGroup.LayoutParams.MATCH_PARENT &&
+                                    kind == "MIHOME"
+                                if (!isContentRow && gc.background != null) gc.background = null
+                            }
+                        }
+                    }
+                }
+            }
+            if (kind == "EXPRESS" && host is ViewGroup) {
+                for (i in 0 until host.childCount) {
+                    val c = host.getChildAt(i) ?: continue
+                    if (!isBlurLayer(c)) stripExpressInnerWhites(c)
+                }
+            }
+            if (kind == "TIME" && host is ViewGroup) {
+                for (i in 0 until host.childCount) {
+                    val c = host.getChildAt(i) ?: continue
+                    if (!isBlurLayer(c) && c is ViewGroup && c.background != null) c.background = null
+                }
+            }
+            // Kick PA's own material refresh while the host is actually visible on screen.
+            // First apply may run during background pre-load when PA skips glass; retry a bounded
+            // number of times (never touching host.background, which holds the glass layer).
+            val now = android.os.SystemClock.uptimeMillis()
+            val last = kickTimes[host] ?: 0L
+            val cnt = kickCounts[host] ?: 0
+            if (host.isShown && now - last >= 1500L && cnt < 12) {
+                kickTimes[host] = now
+                kickCounts[host] = cnt + 1
+                runCatching { samplerUpdate?.invoke(null, host) }
+                    .onFailure { android.util.Log.w("WidgetGlass", "sampler kick failed kind=" + kind, it) }
+            }
+        }
+    }
+
+    // Express card: search bar pill and the two shortcut tiles are one level deeper than the backdrop
+    // container. Strip only their opaque white card backgrounds so the outer glass shows through
+    // continuously; TextView text, hint text, compound icons and shortcut ImageView icons stay untouched.
+    private fun stripExpressInnerWhites(v: View) {
+        if (isBlurLayer(v)) return
+        val entry = runCatching {
+            if (v.id != View.NO_ID) v.resources.getResourceEntryName(v.id).lowercase() else ""
+        }.getOrDefault("")
+        val isExpressBgRes = entry.contains("express") &&
+            (entry.contains("bg") || entry.contains("search") || entry.contains("input") ||
+                entry.contains("edit") || entry.contains("box") || entry.contains("pill"))
+
+        if (v is android.widget.ImageView) {
+            val lp = v.layoutParams
+            val isFullBg = lp != null &&
+                lp.width == ViewGroup.LayoutParams.MATCH_PARENT &&
+                lp.height == ViewGroup.LayoutParams.MATCH_PARENT
+            // Wide banner background image (e.g. search pill background) vs small square shortcut icons
+            val isWideBanner = lp != null &&
+                (lp.width == ViewGroup.LayoutParams.MATCH_PARENT || lp.width > 500 ||
+                    (v.width > 0 && v.width > 500)) &&
+                (lp.height == ViewGroup.LayoutParams.MATCH_PARENT || (lp.height in 1..320) ||
+                    lp.height == ViewGroup.LayoutParams.WRAP_CONTENT || (v.height in 1..320))
+            if (isFullBg || isWideBanner || isExpressBgRes) {
+                v.setImageDrawable(null)
+                if (v.alpha != 0f) v.alpha = 0f
+            }
+            if (v.background != null) v.background = null
+            if (v.foreground != null) v.foreground = null
+            return
+        }
+        if (v is android.widget.TextView) {
+            // EditText / hint TextView search pill: clear only its card background, keep text & icon & padding
+            val l = v.paddingLeft
+            val t = v.paddingTop
+            val r = v.paddingRight
+            val b = v.paddingBottom
+            if (v.background != null) v.background = null
+            if (v.backgroundTintList != null) v.backgroundTintList = null
+            if (v.foreground != null) v.foreground = null
+            v.setPadding(l, t, r, b)
+            return
+        }
+        if (v.background != null) v.background = null
+        if (v.backgroundTintList != null) {
+            v.backgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.TRANSPARENT)
+        }
+        if (v.foreground != null) v.foreground = null
+        if (v is ViewGroup) {
+            for (i in 0 until v.childCount) {
+                val ch = v.getChildAt(i) ?: continue
+                stripExpressInnerWhites(ch)
+            }
+        }
     }
 
     private fun tuneRecipe(view: View, input: FloatArray, local: WidgetGlassSettings): FloatArray {

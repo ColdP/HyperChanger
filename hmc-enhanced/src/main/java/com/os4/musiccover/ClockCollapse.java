@@ -128,6 +128,14 @@ final class ClockCollapse {
      */
     private static volatile boolean sWaking;
 
+    /**
+     * Whether the CURRENT ENTER flight is the AOD-wake route (enter(wake=true)). Only that route
+     * may pin its start pose to the compact target: a lit-screen toggle starts from the OEM's big
+     * clock and must spring down to the small one, otherwise the clock snaps in one frame while
+     * the card/glass still animate (reported 2026-12-30).
+     */
+    private static boolean sEnterFromWake;
+
     /** Spring position (0 = where the transition started, 1 = its destination) and velocity. */
     private static float sT = 1f, sTv = 0f;
     private static Choreographer.FrameCallback sFrame;
@@ -461,6 +469,7 @@ final class ClockCollapse {
             return;
         }
         Phase was = sPhase;
+        sEnterFromWake = wake;
         stopAodCoverZoom();
         if (wake) {
             sWaking = false;
@@ -817,6 +826,12 @@ final class ClockCollapse {
         float d = Main.density();
         float targetInk = m.dateH > 0 ? m.dateH * 0.92f : 17f * d;
         targetInk = Math.max(14f * d, Math.min(22f * d, targetInk));
+        // Follow HMCE's clock-size slider (default 0.09 keeps the original compact size, other
+        // values scale proportionally within safe bounds so the clock never crowds the card).
+        if (!Float.isNaN(Main.sClockSize) && Main.sClockSize > 0f) {
+            float k = Main.sClockSize / 0.09f;
+            targetInk = targetInk * Math.max(0.5f, Math.min(3f, k));
+        }
         float unit = m.box.height() > 0f
                 ? m.unit * targetInk / m.box.height()
                 : m.unit * 0.22f;
@@ -826,9 +841,15 @@ final class ClockCollapse {
 
     /** Music cover/lyrics page on a lit keyguard: the compact two-line top clock is wanted. */
     static boolean topSmallClockActive(Phase phase) {
-        return Main.sHideClockOnMusic && Main.coverModeOn()
-                && Main.keyguardShowing() && Main.screenOn()
-                && (phase == Phase.ENTER || phase == Phase.ON);
+        if (!Main.sHideClockOnMusic || !Main.coverModeOn()) return false;
+        // ENTER only runs on the lit keyguard cover path: the AOD branch returns before reaching
+        // this point. On a wake predraw screenOn()/keyguardShowing() can still be stale for the
+        // very first frame, so gate ENTER on cover mode alone and apply the compact pose from
+        // frame one (together with the start-pose pin in frame()); otherwise the clock is drawn
+        // oversized for a frame and snaps down, the "first light-up looks too big then settles"
+        // split. The steady ON state keeps the strict keyguard/screen gate.
+        if (phase == Phase.ENTER) return true;
+        return phase == Phase.ON && Main.keyguardShowing() && Main.screenOn();
     }
 
     private static float artworkClockTop(Live m, float unit) {
@@ -2936,6 +2957,23 @@ final class ClockCollapse {
                     if (!Float.isNaN(coverDate)) coverDate -= overflow;
                 }
             }
+        }
+
+        // Bundled HC: with the compact two-line top clock as the target, a wake from AOD must
+        // not play the oversized doze clock shrinking into it (the "first light-up looks too
+        // big, then snaps to normal" split). Pin the ENTER start pose to the final compact pose
+        // so the first lit frame already carries the unified size and place; the card/glass
+        // entry below still animates. EXIT re-captures from the live view via exit()->
+        // captureFrom(), so handing the full-size clock back is unaffected.
+        //
+        // Wake-only: a lit-screen toggle (LockHold.take with wake=false) starts from the OEM's
+        // own big clock and must spring down through sFrom* -> cover*, otherwise the clock
+        // jumps to the small pose on frame one and only the card/glass move (reported
+        // 2026-12-30, "wallpaper -> music lock clock shrinks instantly with no animation").
+        if (phase == Phase.ENTER && sEnterFromWake && topSmallClockActive(phase)) {
+            sFromUnit = coverUnit;
+            sFromTop = coverTop;
+            if (!Float.isNaN(coverDate)) sFromDate = coverDate;
         }
 
         float top, unit, date, card, glass;
