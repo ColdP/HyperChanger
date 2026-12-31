@@ -40,11 +40,20 @@ internal class WidgetGlassHooks(
     private val hostGuards = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, ViewTreeObserver.OnPreDrawListener>())
     private val hookedBlurClasses = java.util.Collections.synchronizedSet(mutableSetOf<Class<*>>())
     private val targetCache = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, String?>())
+    private val targetMissAt = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, Long>())
+    private val entryNameCache = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, String>())
     private val kickedHosts = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, Boolean>())
     private val lastKickMs = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, Long>())
     private val backdropLogged = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val kickTimes = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, Long>())
     private val kickCounts = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, Int>())
+    // Alpha we forced to 0f while stripping opaque backdrops, keyed by the view and grouped per
+    // host. AppWidgetHostView / RemoteViews trees are recycled and re-bound; a reused ImageView
+    // that is not explicitly re-alpha'd would otherwise stay transparent (icons / whole cards fade
+    // out) until the Personal Assistant process is restarted.
+    private val hiddenAlpha = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, Float>())
+    private val hostHiddenViews = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, MutableSet<View>>())
+    private val hiddenLogged = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     fun install(loader: ClassLoader, preferences: SharedPreferences) {
         if (installed || !ModuleSafetyRuntime.allows(SafetySection.GLASS)) return
@@ -245,8 +254,13 @@ internal class WidgetGlassHooks(
     private fun enabledForTarget(): Boolean = settings.glass.enabled || androidGlass
 
     private fun targetKindOf(host: View): String? {
-        // Only cache positive matches: negative results may just mean children not inflated yet.
-        targetCache[host]?.let { if (it != "NONE") return it }
+        // Positive matches are cached forever. Negative ones get a short TTL: children may still
+        // be inflating, but recomputing (Binder getAppWidgetInfo + findViewById walks) every
+        // pre-draw frame for every non-target host saturated the PA main thread during swipes.
+        targetCache[host]?.let {
+            if (it != "NONE") return it
+            if (android.os.SystemClock.uptimeMillis() - (targetMissAt[host] ?: 0L) < 2000L) return null
+        }
         val kind = runCatching {
             val id = host.javaClass.getMethod("getAppWidgetId").invoke(host) as Int
             val info = android.appwidget.AppWidgetManager.getInstance(host.context).getAppWidgetInfo(id)
@@ -268,7 +282,11 @@ internal class WidgetGlassHooks(
         }.getOrNull()
         if (kind != null) {
             targetCache[host] = kind
+            targetMissAt.remove(host)
             android.util.Log.i("WidgetGlass", "backdrop target kind=" + kind + " cls=" + host.javaClass.name + " bg=" + host.background?.javaClass?.name)
+        } else {
+            targetCache[host] = "NONE"
+            targetMissAt[host] = android.os.SystemClock.uptimeMillis()
         }
         return kind
     }
@@ -318,7 +336,17 @@ internal class WidgetGlassHooks(
     }
 
     private fun attachBackdropGuard(host: View) {
-        val kind = targetKindOf(host) ?: return
+        // A fresh RemoteViews apply may have inflated the target ids; drop both caches so the
+        // kind is re-resolved immediately instead of waiting for the negative TTL.
+        targetCache.remove(host)
+        targetMissAt.remove(host)
+        val kind = targetKindOf(host)
+        if (kind == null) {
+            // Re-bound to a card that is no longer a glass target (or kind resolution changed):
+            // undo any alpha we forced on the previous tree before it is drawn.
+            restoreHostAlpha(host)
+            return
+        }
         ensureBlurHooks(host)
         cleanHostBackdrop(host)
         if (hostGuards.containsKey(host)) return
@@ -328,11 +356,49 @@ internal class WidgetGlassHooks(
                 hostGuards.remove(host)
                 return@OnPreDrawListener false
             }
-            if (enabledForTarget() && targetKindOf(host) != null) cleanHostBackdrop(host)
+            if (enabledForTarget() && targetKindOf(host) != null) {
+                cleanHostBackdrop(host)
+            } else if (!enabledForTarget()) {
+                // Feature switched off: hand forced alphas back so recycled views render normally.
+                restoreHostAlpha(host)
+            }
             true
         }
         hostGuards[host] = listener
         runCatching { host.viewTreeObserver.addOnPreDrawListener(listener) }
+    }
+
+    private fun hideAlpha(v: View, host: View) {
+        if (!hiddenAlpha.containsKey(v)) hiddenAlpha[v] = v.alpha
+        val set = hostHiddenViews.getOrPut(host) {
+            Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+        }
+        set.add(v)
+        runCatching {
+            val kind = targetKindOf(host) ?: "?"
+            val name = if (v.id != View.NO_ID) v.resources.getResourceEntryName(v.id) else ""
+            val key = "$kind|0x${v.id.toString(16)}|${v.width}x${v.height}|$name"
+            if (hiddenLogged.add(key)) {
+                android.util.Log.i("WidgetGlass", "hideAlpha kind=$kind id=0x${v.id.toString(16)} " +
+                    "${v.width}x${v.height} name=$name orig=${hiddenAlpha[v]}")
+            }
+        }
+    }
+
+    private fun restoreHostAlpha(host: View) {
+        val set = hostHiddenViews.remove(host) ?: return
+        var n = 0
+        synchronized(set) {
+            for (v in set) {
+                val orig = hiddenAlpha.remove(v)
+                if (orig != null) {
+                    runCatching { v.alpha = orig }
+                    n++
+                }
+            }
+            set.clear()
+        }
+        if (n > 0) android.util.Log.i("WidgetGlass", "restoreHostAlpha host=${host.javaClass.simpleName} restored=$n")
     }
 
     private fun cleanHostBackdrop(host: View) {
@@ -361,7 +427,7 @@ internal class WidgetGlassHooks(
                             gc is android.widget.ImageView && (gc.layoutParams?.width == ViewGroup.LayoutParams.MATCH_PARENT) -> {
                                 gc.setImageDrawable(null)
                                 if (gc.background != null) gc.background = null
-                                if (gc.alpha != 0f) gc.alpha = 0f
+                                if (gc.alpha != 0f) { hideAlpha(gc, host); gc.alpha = 0f }
                             }
                             gc is ViewGroup -> {
                                 val isContentRow = gc.layoutParams != null &&
@@ -376,7 +442,7 @@ internal class WidgetGlassHooks(
             if (kind == "EXPRESS" && host is ViewGroup) {
                 for (i in 0 until host.childCount) {
                     val c = host.getChildAt(i) ?: continue
-                    if (!isBlurLayer(c)) stripExpressInnerWhites(c)
+                    if (!isBlurLayer(c)) stripExpressInnerWhites(c, host)
                 }
             }
             if (kind == "TIME" && host is ViewGroup) {
@@ -391,7 +457,7 @@ internal class WidgetGlassHooks(
             val now = android.os.SystemClock.uptimeMillis()
             val last = kickTimes[host] ?: 0L
             val cnt = kickCounts[host] ?: 0
-            if (host.isShown && now - last >= 1500L && cnt < 12) {
+            if (host.isShown && now - last >= 3000L && cnt < 4) {
                 kickTimes[host] = now
                 kickCounts[host] = cnt + 1
                 runCatching { samplerUpdate?.invoke(null, host) }
@@ -403,11 +469,11 @@ internal class WidgetGlassHooks(
     // Express card: search bar pill and the two shortcut tiles are one level deeper than the backdrop
     // container. Strip only their opaque white card backgrounds so the outer glass shows through
     // continuously; TextView text, hint text, compound icons and shortcut ImageView icons stay untouched.
-    private fun stripExpressInnerWhites(v: View) {
+    private fun stripExpressInnerWhites(v: View, host: View) {
         if (isBlurLayer(v)) return
-        val entry = runCatching {
+        val entry = entryNameCache[v] ?: runCatching {
             if (v.id != View.NO_ID) v.resources.getResourceEntryName(v.id).lowercase() else ""
-        }.getOrDefault("")
+        }.getOrDefault("").also { if (it.isNotEmpty()) entryNameCache[v] = it }
         val isExpressBgRes = entry.contains("express") &&
             (entry.contains("bg") || entry.contains("search") || entry.contains("input") ||
                 entry.contains("edit") || entry.contains("box") || entry.contains("pill"))
@@ -425,7 +491,7 @@ internal class WidgetGlassHooks(
                     lp.height == ViewGroup.LayoutParams.WRAP_CONTENT || (v.height in 1..320))
             if (isFullBg || isWideBanner || isExpressBgRes) {
                 v.setImageDrawable(null)
-                if (v.alpha != 0f) v.alpha = 0f
+                if (v.alpha != 0f) { hideAlpha(v, host); v.alpha = 0f }
             }
             if (v.background != null) v.background = null
             if (v.foreground != null) v.foreground = null
@@ -444,14 +510,12 @@ internal class WidgetGlassHooks(
             return
         }
         if (v.background != null) v.background = null
-        if (v.backgroundTintList != null) {
-            v.backgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.TRANSPARENT)
-        }
+        if (v.backgroundTintList != null) v.backgroundTintList = null
         if (v.foreground != null) v.foreground = null
         if (v is ViewGroup) {
             for (i in 0 until v.childCount) {
                 val ch = v.getChildAt(i) ?: continue
-                stripExpressInnerWhites(ch)
+                stripExpressInnerWhites(ch, host)
             }
         }
     }

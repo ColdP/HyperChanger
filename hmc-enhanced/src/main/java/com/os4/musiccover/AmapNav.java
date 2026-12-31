@@ -610,7 +610,12 @@ public final class AmapNav {
         View card = root != null ? findMediaCard(root) : null;
         if (sMapPageSelected && sShown && locked) {
             if (sHiddenCard != card) {
-                if (!sTransitioning) restoreMediaCard();
+                // A detached old instance can be recycled and re-attached by the notification row;
+                // restore its alpha/clip even mid-transition so the zero clip / mid alpha cannot
+                // follow the reused view. An attached old card is left to the running fade.
+                if (!sTransitioning || (sHiddenCard != null && !sHiddenCard.isAttachedToWindow())) {
+                    restoreMediaCard();
+                }
                 sHiddenCard = card;
                 View p = card != null && card.getParent() instanceof View ? (View) card.getParent() : null;
                 if (p != null && card != null && p.getWidth() == card.getWidth() && p.getHeight() == card.getHeight()) {
@@ -641,11 +646,15 @@ public final class AmapNav {
     }
 
     private static void restoreMediaCard() {
+        boolean had = sHiddenCard != null || sHiddenCardParent != null || !sHiddenForeign.isEmpty();
         restoreForeignMapCards();
+        restoreCardAlpha(sHiddenCard);
         unclipView(sHiddenCard);
         sHiddenCard = null;
+        restoreCardAlpha(sHiddenCardParent);
         unclipView(sHiddenCardParent);
         sHiddenCardParent = null;
+        if (had) Xp.log(TAG + "restore media card alpha/clip");
     }
 
     // --- Suppress native focus-notification / transit RemoteViews card via empty clipBounds ---
@@ -655,12 +664,30 @@ public final class AmapNav {
     private static final List<View> sHiddenForeign = new ArrayList<>();
     private static final java.util.Map<View, android.graphics.Rect> sOrigClips =
             new java.util.HashMap<>();
+    // Alpha written by the map<->music cross-fade. The fade leaves the card at 0 on map entry
+    // and at 1 on music entry; a cancelled transition must be able to put it back to the OEM value.
+    private static final java.util.Map<View, Float> sAlphaOrig = new java.util.WeakHashMap<>();
+
+    private static void saveCardAlpha(View v) {
+        if (v == null || sAlphaOrig.containsKey(v)) return;
+        try { sAlphaOrig.put(v, v.getAlpha()); } catch (Throwable ignored) {}
+    }
+
+    private static void restoreCardAlpha(View v) {
+        if (v == null) return;
+        Float orig = sAlphaOrig.remove(v);
+        try {
+            float target = orig != null ? orig : 1f;
+            if (v.getAlpha() != target) v.setAlpha(target);
+        } catch (Throwable ignored) {}
+    }
 
     private static void clipZero(View v) {
         if (v == null || !v.isAttachedToWindow()) return;
         if (!sOrigClips.containsKey(v)) {
             android.graphics.Rect cur = v.getClipBounds();
-            sOrigClips.put(v, cur != null ? new android.graphics.Rect(cur) : null);
+            // An already-empty clip is not a real OEM crop: remember null so restore clears it.
+            sOrigClips.put(v, (cur == null || cur.isEmpty()) ? null : new android.graphics.Rect(cur));
         }
         android.graphics.Rect cb = v.getClipBounds();
         if (cb == null || !cb.isEmpty()) v.setClipBounds(ZERO_CLIP);
@@ -670,10 +697,11 @@ public final class AmapNav {
         if (v == null || !sOrigClips.containsKey(v)) return;
         android.graphics.Rect orig = sOrigClips.remove(v);
         try {
-            if (v.isAttachedToWindow()) {
-                android.graphics.Rect cb = v.getClipBounds();
-                if (cb != null && cb.isEmpty()) v.setClipBounds(orig);
-            }
+            android.graphics.Rect cb = v.getClipBounds();
+            // Restore even when detached: the same View instance can be recycled and re-attached
+            // by the notification row / keyguard, and a leftover 0x0 clip would hide the card until
+            // SystemUI restarts. setClipBounds on a detached View is retained for re-attach.
+            if (cb != null && cb.isEmpty()) v.setClipBounds(orig);
         } catch (Throwable ignored) {}
     }
 
@@ -800,6 +828,10 @@ public final class AmapNav {
         sMusicReveal = false;
         if (sSlot != null) { sSlot.setAlpha(1f); setBlur(sSlot, 0f, null); }
         if (sBackToMapPill != null) sBackToMapPill.setAlpha(1f);
+        // NOTE: do not restore the media card here. Unlock callers run updateOverlayWidgets()
+        // immediately afterwards (which restores alpha/clip when unlocked), while switchToPage()
+        // re-entry starts a new fade that owns the alpha. The cancelled animator's end callback is
+        // skipped by the generation check, so the terminal restore lives in those callers.
     }
 
     /** Switch between navigation map and music lock screen with a soft blur cross-fade. */
@@ -864,6 +896,8 @@ public final class AmapNav {
         anim.addUpdateListener(a -> {
             float t = (Float) a.getAnimatedValue();
             try {
+                saveCardAlpha(card);
+                saveCardAlpha(sHiddenCardParent);
                 if (toMap) {
                     slot.setAlpha(t);
                     slot.setScaleX(baseScale + (1f - t) * 0.04f);
