@@ -286,7 +286,7 @@ internal object FingerprintCustomIconHelper {
                 cachedMatchedWidth == safeW &&
                 cachedMatchedHeight == safeH
             ) {
-                return@runCatching existing
+                return@runCatching existing.copy(Bitmap.Config.ARGB_8888, false) ?: existing
             }
         }
 
@@ -312,7 +312,9 @@ internal object FingerprintCustomIconHelper {
             cachedMatchedHeight = safeH
             cachedMatchedBitmap = out
         }
-        out
+        // Return an independent copy so if SystemUI recycles its frame-animation cache bitmap,
+        // our internal cache remains valid and never triggers 'trying to use a recycled bitmap'.
+        out.copy(Bitmap.Config.ARGB_8888, false) ?: out
     }.getOrNull()
 
     /**
@@ -341,10 +343,10 @@ internal object FingerprintCustomIconHelper {
             mapField.isAccessible = true
             val map = mapField.get(frameAnimation) as? MutableMap<*, *> ?: return@runCatching
             if (resId != 0) {
-                map.remove(resId)
+                runCatching { map.remove(resId) }
             }
             for (known in knownFingerIconResIds) {
-                map.remove(known)
+                runCatching { map.remove(known) }
             }
         }
     }
