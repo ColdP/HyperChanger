@@ -3,6 +3,10 @@
   "creator": "btm_m",
   "locale": "en",
   "strings": {
+    "overlayAnimTitle": "Minus-one screen & search app transition animation",
+    "overlayAnimSummary": "Restore the native open/close transition animation for apps launched from the minus-one screen (Smart Assistant) and Global Search",
+    "lockscreenHideStatusBar": "Hide status bar on lock screen",
+    "lockscreenHideStatusBarSummary": "Hide the status bar while the lock screen is shown; restore it after unlocking",
     "unknown_version": "Not installed or version unavailable",
     "version_message": "This version of %s is unsupported. The feature cannot be enabled.\nInstalled: %s\nRequired: %s",
     "unsupported_version": "Unsupported version",
