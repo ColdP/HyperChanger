@@ -125,16 +125,26 @@ internal class TendiesScene(
         val repeat = node["repeatCount"] == "inf"
         private val autoreverses = node["autoreverses"] == "1"
         private val start = node.number("beginTime")
+        private val timeOffset = node.number("timeOffset")
         private val duration = node.number("duration", 1f).coerceAtLeast(.001f)
         private val speed = node.number("speed", 1f)
-        private val vectors: List<List<Float>> = node.child("values")?.children.orEmpty().mapNotNull { el ->
-            el["value"].numbers().takeIf { it.isNotEmpty() }
+        private val vectors: List<List<Float>> = run {
+            val fromValues = node.child("values")?.children.orEmpty().mapNotNull { el ->
+                el["value"].numbers().takeIf { it.isNotEmpty() }
+            }
+            if (fromValues.size >= 2) {
+                fromValues
+            } else {
+                val f = (node.child("fromValue")?.get("value") ?: node["fromValue"]).numbers()
+                val t = (node.child("toValue")?.get("value") ?: node["toValue"]).numbers()
+                if (f.isNotEmpty() && t.isNotEmpty()) listOf(f, t) else fromValues
+            }
         }
         private val values: List<Float> = vectors.map { it[0] }
         private val times = node.child("keyTimes")?.children.orEmpty().map { it.number("value") }
         private fun progressAt(time: Float, count: Int): Triple<Int, Float, Float>? {
             if (count < 2) return null
-            val fraction = (time - start).coerceAtLeast(0f) * speed / duration
+            val fraction = ((time - start).coerceAtLeast(0f) * speed + timeOffset) / duration
             val p = when {
                 repeat && autoreverses -> {
                     val cycle = fraction % 2f
@@ -173,15 +183,27 @@ internal class TendiesScene(
         private val children = node.child("sublayers")?.children.orEmpty().filter {
             it.tag.endsWith("Layer") && it["hidden"] != "1" && it["name"] != "SCRUB NOISE"
         }.sortedBy { it.number("zPosition") }.map { Layer(doc, it) }
-        private val curves = node.child("animations")?.children.orEmpty().filter {
-            it["enabled"] != "0" && it["keyPath"] in setOf(
+        private val curves: List<Curve> = run {
+            val supported = setOf(
                 "position", "position.x", "position.y",
                 "opacity",
                 "bounds", "bounds.size.width", "bounds.size.height",
                 "transform.rotation.x", "transform.rotation.y", "transform.rotation.z",
-                "transform.scale.xy",
+                "transform.scale", "transform.scale.xy", "transform.scale.x", "transform.scale.y",
+                "transform.translation.x", "transform.translation.y",
             )
-        }.map(::Curve)
+            val collected = mutableListOf<Curve>()
+            fun collect(anim: CamlNode) {
+                if (anim["enabled"] == "0") return
+                if (anim["type"] == "CAAnimationGroup" || anim.tag == "CAAnimationGroup") {
+                    anim.child("animations")?.children.orEmpty().forEach(::collect)
+                    return
+                }
+                if (anim["keyPath"] in supported) collected.add(Curve(anim))
+            }
+            node.child("animations")?.children.orEmpty().forEach(::collect)
+            collected
+        }
         private val emitter = node.child("emitterCells")?.children?.firstOrNull()
         private val src = (emitter ?: node).child("contents")?.let { contents ->
             contents["src"].takeIf { it.isNotBlank() }
@@ -189,7 +211,17 @@ internal class TendiesScene(
                 ?: contents.children.firstOrNull { it["src"].isNotBlank() }?.get("src")?.takeIf { it.isNotBlank() }
         }
         val animated: Boolean = emitter != null || curves.any { it.repeat } || children.any { it.animated }
-        private val lighten = node.child("compositingFilter")?.get("filter") == "lightenBlendMode"
+        private val blendMode: BlendMode? = when (node.child("compositingFilter")?.get("filter")) {
+            "lightenBlendMode" -> BlendMode.LIGHTEN
+            "screenBlendMode" -> BlendMode.SCREEN
+            "plusL" -> BlendMode.PLUS
+            "multiplyBlendMode" -> BlendMode.MULTIPLY
+            "overlayBlendMode" -> BlendMode.OVERLAY
+            "colorDodgeBlendMode" -> BlendMode.COLOR_DODGE
+            "softLightBlendMode" -> BlendMode.SOFT_LIGHT
+            "hardLightBlendMode" -> BlendMode.HARD_LIGHT
+            else -> null
+        }
         private val color = (node.child("backgroundColor")?.get("value") ?: node["backgroundColor"]).numbers()
         private val stateColors = doc.states.map { st ->
             st[node["id"] to "backgroundColor"]?.numbers()?.takeIf { it.size >= 3 }
@@ -199,6 +231,18 @@ internal class TendiesScene(
         private val scale = node["transform"].substringAfter("scale(", "").substringBefore(')').numbers()
         private val shift = node["transform"].substringAfter("translate(", "").substringBefore(')').numbers()
         private val angle = node["transform"].substringAfter("rotate(", "").substringBefore(')').numbers().firstOrNull() ?: 0f
+        private val isReplicator = node.tag == "CAReplicatorLayer"
+        private val instanceCount = if (isReplicator) node.number("instanceCount", 1f).toInt().coerceIn(1, 64) else 1
+        private val instanceDelay = if (isReplicator) node.number("instanceDelay", 0f) else 0f
+        private val instanceRotateDeg = if (isReplicator) {
+            node["instanceTransform"].substringAfter("rotate(", "").substringBefore(')').numbers().firstOrNull() ?: 0f
+        } else 0f
+        private val instanceTranslate = if (isReplicator) {
+            node["instanceTransform"].substringAfter("translate(", "").substringBefore(')').numbers()
+        } else emptyList()
+        private val instanceScale = if (isReplicator) {
+            node["instanceTransform"].substringAfter("scale(", "").substringBefore(')').numbers()
+        } else emptyList()
 
         fun draw(c: Canvas, state: Float, time: Float, parentAlpha: Float, root: Boolean = false) {
             val a = if (state < 1) 0 else 1
@@ -211,7 +255,16 @@ internal class TendiesScene(
                     "bounds.size.width" -> curves.firstOrNull { it.key == "bounds" }?.sampleVector(time)?.getOrNull(2)?.let { return it }
                     "bounds.size.height" -> curves.firstOrNull { it.key == "bounds" }?.sampleVector(time)?.getOrNull(3)?.let { return it }
                 }
-                fun at(i: Int) = doc.states[i][node["id"] to key]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: default
+                fun at(i: Int): Float {
+                    doc.states[i][node["id"] to key]?.toFloatOrNull()?.takeIf { it.isFinite() }?.let { return it }
+                    when (key) {
+                        "position.x" -> doc.states[i][node["id"] to "position"]?.numbers()?.getOrNull(0)?.let { return it }
+                        "position.y" -> doc.states[i][node["id"] to "position"]?.numbers()?.getOrNull(1)?.let { return it }
+                        "bounds.size.width" -> doc.states[i][node["id"] to "bounds"]?.numbers()?.getOrNull(2)?.let { return it }
+                        "bounds.size.height" -> doc.states[i][node["id"] to "bounds"]?.numbers()?.getOrNull(3)?.let { return it }
+                    }
+                    return default
+                }
                 return mix(at(a), at(a + 1), t)
             }
             val alpha = parentAlpha * value("opacity", node.number("opacity", 1f)).coerceIn(0f,1f)
@@ -239,10 +292,12 @@ internal class TendiesScene(
                 val rotY = value("transform.rotation.y", 0f)
                 val cosX = cos(rotX).let { if (abs(it) < 0.05f) 0.05f else it }
                 val cosY = cos(rotY).let { if (abs(it) < 0.05f) 0.05f else it }
-                val factor = value("transform.scale.xy", 1f)
+                val factor = value("transform.scale.xy", value("transform.scale", 1f))
+                val factorX = value("transform.scale.x", 1f)
+                val factorY = value("transform.scale.y", 1f)
                 c.scale(
-                    factor * (scale.firstOrNull() ?: 1f) * cosY,
-                    factor * (scale.getOrNull(1) ?: scale.firstOrNull() ?: 1f) * cosX,
+                    factor * factorX * (scale.firstOrNull() ?: 1f) * cosY,
+                    factor * factorY * (scale.getOrNull(1) ?: scale.firstOrNull() ?: 1f) * cosX,
                 )
                 c.translate(-anchor[0]*w, -anchor[1]*h)
             }
@@ -262,7 +317,7 @@ internal class TendiesScene(
             if (src != null && w > 0 && h > 0) {
                 val bmp = image(archive.asset(doc.path, src))
                 paint.alpha = (alpha * 255).roundToInt()
-                if (lighten) paint.blendMode = BlendMode.LIGHTEN
+                if (blendMode != null) paint.blendMode = blendMode
                 val saved = c.save()
                 if (doc.up) c.scale(1f,-1f,0f,h/2)
                 c.drawBitmap(bmp,null,RectF(0f,0f,w,h),paint)
@@ -271,7 +326,29 @@ internal class TendiesScene(
             }
             c.translate(-bounds[0],-bounds[1])
             val childTime = if (node["speed"] == "0") value("timeOffset", node.number("timeOffset")) else time
-            children.forEach { it.draw(c, state, childTime, alpha) }
+            if (isReplicator && instanceCount > 1) {
+                val cx = anchor[0] * w
+                val cy = anchor[1] * h
+                val tx = instanceTranslate.getOrNull(0) ?: 0f
+                val ty = instanceTranslate.getOrNull(1) ?: 0f
+                val sx = instanceScale.getOrNull(0) ?: 1f
+                val sy = instanceScale.getOrNull(1) ?: sx
+                repeat(instanceCount) { idx ->
+                    val instSave = c.save()
+                    if (tx != 0f || ty != 0f) c.translate(tx * idx, ty * idx)
+                    if (instanceRotateDeg != 0f || sx != 1f || sy != 1f) {
+                        c.translate(cx, cy)
+                        if (instanceRotateDeg != 0f) c.rotate(instanceRotateDeg * idx)
+                        if (sx != 1f || sy != 1f) c.scale(sx.pow(idx), sy.pow(idx))
+                        c.translate(-cx, -cy)
+                    }
+                    val instTime = (childTime - idx * instanceDelay).let { if (it < 0f) 0f else it }
+                    children.forEach { it.draw(c, state, instTime, alpha) }
+                    c.restoreToCount(instSave)
+                }
+            } else {
+                children.forEach { it.draw(c, state, childTime, alpha) }
+            }
             c.restoreToCount(save)
         }
 

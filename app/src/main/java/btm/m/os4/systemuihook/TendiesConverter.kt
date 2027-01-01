@@ -47,8 +47,8 @@ internal object TendiesConverter {
                 encoder.encode(linkage, count, 30, true) { i ->
                     if (i % 4 == 0 || i == count - 1) progress(i+1, count)
                     when {
-                        i <= lock -> scene.render(canvas, i.toFloat()/lock, 0f)
-                        i <= home -> scene.render(canvas, 1f + (i-lock).toFloat()/(home-lock), 0f)
+                        i <= lock -> scene.render(canvas, i.toFloat()/lock, i / 30f)
+                        i <= home -> scene.render(canvas, 1f + (i-lock).toFloat()/(home-lock), i / 30f)
                         scene.mode == "b" -> scene.render(canvas, if (i < home + 49) 1f else 2f,
                             ((i-home-1) % 48)/16f)
                         i <= home + 6 -> scene.render(canvas, 1f, (i-home)/48f)
