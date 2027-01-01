@@ -12,6 +12,8 @@ import android.os.Parcel
 import android.os.Parcelable
 import android.os.SystemClock
 import android.util.Log
+import android.util.SparseIntArray
+import java.io.File
 import android.view.SurfaceControl
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import java.lang.reflect.Field
@@ -52,13 +54,60 @@ internal object PredictiveBackToHomeHook {
 
     private val installed = AtomicBoolean(false)
     @Volatile private var enabled = false
+    @Volatile private var moduleRef: HyperSystemUiModule? = null
     @Volatile private var prefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     private val activeSession = AtomicReference<BackToHomeSession?>(null)
+    private val disabledLogged = AtomicBoolean(false)
+    private val safetyBlockedLogged = AtomicBoolean(false)
+
+    private val traceLock = Any()
+    private val traceFile = File("/data/system/hc_predback.log")
+
+    private fun writeTrace(level: String, msg: String, err: Throwable? = null) {
+        runCatching {
+            synchronized(traceLock) {
+                if (traceFile.exists() && traceFile.length() > 65_536L) {
+                    traceFile.writeText("")
+                }
+                val ts = SystemClock.uptimeMillis()
+                val suffix = if (err != null) " err=${err.javaClass.simpleName}:${err.message}" else ""
+                traceFile.appendText("[$ts][$level] $msg$suffix\n")
+            }
+        }
+    }
+
+    private fun logInfo(msg: String) {
+        writeTrace("I", msg)
+        val m = moduleRef
+        if (m != null) {
+            runCatching { HookModuleLogger.log(m, Log.INFO, TAG, msg) }
+        } else {
+            Log.i(TAG, msg)
+        }
+    }
+
+    private fun logWarn(msg: String, err: Throwable? = null) {
+        writeTrace("W", msg, err)
+        val m = moduleRef
+        if (m != null) {
+            runCatching { HookModuleLogger.log(m, Log.WARN, TAG, msg, err) }
+        } else {
+            Log.w(TAG, msg, err)
+        }
+    }
 
     private val animThread by lazy {
-        HandlerThread("HyperChangerPredBackAnim").apply { start() }
+        HandlerThread(
+            "HyperChangerPredBackAnim",
+            android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY,
+        ).apply { start() }
     }
     private val animHandler by lazy { Handler(animThread.looper) }
+    private val txApplySyncMethod: Method? by lazy {
+        runCatching {
+            SurfaceControl.Transaction::class.java.getMethod("apply", Boolean::class.javaPrimitiveType)
+        }.getOrNull()
+    }
 
     private class FrameworkApi(loader: ClassLoader) {
         val backNavControllerClass: Class<*> = loader.loadClass("com.android.server.wm.BackNavigationController")
@@ -89,6 +138,10 @@ internal object PredictiveBackToHomeHook {
 
         val wmsField: Field? = runCatching {
             backNavControllerClass.getDeclaredField("mWindowManagerService").apply { isAccessible = true }
+        }.getOrNull()
+
+        val globalLockField: Field? = runCatching {
+            wmsField?.type?.getField("mGlobalLock")
         }.getOrNull()
 
         val adapterCtor = backAdapterClass.getConstructor(backRunnerClass)
@@ -137,6 +190,16 @@ internal object PredictiveBackToHomeHook {
 
         val targetModeField: Field = remoteTargetClass.getField("mode")
         val targetLeashField: Field = remoteTargetClass.getField("leash")
+        val targetTaskIdField: Field? = runCatching { remoteTargetClass.getField("taskId") }.getOrNull()
+        val wmsRootField: Field? = runCatching {
+            var cls: Class<*>? = wmsField?.type
+            var found: Field? = null
+            while (cls != null && found == null) {
+                found = runCatching { cls.getDeclaredField("mRoot").apply { isAccessible = true } }.getOrNull()
+                cls = cls.superclass
+            }
+            found
+        }.getOrNull()
         val targetScreenBoundsField: Field? = runCatching { remoteTargetClass.getField("screenSpaceBounds") }.getOrNull()
         val targetLocalBoundsField: Field? = runCatching { remoteTargetClass.getField("localBounds") }.getOrNull()
 
@@ -159,8 +222,9 @@ internal object PredictiveBackToHomeHook {
 
         val runnerOnAnimationCancelled: Method = backRunnerClass.getMethod("onAnimationCancelled")
         val runnerOnAnimationStart: Method? = runCatching {
-            backRunnerClass.methods.firstOrNull { it.name == "onAnimationStart" && it.parameterCount == 3 }
+            backRunnerClass.methods.firstOrNull { it.name == "onAnimationStart" && it.parameterCount in 3..4 }
         }.getOrNull()
+        val runnerStartParamCount: Int = runnerOnAnimationStart?.parameterCount ?: 3
 
         val txSetMatrixMethod: Method = SurfaceControl.Transaction::class.java.getMethod(
             "setMatrix",
@@ -170,11 +234,353 @@ internal object PredictiveBackToHomeHook {
             Float::class.javaPrimitiveType,
             Float::class.javaPrimitiveType,
         )
-        val txSetCornerRadiusMethod: Method = SurfaceControl.Transaction::class.java.getMethod(
-            "setCornerRadius",
-            SurfaceControl::class.java,
-            Float::class.javaPrimitiveType,
+        val txSetCornerRadiusMethod: Method? = runCatching {
+            SurfaceControl.Transaction::class.java.getMethod(
+                "setCornerRadius",
+                SurfaceControl::class.java,
+                Float::class.javaPrimitiveType,
+            )
+        }.getOrNull()
+        val txSetWindowCropMethod: Method? = runCatching {
+            SurfaceControl.Transaction::class.java.getMethod(
+                "setWindowCrop",
+                SurfaceControl::class.java,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            )
+        }.getOrNull()
+        val txSetLayerMethod: Method? = runCatching {
+            SurfaceControl.Transaction::class.java.getMethod(
+                "setLayer",
+                SurfaceControl::class.java,
+                Int::class.javaPrimitiveType,
+            )
+        }.getOrNull()
+        val txSetScaleMethod: Method? = runCatching {
+            SurfaceControl.Transaction::class.java.getMethod(
+                "setScale",
+                SurfaceControl::class.java,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+            )
+        }.getOrNull()
+        val txSetRelativeLayerMethod: Method? = runCatching {
+            SurfaceControl.Transaction::class.java.getMethod(
+                "setRelativeLayer",
+                SurfaceControl::class.java,
+                SurfaceControl::class.java,
+                Int::class.javaPrimitiveType,
+            )
+        }.getOrNull()
+        val txSetBackgroundBlurRadiusMethod: Method? = runCatching {
+            SurfaceControl.Transaction::class.java.getMethod(
+                "setBackgroundBlurRadius",
+                SurfaceControl::class.java,
+                Int::class.javaPrimitiveType,
+            )
+        }.getOrNull()
+
+        private fun findFieldInHierarchy(cls: Class<*>?, fieldName: String): Field? {
+            var cur: Class<*>? = cls
+            while (cur != null) {
+                val f = runCatching { cur.getDeclaredField(fieldName).apply { isAccessible = true } }.getOrNull()
+                if (f != null) return f
+                cur = cur.superclass
+            }
+            return null
+        }
+
+        private fun findMethodInHierarchy(cls: Class<*>?, methodName: String, vararg params: Class<*>): Method? {
+            var cur: Class<*>? = cls
+            while (cur != null) {
+                val m = runCatching { cur.getDeclaredMethod(methodName, *params).apply { isAccessible = true } }.getOrNull()
+                if (m != null) return m
+                cur = cur.superclass
+            }
+            return null
+        }
+
+        fun findTaskSurfaceControl(controller: Any, taskId: Int): SurfaceControl? {
+            if (taskId <= 0) return null
+            return try {
+                val wms = wmsField?.get(controller)
+                if (wms == null) {
+                    logWarn("findTaskSc($taskId): wms=null")
+                    return null
+                }
+                val rootField = wmsRootField ?: findFieldInHierarchy(wms.javaClass, "mRoot")
+                val root = rootField?.get(wms)
+                if (root == null) {
+                    logWarn("findTaskSc($taskId): mRoot=null (field=${rootField != null} wmsClass=${wms.javaClass.name})")
+                    return null
+                }
+                val anyTask1 = findMethodInHierarchy(root.javaClass, "anyTaskForId", Int::class.javaPrimitiveType!!)
+                val task = if (anyTask1 != null) {
+                    anyTask1.invoke(root, taskId)
+                } else {
+                    val anyTask2 = findMethodInHierarchy(
+                        root.javaClass,
+                        "anyTaskForId",
+                        Int::class.javaPrimitiveType!!,
+                        Int::class.javaPrimitiveType!!
+                    )
+                    anyTask2?.invoke(root, taskId, 0)
+                }
+                if (task == null) {
+                    logWarn("findTaskSc($taskId): task=null (root=${root.javaClass.name})")
+                    return null
+                }
+                val getSc = findMethodInHierarchy(task.javaClass, "getSurfaceControl")
+                val sc = (getSc?.invoke(task) as? SurfaceControl)
+                    ?: (findFieldInHierarchy(task.javaClass, "mSurfaceControl")?.get(task) as? SurfaceControl)
+                if (sc == null || !sc.isValid) {
+                    logWarn("findTaskSc($taskId): sc=$sc valid=${sc?.isValid} (task=${task.javaClass.name})")
+                    return null
+                }
+                sc
+            } catch (t: Throwable) {
+                logWarn("findTaskSc($taskId) error", t)
+                null
+            }
+        }
+
+        data class RevealTargets(
+            val home: List<SurfaceControl>,
+            val wallpaper: List<SurfaceControl>,
+            val info: String,
         )
+
+        fun collectAndRevealHomeAndWallpaper(
+            controller: Any,
+            openTaskId: Int,
+            tx: SurfaceControl.Transaction,
+        ): RevealTargets {
+            val homeList = ArrayList<SurfaceControl>()
+            val wpList = ArrayList<SurfaceControl>()
+            val seenSc = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<SurfaceControl, Boolean>())
+            var skippedLock = 0
+            var errMsg: String? = null
+            try {
+                val wms = wmsField?.get(controller) ?: return RevealTargets(homeList, wpList, "wms=null")
+                val rootField = wmsRootField ?: findFieldInHierarchy(wms.javaClass, "mRoot")
+                val root = rootField?.get(wms) ?: return RevealTargets(homeList, wpList, "mRoot=null")
+                val anyTask1 = findMethodInHierarchy(root.javaClass, "anyTaskForId", Int::class.javaPrimitiveType!!)
+                val task = if (anyTask1 != null && openTaskId > 0) {
+                    anyTask1.invoke(root, openTaskId)
+                } else null
+
+                val visited = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+                fun isIgnoredOverlay(text: String): Boolean {
+                    val lower = text.lowercase()
+                    return lower.contains("dim layer") ||
+                        lower.contains("dimlayer") ||
+                        lower.contains("inputsink") ||
+                        lower.contains("input sink")
+                }
+
+                fun showContainerTree(node: Any?, depth: Int, targetList: MutableList<SurfaceControl>) {
+                    if (node == null || depth > 5 || !visited.add(node)) return
+                    if (isIgnoredOverlay(node.toString())) return
+                    val getSc = findMethodInHierarchy(node.javaClass, "getSurfaceControl")
+                    val sc = (getSc?.invoke(node) as? SurfaceControl)
+                        ?: (findFieldInHierarchy(node.javaClass, "mSurfaceControl")?.get(node) as? SurfaceControl)
+                    if (sc != null && sc.isValid && !isIgnoredOverlay(sc.toString()) && seenSc.add(sc)) {
+                        tx.setVisibility(sc, true)
+                        tx.setAlpha(sc, 1f)
+                        targetList.add(sc)
+                    }
+                    val children = findFieldInHierarchy(node.javaClass, "mChildren")?.get(node) as? List<*>
+                    if (children != null) {
+                        for (child in children) {
+                            showContainerTree(child, depth + 1, targetList)
+                        }
+                    }
+                }
+
+                if (task != null) {
+                    showContainerTree(task, 0, homeList)
+                }
+
+                val dc = task?.let { findMethodInHierarchy(it.javaClass, "getDisplayContent")?.invoke(it) }
+                    ?: findMethodInHierarchy(root.javaClass, "getDefaultDisplay")?.invoke(root)
+                    ?: findMethodInHierarchy(wms.javaClass, "getDefaultDisplayContentLocked")?.invoke(wms)
+                if (dc != null) {
+                    val wc = findFieldInHierarchy(dc.javaClass, "mWallpaperController")?.get(dc)
+                    if (wc != null) {
+                        val tokens = findFieldInHierarchy(wc.javaClass, "mWallpaperTokens")?.get(wc) as? Iterable<*>
+                        if (tokens != null) {
+                            val allTokens = ArrayList<Any>()
+                            for (token in tokens) {
+                                if (token == null) continue
+                                allTokens.add(token)
+                                val childrenPreview = (findFieldInHierarchy(token.javaClass, "mChildren")?.get(token) as? List<*>)
+                                    ?.joinToString(" ") { it?.toString()?.lowercase() ?: "" } ?: ""
+                                if (childrenPreview.contains("wrapper-lock")) {
+                                    skippedLock++
+                                    continue
+                                }
+                                showContainerTree(token, 0, wpList)
+                            }
+                            if (wpList.isEmpty() && allTokens.isNotEmpty()) {
+                                for (token in allTokens) {
+                                    showContainerTree(token, 0, wpList)
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                errMsg = t.javaClass.simpleName + ":" + (t.message ?: "")
+            }
+            return RevealTargets(homeList, wpList, "home=${homeList.size} wp=${wpList.size} skippedLock=$skippedLock err=$errMsg")
+        }
+
+        data class HomeWakeState(
+            val activityRecord: Any? = null,
+            val task: Any? = null,
+            val prevLaunchBehind: Boolean = false,
+            val info: String = "none",
+        )
+
+        fun wakeHomeActivityForBack(controller: Any, openTaskId: Int): HomeWakeState {
+            var ar: Any? = null
+            var task: Any? = null
+            var prevBehind = false
+            var visOk = false
+            var clientVisOk = false
+            var ensureOk = false
+            var errMsg: String? = null
+            try {
+                val wms = wmsField?.get(controller) ?: return HomeWakeState(info = "wms=null")
+                val globalLock = findFieldInHierarchy(wms.javaClass, "mGlobalLock")?.get(wms)
+                val doWake = {
+                    val root = (wmsRootField ?: findFieldInHierarchy(wms.javaClass, "mRoot"))?.get(wms)
+                    if (root != null && openTaskId > 0) {
+                        val anyTask1 = findMethodInHierarchy(root.javaClass, "anyTaskForId", Int::class.javaPrimitiveType!!)
+                        task = anyTask1?.invoke(root, openTaskId)
+                        val t = task
+                        if (t != null) {
+                            ar = findMethodInHierarchy(t.javaClass, "topRunningActivity")?.invoke(t)
+                                ?: findMethodInHierarchy(t.javaClass, "getTopMostActivity")?.invoke(t)
+                            val targetAr = ar
+                            if (targetAr != null) {
+                                val behindField = findFieldInHierarchy(targetAr.javaClass, "mLaunchTaskBehind")
+                                if (behindField != null) {
+                                    prevBehind = runCatching { behindField.getBoolean(targetAr) }.getOrDefault(false)
+                                    if (!prevBehind) {
+                                        runCatching { behindField.setBoolean(targetAr, true) }
+                                    }
+                                }
+                                clientVisOk = runCatching {
+                                    val m = findMethodInHierarchy(targetAr.javaClass, "setClientVisible", Boolean::class.javaPrimitiveType!!)
+                                    if (m != null) {
+                                        m.invoke(targetAr, true)
+                                        true
+                                    } else false
+                                }.getOrDefault(false)
+                                visOk = runCatching {
+                                    val m1 = findMethodInHierarchy(targetAr.javaClass, "setVisibility", Boolean::class.javaPrimitiveType!!)
+                                    if (m1 != null) {
+                                        m1.invoke(targetAr, true)
+                                        true
+                                    } else {
+                                        val m2 = findMethodInHierarchy(
+                                            targetAr.javaClass,
+                                            "setVisibility",
+                                            Boolean::class.javaPrimitiveType!!,
+                                            Boolean::class.javaPrimitiveType!!
+                                        )
+                                        if (m2 != null) {
+                                            m2.invoke(targetAr, true, false)
+                                            true
+                                        } else false
+                                    }
+                                }.getOrDefault(false)
+                                fun findAnyDeclaredMethod(cls: Class<*>?, name: String): Method? {
+                                    var cur = cls
+                                    while (cur != null) {
+                                        val m = cur.declaredMethods.firstOrNull { it.name == name }
+                                        if (m != null) {
+                                            m.isAccessible = true
+                                            return m
+                                        }
+                                        cur = cur.superclass
+                                    }
+                                    return null
+                                }
+                                fun tryEnsureOn(target: Any?): Boolean {
+                                    if (target == null) return false
+                                    val m = findAnyDeclaredMethod(target.javaClass, "ensureActivitiesVisible") ?: return false
+                                    return runCatching {
+                                        when (m.parameterCount) {
+                                            0 -> { m.invoke(target); true }
+                                            1 -> { m.invoke(target, null); true }
+                                            2 -> { m.invoke(target, null, false); true }
+                                            3 -> { m.invoke(target, null, 0, false); true }
+                                            else -> false
+                                        }
+                                    }.getOrDefault(false)
+                                }
+                                ensureOk = tryEnsureOn(t) || tryEnsureOn(root) ||
+                                    tryEnsureOn(findMethodInHierarchy(t.javaClass, "getDisplayContent")?.invoke(t))
+                                runCatching {
+                                    findMethodInHierarchy(wms.javaClass, "requestTraversal")?.invoke(wms)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (globalLock != null) {
+                    synchronized(globalLock) { doWake() }
+                } else {
+                    doWake()
+                }
+            } catch (t: Throwable) {
+                errMsg = "${t.javaClass.simpleName}:${t.message}"
+            }
+            return HomeWakeState(
+                activityRecord = ar,
+                task = task,
+                prevLaunchBehind = prevBehind,
+                info = "ar=${ar != null} prevB=$prevBehind cVis=$clientVisOk vis=$visOk ensure=$ensureOk err=$errMsg",
+            )
+        }
+
+        fun restoreHomeActivityAfterBack(controller: Any, state: HomeWakeState?, triggerBack: Boolean) {
+            val targetAr = state?.activityRecord ?: return
+            runCatching {
+                val wms = wmsField?.get(controller) ?: return@runCatching
+                val globalLock = findFieldInHierarchy(wms.javaClass, "mGlobalLock")?.get(wms)
+                val doRestore = {
+                    if (!state.prevLaunchBehind) {
+                        runCatching {
+                            findFieldInHierarchy(targetAr.javaClass, "mLaunchTaskBehind")
+                                ?.setBoolean(targetAr, false)
+                        }
+                    }
+                    if (!triggerBack && !state.prevLaunchBehind) {
+                        runCatching {
+                            val m1 = findMethodInHierarchy(targetAr.javaClass, "setVisibility", Boolean::class.javaPrimitiveType!!)
+                            if (m1 != null) {
+                                m1.invoke(targetAr, false)
+                            } else {
+                                findMethodInHierarchy(
+                                    targetAr.javaClass,
+                                    "setVisibility",
+                                    Boolean::class.javaPrimitiveType!!,
+                                    Boolean::class.javaPrimitiveType!!
+                                )?.invoke(targetAr, false, false)
+                            }
+                        }
+                    }
+                }
+                if (globalLock != null) {
+                    synchronized(globalLock) { doRestore() }
+                } else {
+                    doRestore()
+                }
+            }
+        }
 
         private fun readStaticInt(cls: Class<*>, fieldName: String, fallback: Int): Int = runCatching {
             cls.getDeclaredField(fieldName).apply { isAccessible = true }.getInt(null)
@@ -182,7 +588,10 @@ internal object PredictiveBackToHomeHook {
     }
 
     fun install(module: HyperSystemUiModule, loader: ClassLoader, prefs: SharedPreferences) {
+        moduleRef = module
         enabled = readHomeLaunchAnimationSettings(prefs).predictiveBackToHome
+        disabledLogged.set(false)
+        safetyBlockedLogged.set(false)
         if (prefListener == null) {
             val listener = SharedPreferences.OnSharedPreferenceChangeListener { shared, key ->
                 if (key == null || key == KEY_HOME_PREDICTIVE_BACK_TO_HOME) {
@@ -194,14 +603,15 @@ internal object PredictiveBackToHomeHook {
         }
         if (!installed.compareAndSet(false, true)) return
 
+        logInfo("install() called: enabled=$enabled safetyFramework=${ModuleSafetyRuntime.allows(SafetySection.FRAMEWORK)}")
         val api = runCatching { FrameworkApi(loader) }.onFailure { error ->
             installed.set(false)
-            HookModuleLogger.log(module, Log.WARN, TAG, "Could not resolve predictive back framework APIs", error)
+            logWarn("Could not resolve predictive back framework APIs", error)
         }.getOrNull() ?: return
 
         if (api.startPredictiveBackMethod == null) {
             installed.set(false)
-            HookModuleLogger.log(module, Log.WARN, TAG, "BackNavigationController.startPredictiveBackAnimation not found")
+            logWarn("BackNavigationController.startPredictiveBackAnimation not found")
             return
         }
 
@@ -209,7 +619,16 @@ internal object PredictiveBackToHomeHook {
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .setId("hyperchanger:predictive-back-to-home")
             .intercept { chain ->
-                if (!enabled || !ModuleSafetyRuntime.allows(SafetySection.FRAMEWORK)) {
+                if (!enabled) {
+                    if (disabledLogged.compareAndSet(false, true)) {
+                        logInfo("startBackNavigation skipped: predictiveBackToHome=false")
+                    }
+                    return@intercept chain.proceed()
+                }
+                if (!ModuleSafetyRuntime.allows(SafetySection.FRAMEWORK)) {
+                    if (safetyBlockedLogged.compareAndSet(false, true)) {
+                        logWarn("startBackNavigation skipped: FRAMEWORK safety disabled")
+                    }
                     return@intercept chain.proceed()
                 }
                 val controller = chain.thisObject ?: return@intercept chain.proceed()
@@ -225,8 +644,13 @@ internal object PredictiveBackToHomeHook {
                         f.setInt(newAdapter, f.getInt(origAdapter))
                     }
                     val supported = ArrayList<Int>()
-                    val origSupported = api.adapterSupportedField?.get(origAdapter) as? IntArray
-                    origSupported?.forEach { supported.add(it) }
+                    when (val origSupported = api.adapterSupportedField?.get(origAdapter)) {
+                        is IntArray -> origSupported.forEach { supported.add(it) }
+                        is SparseIntArray -> for (i in 0 until origSupported.size()) supported.add(origSupported.keyAt(i))
+                        is Collection<*> -> origSupported.forEach { item ->
+                            if (item is Int) supported.add(item)
+                        }
+                    }
                     if (!supported.contains(TYPE_RETURN_TO_HOME)) {
                         supported.add(TYPE_RETURN_TO_HOME)
                     }
@@ -240,6 +664,7 @@ internal object PredictiveBackToHomeHook {
                 val prepareRemote = runCatching { api.infoIsPrepareRemote.invoke(info) as? Boolean }.getOrNull() ?: false
 
                 if (backType != TYPE_RETURN_TO_HOME || origCb == null || !prepareRemote) {
+                    logInfo("startBackNavigation passthrough: type=$backType hasCb=${origCb != null} prepareRemote=$prepareRemote")
                     session.markPassthrough()
                     return@intercept info
                 }
@@ -261,19 +686,35 @@ internal object PredictiveBackToHomeHook {
                     return@intercept info
                 }
 
-                val started = runCatching { api.startPredictiveBackMethod.invoke(controller) as? Boolean }.getOrDefault(false)
-                if (started != true) {
+                val startedResult = runCatching {
+                    val wms = api.wmsField?.get(controller)
+                    val globalLock = if (wms != null) {
+                        api.globalLockField?.get(wms) ?: runCatching { wms.javaClass.getField("mGlobalLock").get(wms) }.getOrNull()
+                    } else null
+                    if (globalLock != null) {
+                        synchronized(globalLock) {
+                            api.startPredictiveBackMethod.invoke(controller) as? Boolean
+                        }
+                    } else {
+                        api.startPredictiveBackMethod.invoke(controller) as? Boolean
+                    }
+                }
+                val started = startedResult.getOrNull() == true
+                if (!started) {
+                    val err = startedResult.exceptionOrNull()
+                    logWarn("startPredictiveBackAnimation failed: ret=${startedResult.getOrNull()} err=${err?.javaClass?.simpleName}:${err?.message}")
                     runCatching { api.infoCallbackField.set(info, origCb) }
                     session.markPassthrough()
                     activeSession.compareAndSet(session, null)
                     return@intercept info
                 }
 
+                logInfo("startPredictiveBackAnimation started (runnerParams=${api.runnerStartParamCount})")
                 session.armWatchdog()
                 info
             }
 
-        HookModuleLogger.log(module, Log.INFO, TAG, "Installed Android predictive back-to-home framework hook")
+        logInfo("Installed Android predictive back-to-home framework hook (enabled=$enabled, runnerStartArgs=${api.runnerStartParamCount})")
     }
 
     private class BackToHomeSession(
@@ -288,6 +729,10 @@ internal object PredictiveBackToHomeHook {
 
         private var closingLeash: SurfaceControl? = null
         private var openingLeash: SurfaceControl? = null
+        private var homeSurfaces: List<SurfaceControl> = emptyList()
+        private var wpSurfaces: List<SurfaceControl> = emptyList()
+        private var homeWakeState: FrameworkApi.HomeWakeState? = null
+        private var lastHomeScale = 1f
         private var boundsWidth = 1080f
         private var boundsHeight = 2400f
         private var prepareOpenToken: IBinder? = null
@@ -295,6 +740,8 @@ internal object PredictiveBackToHomeHook {
 
         private var startY = 0f
         private var startRecorded = false
+        private var progressLogged = false
+        private var transformLogged = false
         private var lastProgress = 0f
         private var lastTouchY = 0f
         private var lastSwipeEdge = 0
@@ -334,8 +781,17 @@ internal object PredictiveBackToHomeHook {
                 }
                 if (code == api.txRunnerOnAnimationStart) {
                     data.enforceInterface(DESCRIPTOR_BACK_RUNNER)
+                    val isFourArg = api.runnerStartParamCount == 4
                     val targets = data.createTypedArray(api.remoteTargetCreator)
-                    val openToken = data.readStrongBinder()
+                    var wallpapers: Array<Any?>? = null
+                    var nonApps: Array<Any?>? = null
+                    var openToken: IBinder? = null
+                    if (isFourArg) {
+                        wallpapers = data.createTypedArray(api.remoteTargetCreator)
+                        nonApps = data.createTypedArray(api.remoteTargetCreator)
+                    } else {
+                        openToken = data.readStrongBinder()
+                    }
                     val finishedBinder = data.readStrongBinder()
                     val finishedIface = finishedBinder?.let {
                         runCatching { api.finishedAsInterface.invoke(null, it) }.getOrNull()
@@ -343,17 +799,20 @@ internal object PredictiveBackToHomeHook {
                     if (passthrough) {
                         runCatching {
                             if (origRunner != null && api.runnerOnAnimationStart != null) {
-                                val typedArray = java.lang.reflect.Array.newInstance(
-                                    api.remoteTargetClass,
-                                    targets?.size ?: 0,
-                                )
-                                targets?.forEachIndexed { i, item ->
-                                    java.lang.reflect.Array.set(typedArray, i, item)
+                                fun toTyped(srcArr: Array<Any?>?): Any {
+                                    val arr = java.lang.reflect.Array.newInstance(api.remoteTargetClass, srcArr?.size ?: 0)
+                                    srcArr?.forEachIndexed { i, item -> java.lang.reflect.Array.set(arr, i, item) }
+                                    return arr
                                 }
-                                api.runnerOnAnimationStart.invoke(origRunner, typedArray, openToken, finishedIface)
+                                if (isFourArg) {
+                                    api.runnerOnAnimationStart.invoke(origRunner, toTyped(targets), toTyped(wallpapers), toTyped(nonApps), finishedIface)
+                                } else {
+                                    api.runnerOnAnimationStart.invoke(origRunner, toTyped(targets), openToken, finishedIface)
+                                }
                             }
                         }
                     } else {
+                        logInfo("onAnimationStart: args=${api.runnerStartParamCount} apps=${targets?.size ?: -1} wallpapers=${wallpapers?.size ?: -1} hasToken=${openToken != null} hasFin=${finishedIface != null}")
                         onAnimationStart(targets, openToken, finishedIface)
                     }
                     return true
@@ -427,8 +886,12 @@ internal object PredictiveBackToHomeHook {
                     if (target == null) return@forEach
                     val mode = runCatching { api.targetModeField.getInt(target) }.getOrDefault(-1)
                     val leash = runCatching { api.targetLeashField.get(target) as? SurfaceControl }.getOrNull()
-                    if (mode == MODE_CLOSING && leash != null && leash.isValid) {
-                        closingLeash = leash
+                    val taskId = runCatching { api.targetTaskIdField?.getInt(target) ?: -1 }.getOrDefault(-1)
+                    val realTaskSc = api.findTaskSurfaceControl(controller, taskId)
+                    logInfo("target: mode=$mode taskId=$taskId valid=${leash?.isValid == true} leash=$leash taskSc=$realTaskSc")
+                    if (mode == MODE_CLOSING && (realTaskSc != null || (leash != null && leash.isValid))) {
+                        val activeSc = realTaskSc ?: leash!!
+                        closingLeash = activeSc
                         val rect = runCatching {
                             (api.targetScreenBoundsField?.get(target) as? Rect)?.takeIf { !it.isEmpty }
                                 ?: (api.targetLocalBoundsField?.get(target) as? Rect)?.takeIf { !it.isEmpty }
@@ -437,17 +900,54 @@ internal object PredictiveBackToHomeHook {
                             boundsWidth = max(1f, rect.width().toFloat())
                             boundsHeight = max(1f, rect.height().toFloat())
                         }
-                    } else if (mode == MODE_OPENING && leash != null && leash.isValid) {
-                        openingLeash = leash
                         runCatching {
                             SurfaceControl.Transaction().use { tx ->
-                                tx.setAlpha(leash, 1f)
-                                tx.setVisibility(leash, true)
+                                tx.setVisibility(activeSc, true)
+                                tx.setAlpha(activeSc, 1f)
+                                api.txSetWindowCropMethod?.invoke(tx, activeSc, boundsWidth.toInt(), boundsHeight.toInt())
                                 tx.apply()
                             }
+                        }.onFailure { err ->
+                            logWarn("onAnimationStart closing tx failed", err)
+                        }
+                    } else if (mode == MODE_OPENING && (realTaskSc != null || (leash != null && leash.isValid))) {
+                        val activeOpen = realTaskSc ?: leash!!
+                        openingLeash = activeOpen
+                        runCatching {
+                            SurfaceControl.Transaction().use { tx ->
+                                tx.setAlpha(activeOpen, 1f)
+                                tx.setVisibility(activeOpen, true)
+                                val wake = api.wakeHomeActivityForBack(controller, taskId)
+                                homeWakeState = wake
+                                logInfo("wakeHome(task=$taskId): ${wake.info}")
+                                val revealed = api.collectAndRevealHomeAndWallpaper(controller, taskId, tx)
+                                homeSurfaces = revealed.home
+                                wpSurfaces = revealed.wallpaper
+                                // Leave wallpaper/home native Z-order intact so HyperOS 4 does not hide wallpaper.
+                                tx.apply()
+                                logInfo("revealHome(task=$taskId): ${revealed.info}")
+                            }
+                        }.onFailure { err ->
+                            logWarn("onAnimationStart opening tx failed", err)
                         }
                     }
                 }
+                val cSc = closingLeash
+                val oSc = openingLeash
+                if (cSc != null && oSc != null && cSc.isValid && oSc.isValid) {
+                    runCatching {
+                        SurfaceControl.Transaction().use { tx ->
+                            if (api.txSetRelativeLayerMethod != null) {
+                                api.txSetRelativeLayerMethod.invoke(tx, cSc, oSc, 1)
+                            } else {
+                                api.txSetLayerMethod?.invoke(tx, oSc, 0)
+                                api.txSetLayerMethod?.invoke(tx, cSc, 100)
+                            }
+                            tx.apply()
+                        }
+                    }.onFailure { err -> logWarn("setRelativeLayer failed", err) }
+                }
+                logInfo("onAnimationStart bound: closing=${closingLeash?.isValid == true} opening=${openingLeash?.isValid == true} size=${boundsWidth.toInt()}x${boundsHeight.toInt()} closingSc=$cSc")
                 if (lastProgress > 0.001f) {
                     applyProgressLocked(lastProgress, lastTouchY, lastSwipeEdge)
                 }
@@ -463,6 +963,7 @@ internal object PredictiveBackToHomeHook {
                 lastSwipeEdge = edge
                 startRecorded = true
             }
+            logInfo("onBackStarted: edge=$edge y=${touchY.toInt()} closing=${closingLeash?.isValid == true}")
             runCatching { origCallback?.let { api.cbOnBackStarted.invoke(it, event) } }
         }
 
@@ -479,6 +980,10 @@ internal object PredictiveBackToHomeHook {
                     lastProgress = progress
                     lastTouchY = touchY
                     lastSwipeEdge = edge
+                    if (!progressLogged && progress > 0.001f) {
+                        progressLogged = true
+                        logInfo("onBackProgressed first: p=$progress closing=${closingLeash?.isValid == true}")
+                    }
                     applyProgressLocked(progress, touchY, edge)
                 }
             }
@@ -486,6 +991,7 @@ internal object PredictiveBackToHomeHook {
         }
 
         private fun onBackCancelled() {
+            logInfo("onBackCancelled: lastP=$lastProgress closing=${closingLeash?.isValid == true}")
             runCatching { origCallback?.let { api.cbOnBackCancelled.invoke(it) } }
             val startScale: Float
             val startPosX: Float
@@ -514,62 +1020,88 @@ internal object PredictiveBackToHomeHook {
             )
         }
 
-        private fun onBackInvoked() {
-            // Invoke the app's back callback first so WindowManager creates the real close transition.
-            runCatching { origCallback?.let { api.cbOnBackInvoked.invoke(it) } }
-            val startScale: Float
-            val startPosX: Float
-            val startPosY: Float
-            val startCorner: Float
-            val targetX: Float
-            val targetY: Float
+        private fun writeHandoffForHome() {
+            val s: Float
+            val px: Float
+            val py: Float
+            val cornerPx: Float
+            val bw: Float
+            val bh: Float
             synchronized(lock) {
-                if (finished) return
-                startScale = lastScale
-                startPosX = lastPosX
-                startPosY = lastPosY
-                startCorner = lastCorner
-                val endScale = (startScale * 0.88f).coerceAtLeast(0.72f)
-                val dir = if (lastSwipeEdge == 0) 1f else -1f
-                targetX = (boundsWidth - boundsWidth * endScale) * 0.5f + dir * boundsWidth * 0.06f
-                targetY = (boundsHeight - boundsHeight * endScale) * 0.5f + boundsHeight * 0.02f
+                s = lastScale.coerceIn(0.45f, 1.0f)
+                px = lastPosX
+                py = lastPosY
+                cornerPx = (lastCorner * s).coerceIn(0f, 260f)
+                bw = boundsWidth
+                bh = boundsHeight
             }
-            animateSettlement(
-                durationMs = 140L,
-                triggerBack = true,
-                fromScale = startScale,
-                toScale = (startScale * 0.88f).coerceAtLeast(0.72f),
-                fromX = startPosX,
-                toX = targetX,
-                fromY = startPosY,
-                toY = targetY,
-                fromCorner = startCorner,
-                toCorner = max(startCorner, 110f),
-                fromAlpha = 1f,
-                toAlpha = 0f,
+            if (s >= 0.995f) return
+            val nowMs = SystemClock.uptimeMillis()
+            val payload = "$nowMs $s $px $py $cornerPx $bw $bh"
+            val propErr = runCatching {
+                val sp = Class.forName("android.os.SystemProperties")
+                sp.getMethod("set", String::class.java, String::class.java)
+                    .invoke(null, "debug.hc.pb", payload)
+            }.exceptionOrNull()
+            val paths = arrayOf(
+                "/data/system/hc_predback_handoff",
+                "/data/user/0/com.miui.home/files/hc_predback_handoff",
             )
+            var wrote = ""
+            for (p in paths) {
+                runCatching {
+                    val f = java.io.File(p)
+                    f.writeText("$payload\n")
+                    f.setReadable(true, false)
+                    f.setWritable(true, true)
+                    wrote += if (wrote.isEmpty()) p else ",$p"
+                }
+            }
+            logInfo("handoff prop=${if (propErr == null) "ok" else propErr.javaClass.simpleName} wrote=[$wrote] ms=$nowMs s=$s x=${px.toInt()} y=${py.toInt()} c=${cornerPx.toInt()}")
+        }
+
+        private fun clearHandoffForHome() {
+            runCatching {
+                val sp = Class.forName("android.os.SystemProperties")
+                sp.getMethod("set", String::class.java, String::class.java)
+                    .invoke(null, "debug.hc.pb", "")
+            }
+            for (path in arrayOf(
+                "/data/system/hc_predback_handoff",
+                "/data/user/0/com.miui.home/files/hc_predback_handoff",
+            )) {
+                runCatching { java.io.File(path).delete() }
+            }
+        }
+
+        private fun onBackInvoked() {
+            logInfo("onBackInvoked(handoff-B): lastP=$lastProgress closing=${closingLeash?.isValid == true} scale=$lastScale")
+            writeHandoffForHome()
+            complete(triggerBack = true)
         }
 
         private fun applyProgressLocked(rawProgress: Float, touchY: Float, swipeEdge: Int) {
             val leash = closingLeash ?: return
             if (!leash.isValid) return
             val p = 1f - (1f - rawProgress) * (1f - rawProgress) // Decelerate curve
-            val scale = 1f - 0.14f * p
+            val scale = 1f - 0.16f * p
             val dir = if (swipeEdge == 0) 1f else -1f
             val baseX = (boundsWidth - boundsWidth * scale) * 0.5f
             val baseY = (boundsHeight - boundsHeight * scale) * 0.5f
-            val shiftX = dir * boundsWidth * 0.045f * p
+            val shiftX = dir * boundsWidth * 0.032f * p
             val shiftY = ((touchY - startY) * 0.12f).coerceIn(-boundsHeight * 0.04f, boundsHeight * 0.04f)
             val posX = baseX + shiftX
             val posY = baseY + shiftY
-            val corner = (96f * p) / scale.coerceAtLeast(0.1f)
+            val corner = (68f * p) / scale.coerceAtLeast(0.1f)
+            val homeScale = 1.04f - 0.04f * p
 
             lastScale = scale
             lastPosX = posX
             lastPosY = posY
             lastCorner = corner
+            lastHomeScale = homeScale
 
-            applyTransform(leash, scale, posX, posY, corner, 1f)
+            applyTransform(leash, scale, posX, posY, corner, 1f, homeScale)
         }
 
         private fun applyTransform(
@@ -579,16 +1111,79 @@ internal object PredictiveBackToHomeHook {
             posY: Float,
             corner: Float,
             alpha: Float,
+            homeScale: Float = 1f,
+            sync: Boolean = false,
         ) {
             if (!leash.isValid) return
+            val logNow = !transformLogged
+            if (logNow) transformLogged = true
             runCatching {
                 SurfaceControl.Transaction().use { tx ->
-                    api.txSetMatrixMethod.invoke(tx, leash, scale, 0f, 0f, scale)
+                    val oSc = openingLeash
+                    val wps = wpSurfaces
+                    // Keep wallpaper surfaces visible at alpha=1 every frame so the backdrop behind
+                    // the shrinking card never drops to pure black (as seen in v11 at 4.10s-4.65s
+                    // and 6.80s-7.00s), without applying per-frame background blur.
+                    for (i in wps.indices) {
+                        val wSc = wps[i]
+                        if (wSc.isValid) {
+                            tx.setVisibility(wSc, true)
+                            tx.setAlpha(wSc, 1f)
+                        }
+                    }
+                    val homes = homeSurfaces
+                    for (i in homes.indices) {
+                        val hSc = homes[i]
+                        if (hSc.isValid) {
+                            tx.setVisibility(hSc, true)
+                            tx.setAlpha(hSc, 1f)
+                        }
+                    }
+                    if (oSc != null && oSc.isValid) {
+                        tx.setVisibility(oSc, true)
+                        tx.setAlpha(oSc, 1f)
+                        val hx = (boundsWidth - boundsWidth * homeScale) * 0.5f
+                        val hy = (boundsHeight - boundsHeight * homeScale) * 0.5f
+                        runCatching {
+                            if (api.txSetScaleMethod != null) {
+                                api.txSetScaleMethod.invoke(tx, oSc, homeScale, homeScale)
+                            } else {
+                                api.txSetMatrixMethod.invoke(tx, oSc, homeScale, 0f, 0f, homeScale)
+                            }
+                            tx.setPosition(oSc, hx, hy)
+                        }
+                        runCatching { api.txSetRelativeLayerMethod?.invoke(tx, leash, oSc, 1) }
+                    }
+                    tx.setVisibility(leash, true)
+                    api.txSetWindowCropMethod?.invoke(tx, leash, boundsWidth.toInt(), boundsHeight.toInt())
+                    val matrixErr = runCatching {
+                        if (api.txSetScaleMethod != null) {
+                            api.txSetScaleMethod.invoke(tx, leash, scale, scale)
+                        } else {
+                            api.txSetMatrixMethod.invoke(tx, leash, scale, 0f, 0f, scale)
+                        }
+                    }.exceptionOrNull()
                     tx.setPosition(leash, posX, posY)
-                    api.txSetCornerRadiusMethod.invoke(tx, leash, corner)
+                    val cornerErr = runCatching {
+                        api.txSetCornerRadiusMethod?.invoke(tx, leash, corner)
+                    }.exceptionOrNull()
                     tx.setAlpha(leash, alpha.coerceIn(0f, 1f))
-                    tx.apply()
+                    if (sync) {
+                        val method = txApplySyncMethod
+                        if (method != null) {
+                            runCatching { method.invoke(tx, true) }.onFailure { tx.apply() }
+                        } else {
+                            tx.apply()
+                        }
+                    } else {
+                        tx.apply()
+                    }
+                    if (logNow) {
+                        logInfo("applyTransform ok: s=$scale x=${posX.toInt()} y=${posY.toInt()} c=${corner.toInt()} a=$alpha mErr=${matrixErr?.javaClass?.simpleName} cErr=${cornerErr?.javaClass?.simpleName}")
+                    }
                 }
+            }.onFailure { err ->
+                logWarn("applyTransform failed", err)
             }
         }
 
@@ -622,7 +1217,8 @@ internal object PredictiveBackToHomeHook {
                         val y = fromY + (toY - fromY) * eased
                         val c = fromCorner + (toCorner - fromCorner) * eased
                         val a = fromAlpha + (toAlpha - fromAlpha) * eased
-                        applyTransform(leash, s, x, y, c, a)
+                        val hs = if (triggerBack) (lastHomeScale + (1f - lastHomeScale) * eased) else (lastHomeScale + (1.04f - lastHomeScale) * eased)
+                        applyTransform(leash, s, x, y, c, a, hs)
                     }
                     if (t < 1f) {
                         animHandler.postDelayed(this, 8L)
@@ -639,16 +1235,84 @@ internal object PredictiveBackToHomeHook {
             synchronized(lock) {
                 if (finished) return
                 finished = true
-                if (!triggerBack) {
-                    closingLeash?.let { if (it.isValid) applyTransform(it, 1f, 0f, 0f, 0f, 1f) }
+                val scToReset = closingLeash
+                val holdScale = lastScale
+                val holdX = lastPosX
+                val holdY = lastPosY
+                val holdCorner = lastCorner
+                if (scToReset != null && scToReset.isValid) {
+                    if (triggerBack) {
+                        // Keep the closing Task pinned at its exact handoff pose while com.miui.home
+                        // starts its frame-0 locked CLOSE_TO_HOME SurfaceFlinger animation.
+                        applyTransform(scToReset, holdScale, holdX, holdY, holdCorner, 1f, sync = true)
+                    } else {
+                        applyTransform(scToReset, 1f, 0f, 0f, 0f, 1f)
+                    }
                 }
                 val cb = finishedCallback
                 val token = prepareOpenToken
                 finishedCallback = null
                 prepareOpenToken = null
+                val oToReset = openingLeash
+                if (oToReset != null && oToReset.isValid) {
+                    runCatching {
+                        SurfaceControl.Transaction().use { tx ->
+                            if (api.txSetScaleMethod != null) {
+                                api.txSetScaleMethod.invoke(tx, oToReset, 1f, 1f)
+                            } else {
+                                api.txSetMatrixMethod.invoke(tx, oToReset, 1f, 0f, 0f, 1f)
+                            }
+                            tx.setPosition(oToReset, 0f, 0f)
+                            runCatching { api.txSetBackgroundBlurRadiusMethod?.invoke(tx, oToReset, 0) }
+                            for (wSc in wpSurfaces) {
+                                if (wSc.isValid) {
+                                    runCatching { api.txSetBackgroundBlurRadiusMethod?.invoke(tx, wSc, 0) }
+                                }
+                            }
+                            tx.apply()
+                        }
+                    }
+                }
                 closingLeash = null
                 openingLeash = null
-                notifyFinishedLocked(triggerBack, cb, token)
+                val wakeToRestore = homeWakeState
+                homeWakeState = null
+                homeSurfaces = emptyList()
+                wpSurfaces = emptyList()
+                lastHomeScale = 1f
+                api.restoreHomeActivityAfterBack(controller, wakeToRestore, triggerBack)
+                if (triggerBack) {
+                    runCatching { origCallback?.let { api.cbOnBackInvoked.invoke(it) } }
+                    if (scToReset != null && scToReset.isValid) {
+                        // Synchronously re-pin immediately after onBackInvoked() and across the
+                        // handoff window so Task never flashes back to 1.0x before frame 0 takeover.
+                        applyTransform(scToReset, holdScale, holdX, holdY, holdCorner, 1f, sync = true)
+                        val pinActive = java.util.concurrent.atomic.AtomicBoolean(true)
+                        // Stop pinning at 40ms so com.miui.home takes full control cleanly once
+                        // CLOSE_TO_HOME begins, and defer finishTransition() to 95ms so we never
+                        // terminate the animation layer early on slower releases (as in v23 g1-g3).
+                        val pinDelays = longArrayOf(2L, 4L, 8L, 12L, 16L, 20L, 24L, 32L, 40L)
+                        for (d in pinDelays) {
+                            animHandler.postDelayed({
+                                if (pinActive.get() && scToReset.isValid) {
+                                    applyTransform(scToReset, holdScale, holdX, holdY, holdCorner, 1f, sync = true)
+                                }
+                            }, d)
+                        }
+                        animHandler.postDelayed({
+                            pinActive.set(false)
+                            notifyFinishedLocked(triggerBack, cb, token)
+                            if (scToReset.isValid) {
+                                applyTransform(scToReset, 1f, 0f, 0f, 0f, 1f)
+                            }
+                        }, 95L)
+                    } else {
+                        notifyFinishedLocked(triggerBack, cb, token)
+                    }
+                } else {
+                    notifyFinishedLocked(triggerBack, cb, token)
+                }
+
             }
             activeSession.compareAndSet(this, null)
         }
@@ -657,14 +1321,41 @@ internal object PredictiveBackToHomeHook {
             animHandler.removeCallbacks(watchdog)
             synchronized(lock) {
                 if (finished) return
+                logWarn("abort: reason=$reason progress=$lastProgress closing=${closingLeash?.isValid == true}")
                 finished = true
                 closingLeash?.let { if (it.isValid) applyTransform(it, 1f, 0f, 0f, 0f, 1f) }
                 val cb = finishedCallback
                 val token = prepareOpenToken
                 finishedCallback = null
                 prepareOpenToken = null
+                val oToReset = openingLeash
+                if (oToReset != null && oToReset.isValid) {
+                    runCatching {
+                        SurfaceControl.Transaction().use { tx ->
+                            if (api.txSetScaleMethod != null) {
+                                api.txSetScaleMethod.invoke(tx, oToReset, 1f, 1f)
+                            } else {
+                                api.txSetMatrixMethod.invoke(tx, oToReset, 1f, 0f, 0f, 1f)
+                            }
+                            tx.setPosition(oToReset, 0f, 0f)
+                            runCatching { api.txSetBackgroundBlurRadiusMethod?.invoke(tx, oToReset, 0) }
+                            for (wSc in wpSurfaces) {
+                                if (wSc.isValid) {
+                                    runCatching { api.txSetBackgroundBlurRadiusMethod?.invoke(tx, wSc, 0) }
+                                }
+                            }
+                            tx.apply()
+                        }
+                    }
+                }
                 closingLeash = null
                 openingLeash = null
+                val wakeToRestore = homeWakeState
+                homeWakeState = null
+                homeSurfaces = emptyList()
+                wpSurfaces = emptyList()
+                lastHomeScale = 1f
+                api.restoreHomeActivityAfterBack(controller, wakeToRestore, false)
                 if (reason != "runner-cancelled") {
                     notifyFinishedLocked(false, cb, token)
                 }

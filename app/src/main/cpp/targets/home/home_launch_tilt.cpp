@@ -6,6 +6,7 @@
 #include <elf.h>
 #include <link.h>
 #include <pthread.h>
+#include <sys/system_properties.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -85,6 +86,30 @@ std::atomic<uint64_t> g_start_calls{0};
 std::atomic<uint64_t> g_hw_rewrites{0};
 std::atomic<uint64_t> g_tilt_takeovers{0};
 std::atomic<uint64_t> g_icon_noclip_rewrites{0};
+std::atomic<uint64_t> g_tx_frames{0};
+std::atomic<uint64_t> g_nz_frames{0};
+std::atomic<uint64_t> g_zero_env_frames{0};
+std::atomic<uint64_t> g_cancel_status0{0};
+std::atomic<uint64_t> g_cancel_adjust{0};
+std::atomic<uint64_t> g_cancel_stop{0};
+std::atomic<uint64_t> g_cancel_restart{0};
+std::atomic<int> g_last_tx_rc{0};
+std::atomic<int> g_last_sf_status{-99};
+std::atomic<int> g_last_rx_mrad{0};
+std::atomic<int> g_last_ry_mrad{0};
+std::atomic<int> g_last_depth{0};
+std::atomic<int> g_last_env_x1000{0};
+std::atomic<int> g_last_sy_x1000{0};
+std::atomic<int> g_last_anim_type{-1};
+std::atomic<int> g_last_is_open{-1};
+std::atomic<uint64_t> g_open_nz{0};
+std::atomic<uint64_t> g_close_nz{0};
+std::atomic<int> g_open_peak_rx_mrad{0};
+std::atomic<int> g_open_peak_ry_mrad{0};
+std::atomic<int> g_close_peak_rx_mrad{0};
+std::atomic<int> g_close_peak_ry_mrad{0};
+std::atomic<int> g_open_last_depth{0};
+std::atomic<int> g_close_last_depth{0};
 std::atomic<float> g_display_w{0.0f};
 std::atomic<float> g_display_h{0.0f};
 LaunchCurveConfig g_cfg{};
@@ -331,12 +356,41 @@ void *resolve_symbol(const MappedElfView &elf, const char *name) {
 void write_status_file(const char *state) {
     FILE *fp = std::fopen(kStatusPath, "w");
     if (fp == nullptr) return;
-    std::fprintf(fp, "%s start=%llu hw=%llu tilt=%llu noclip=%llu\n",
-                 state,
-                 static_cast<unsigned long long>(g_start_calls.load(std::memory_order_relaxed)),
-                 static_cast<unsigned long long>(g_hw_rewrites.load(std::memory_order_relaxed)),
-                 static_cast<unsigned long long>(g_tilt_takeovers.load(std::memory_order_relaxed)),
-                 static_cast<unsigned long long>(g_icon_noclip_rewrites.load(std::memory_order_relaxed)));
+    std::fprintf(
+        fp,
+        "%s start=%llu hw=%llu tilt=%llu noclip=%llu frames=%llu nz=%llu zenv=%llu "
+        "c_st0=%llu c_adj=%llu c_stop=%llu c_new=%llu tx_rc=%d st=%d type=%d open=%d "
+        "rx=%.4f ry=%.4f env=%.3f sy=%.3f depth=%d "
+        "o_nz=%llu o_prx=%.3f o_pry=%.3f o_d=%d c_nz=%llu c_prx=%.3f c_pry=%.3f c_d=%d\n",
+        state,
+        static_cast<unsigned long long>(g_start_calls.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(g_hw_rewrites.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(g_tilt_takeovers.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(g_icon_noclip_rewrites.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(g_tx_frames.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(g_nz_frames.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(g_zero_env_frames.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(g_cancel_status0.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(g_cancel_adjust.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(g_cancel_stop.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(g_cancel_restart.load(std::memory_order_relaxed)),
+        g_last_tx_rc.load(std::memory_order_relaxed),
+        g_last_sf_status.load(std::memory_order_relaxed),
+        g_last_anim_type.load(std::memory_order_relaxed),
+        g_last_is_open.load(std::memory_order_relaxed),
+        static_cast<float>(g_last_rx_mrad.load(std::memory_order_relaxed)) / 1000.0f,
+        static_cast<float>(g_last_ry_mrad.load(std::memory_order_relaxed)) / 1000.0f,
+        static_cast<float>(g_last_env_x1000.load(std::memory_order_relaxed)) / 1000.0f,
+        static_cast<float>(g_last_sy_x1000.load(std::memory_order_relaxed)) / 1000.0f,
+        g_last_depth.load(std::memory_order_relaxed),
+        static_cast<unsigned long long>(g_open_nz.load(std::memory_order_relaxed)),
+        static_cast<float>(g_open_peak_rx_mrad.load(std::memory_order_relaxed)) / 1000.0f,
+        static_cast<float>(g_open_peak_ry_mrad.load(std::memory_order_relaxed)) / 1000.0f,
+        g_open_last_depth.load(std::memory_order_relaxed),
+        static_cast<unsigned long long>(g_close_nz.load(std::memory_order_relaxed)),
+        static_cast<float>(g_close_peak_rx_mrad.load(std::memory_order_relaxed)) / 1000.0f,
+        static_cast<float>(g_close_peak_ry_mrad.load(std::memory_order_relaxed)) / 1000.0f,
+        g_close_last_depth.load(std::memory_order_relaxed));
     std::fclose(fp);
 }
 
@@ -752,10 +806,10 @@ void apply_tilt_3d_frame(void *tx_buf, const ActiveAnim &a, float p, float t_sec
 
     // On open: blend spring + time (0.45/0.55) so 3D tilt stays visible as the window expands.
     // On exit: track spring progress cleanly so tilt finishes smoothly as the window lands.
-    const float hold_dur = std::clamp(response_sec * (a.is_open ? 1.20f : 0.90f), 0.22f, 0.54f);
+    const float hold_dur = std::clamp(response_sec * (a.is_open ? 0.95f : 0.90f), 0.22f, 0.46f);
     const float t_norm = std::clamp(t_sec / hold_dur, 0.0f, 1.0f);
     const float u = a.is_open
-        ? std::clamp(0.45f * clamped_p + 0.55f * t_norm, 0.0f, 1.0f)
+        ? std::clamp(0.35f * clamped_p + 0.65f * t_norm, 0.0f, 1.0f)
         : std::clamp(0.75f * clamped_p + 0.25f * t_norm, 0.0f, 1.0f);
 
     const float raw_env = std::clamp(std::sin(kPi * std::pow(u, a.curve.tilt_power)), 0.0f, 1.0f);
@@ -774,10 +828,13 @@ void apply_tilt_3d_frame(void *tx_buf, const ActiveAnim &a, float p, float t_sec
     const float cur_w = std::max(40.0f, a.params.width.start + (a.params.width.end - a.params.width.start) * clamped_p);
     const float cur_h = std::max(40.0f, a.params.height.start + (a.params.height.end - a.params.height.start) * clamped_p);
     const float h_frac = cur_h / std::max(a.full_h, 1.0f);
-    const float size_fade = std::clamp((h_frac - 0.22f) / 0.18f, 0.0f, 1.0f);
+    const float fade_start = a.is_open ? 0.12f : 0.20f;
+    const float fade_span = a.is_open ? 0.14f : 0.16f;
+    const float size_fade = std::clamp((h_frac - fade_start) / fade_span, 0.0f, 1.0f);
     envelope *= size_fade * size_fade * (3.0f - 2.0f * size_fade);
 
     if (envelope <= 0.0005f) {
+        g_zero_env_frames.fetch_add(1, std::memory_order_relaxed);
         reset_surface_rotation(tx_buf, a.raw_sc);
         return;
     }
@@ -785,8 +842,8 @@ void apply_tilt_3d_frame(void *tx_buf, const ActiveAnim &a, float p, float t_sec
     const float dir = a.is_open ? 1.0f : -1.0f;
     // Cap effective angles and keep screen_depth >= 1.05 * display_h (~2780px) so even a 4x
     // transient scaleY lag between worker and SurfaceFlinger stays strictly w' > 0.30 (zero spikes).
-    const float eff_x = std::min(a.curve.tilt_max_rad * 1.25f, 0.36f);
-    const float eff_y = std::min(a.curve.tilt_max_rad * 1.05f, 0.30f);
+    const float eff_x = std::min(a.curve.tilt_max_rad * 1.25f, 0.30f);
+    const float eff_y = std::min(a.curve.tilt_max_rad * 1.05f, 0.25f);
     const float rot_x = -dir * a.norm_y * envelope * eff_x;
     const float rot_y = dir * a.norm_x * envelope * eff_y;
 
@@ -809,6 +866,33 @@ void apply_tilt_3d_frame(void *tx_buf, const ActiveAnim &a, float p, float t_sec
         est_scale_y = std::max(0.06f, std::max(sx, sy));
     }
     const float dyn_space_depth = a.screen_depth / est_scale_y;
+
+    g_nz_frames.fetch_add(1, std::memory_order_relaxed);
+    g_last_rx_mrad.store(static_cast<int>(rot_x * 1000.0f), std::memory_order_relaxed);
+    g_last_ry_mrad.store(static_cast<int>(rot_y * 1000.0f), std::memory_order_relaxed);
+    g_last_env_x1000.store(static_cast<int>(envelope * 1000.0f), std::memory_order_relaxed);
+    g_last_sy_x1000.store(static_cast<int>(est_scale_y * 1000.0f), std::memory_order_relaxed);
+    g_last_depth.store(static_cast<int>(dyn_space_depth), std::memory_order_relaxed);
+    g_last_anim_type.store(a.params.anim_type, std::memory_order_relaxed);
+    g_last_is_open.store(a.is_open ? 1 : 0, std::memory_order_relaxed);
+    const int rx_m = static_cast<int>(rot_x * 1000.0f);
+    const int ry_m = static_cast<int>(rot_y * 1000.0f);
+    const int d_i = static_cast<int>(dyn_space_depth);
+    if (a.is_open) {
+        g_open_nz.fetch_add(1, std::memory_order_relaxed);
+        g_open_last_depth.store(d_i, std::memory_order_relaxed);
+        int cur = g_open_peak_rx_mrad.load(std::memory_order_relaxed);
+        if (std::abs(rx_m) > std::abs(cur)) g_open_peak_rx_mrad.store(rx_m, std::memory_order_relaxed);
+        cur = g_open_peak_ry_mrad.load(std::memory_order_relaxed);
+        if (std::abs(ry_m) > std::abs(cur)) g_open_peak_ry_mrad.store(ry_m, std::memory_order_relaxed);
+    } else {
+        g_close_nz.fetch_add(1, std::memory_order_relaxed);
+        g_close_last_depth.store(d_i, std::memory_order_relaxed);
+        int cur = g_close_peak_rx_mrad.load(std::memory_order_relaxed);
+        if (std::abs(rx_m) > std::abs(cur)) g_close_peak_rx_mrad.store(rx_m, std::memory_order_relaxed);
+        cur = g_close_peak_ry_mrad.load(std::memory_order_relaxed);
+        if (std::abs(ry_m) > std::abs(cur)) g_close_peak_ry_mrad.store(ry_m, std::memory_order_relaxed);
+    }
 
     void *sp_sc_storage = a.raw_sc;
     g_tx_set_surface_rotation(
@@ -843,7 +927,7 @@ void *anim_worker_thread(void *) {
                 const float p = eval_spring_curve(t_sec, d, r, v);
                 const float p_next = eval_spring_curve(t_sec + 0.008f, d, r, v);
                 const float effective_max_dur = std::max(it->curve.max_duration_sec, r * 1.65f);
-                const float hold_dur = std::clamp(r * (it->is_open ? 1.20f : 0.90f), 0.22f, 0.54f);
+                const float hold_dur = std::clamp(r * (it->is_open ? 0.95f : 0.90f), 0.22f, 0.46f);
                 const bool settled = (std::fabs(1.0f - p) < 0.002f && std::fabs(p_next - p) < 0.0012f && t_sec >= hold_dur);
                 const bool done = settled || (t_sec >= effective_max_dur);
                 apply_tilt_3d_frame(tx_buf, *it, done ? 1.0f : p, t_sec, r, done);
@@ -857,8 +941,14 @@ void *anim_worker_thread(void *) {
         }
 
         if (has_work) {
-            g_tx_apply(tx_buf, false, true);
+            const int rc = g_tx_apply(tx_buf, false, true);
+            g_last_tx_rc.store(rc, std::memory_order_relaxed);
+            g_tx_frames.fetch_add(1, std::memory_order_relaxed);
             g_tx_clear(tx_buf);
+        }
+
+        if (!completed.empty()) {
+            write_status_file("active-tilt3d");
         }
 
         for (auto &c : completed) {
@@ -884,7 +974,7 @@ void ensure_worker_started() {
     }
 }
 
-void cancel_active_for(void *tx, void *raw_sc) {
+void cancel_active_for(void *tx, void *raw_sc, std::atomic<uint64_t> *reason_counter = nullptr) {
     if (raw_sc == nullptr) return;
     std::vector<ActiveAnim> removed;
     {
@@ -900,6 +990,9 @@ void cancel_active_for(void *tx, void *raw_sc) {
         }
     }
     if (!removed.empty()) {
+        if (reason_counter != nullptr) {
+            reason_counter->fetch_add(removed.size(), std::memory_order_relaxed);
+        }
         for (auto &r : removed) {
             restore_layer_state(tx, r);
             if (g_dec_strong != nullptr && r.raw_sc != nullptr) {
@@ -912,17 +1005,29 @@ void cancel_active_for(void *tx, void *raw_sc) {
 void cancel_active_by_anim_id(int anim_id) {
     if (anim_id <= 0) return;
     std::vector<ActiveAnim> removed;
+    const int64_t now = monotonic_ms();
     {
         std::lock_guard<std::mutex> lock(g_anim_mutex);
         auto it = g_active_anims.begin();
         while (it != g_active_anims.end()) {
             if (it->params.anim_id == anim_id) {
+                const int64_t elapsed = now - it->start_ms;
+                // Ignore premature status==0 fired early during OPEN while at peak tilt;
+                // let the worker smoothly finish and flatten the animation instead of snapping flat.
+                if (it->is_open && elapsed < 260) {
+                    ++it;
+                    continue;
+                }
                 removed.push_back(*it);
                 it = g_active_anims.erase(it);
             } else {
                 ++it;
             }
         }
+    }
+    if (!removed.empty()) {
+        g_cancel_status0.fetch_add(removed.size(), std::memory_order_relaxed);
+        write_status_file("active-tilt3d");
     }
     if (!removed.empty() && g_tx_ctor != nullptr && g_tx_clear != nullptr && g_tx_apply != nullptr) {
         alignas(16) uint8_t tx_buf[1024]{};
@@ -941,6 +1046,7 @@ void cancel_active_by_anim_id(int anim_id) {
 }
 
 void hooked_on_sf_anim_status(void *listener, int status, int anim_id) {
+    g_last_sf_status.store(status, std::memory_order_relaxed);
     // status == 0 is End in HyperOS 4 (verified statically in libapp_launcher.so @ 0x74c7a0).
     // Immediately cancel and flatten 3D rotation when SF ends the animation so our async worker
     // never applies a stale dyn_space_depth after SF resets scaleY to 1.0.
@@ -952,10 +1058,189 @@ void hooked_on_sf_anim_status(void *listener, int status, int anim_id) {
     }
 }
 
+struct PredBackHandoff {
+    bool valid = false;
+    int64_t ts_ms = 0;
+    float scale = 1.0f;
+    float pos_x = 0.0f;
+    float pos_y = 0.0f;
+    float corner_px = 0.0f;
+    float bounds_w = 0.0f;
+    float bounds_h = 0.0f;
+};
+
+std::mutex g_handoff_mutex;
+PredBackHandoff g_active_handoff{};
+int64_t g_active_handoff_first_use_ms = 0;
+int64_t g_last_handoff_log_ms = 0;
+
+void write_predback_status(const char *msg) {
+    FILE *fp = std::fopen("/data/user/0/com.miui.home/files/hc_predback_status", "w");
+    if (fp != nullptr) {
+        std::fputs(msg, fp);
+        std::fclose(fp);
+    }
+}
+
+bool parse_handoff_payload(const char *buf, int64_t now_ms, PredBackHandoff &best) {
+    long long ts = 0;
+    float s = 1.0f, px = 0.0f, py = 0.0f, c = 0.0f, bw = 0.0f, bh = 0.0f;
+    if (std::sscanf(buf, "%lld %f %f %f %f %f %f", &ts, &s, &px, &py, &c, &bw, &bh) == 7) {
+        const int64_t age = now_ms - static_cast<int64_t>(ts);
+        if (age >= -500 && age <= 2500 && s >= 0.35f && s < 0.995f && bw >= 200.0f && bh >= 200.0f) {
+            if (!best.valid || static_cast<int64_t>(ts) > best.ts_ms) {
+                best.valid = true;
+                best.ts_ms = static_cast<int64_t>(ts);
+                best.scale = s;
+                best.pos_x = px;
+                best.pos_y = py;
+                best.corner_px = std::clamp(c, 0.0f, 260.0f);
+                best.bounds_w = bw;
+                best.bounds_h = bh;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool read_predback_handoff(int64_t now_ms, PredBackHandoff &out) {
+    // Allow sibling app + icon layers within 320ms to share the same handoff.
+    {
+        std::lock_guard<std::mutex> lock(g_handoff_mutex);
+        if (g_active_handoff.valid &&
+            now_ms >= g_active_handoff_first_use_ms &&
+            (now_ms - g_active_handoff_first_use_ms) <= 320) {
+            out = g_active_handoff;
+            return true;
+        }
+    }
+
+    PredBackHandoff best{};
+    char prop_buf[PROP_VALUE_MAX] = {};
+    const int prop_len = __system_property_get("debug.hc.pb", prop_buf);
+    if (prop_len > 0) {
+        parse_handoff_payload(prop_buf, now_ms, best);
+    }
+
+    const char *kHandoffPaths[] = {
+        "/data/system/hc_predback_handoff",
+        "/data/user/0/com.miui.home/files/hc_predback_handoff",
+    };
+
+    for (const char *path : kHandoffPaths) {
+        FILE *fp = std::fopen(path, "r");
+        if (fp == nullptr) continue;
+        char buf[192] = {};
+        const size_t n = std::fread(buf, 1, sizeof(buf) - 1, fp);
+        std::fclose(fp);
+        if (n > 0) {
+            parse_handoff_payload(buf, now_ms, best);
+        }
+    }
+
+    {
+        char status[256] = {};
+        std::snprintf(
+            status,
+            sizeof(status),
+            "now=%lld valid=%d age=%lld prop=\"%s\"\n",
+            static_cast<long long>(now_ms),
+            best.valid ? 1 : 0,
+            best.valid ? static_cast<long long>(now_ms - best.ts_ms) : -1LL,
+            prop_buf);
+        write_predback_status(status);
+    }
+
+    if (!best.valid) return false;
+
+    {
+        std::lock_guard<std::mutex> lock(g_handoff_mutex);
+        if (g_active_handoff.valid && g_active_handoff.ts_ms == best.ts_ms) {
+            if ((now_ms - g_active_handoff_first_use_ms) > 280) {
+                return false;
+            }
+            out = g_active_handoff;
+            return true;
+        }
+        g_active_handoff = best;
+        g_active_handoff_first_use_ms = now_ms;
+        out = best;
+    }
+    return true;
+}
+
+bool apply_predback_handoff_start(void *raw_params, const PredBackHandoff &h, ParsedSfAnim &parsed) {
+    if (raw_params == nullptr || !h.valid) return false;
+    auto *base = static_cast<uint8_t *>(raw_params);
+    const uint8_t *node = nullptr;
+    std::memcpy(&node, base + 0x10, sizeof(node));
+    const uint8_t *end_node = base + 0x18;
+    uint32_t map_size = 0;
+    std::memcpy(&map_size, base + 0x20, sizeof(map_size));
+    if (node == nullptr || map_size == 0 || map_size > 64) return false;
+
+    const float new_w = h.bounds_w * h.scale;
+    const float new_h = h.bounds_h * h.scale;
+    const float new_cx = h.pos_x + new_w * 0.5f;
+    const float new_cy = h.pos_y + new_h * 0.5f;
+
+    uint32_t visited = 0;
+    while (node != nullptr && node != end_node && visited < 64) {
+        ++visited;
+        const std::string_view key = read_libcxx_string(node + 0x20);
+        uint8_t *prop_ptr = nullptr;
+        std::memcpy(&prop_ptr, node + 0x38, sizeof(prop_ptr));
+        if (prop_ptr != nullptr && !key.empty()) {
+            if (key == "width" || key == "height" || key == "centerX" || key == "centerY") {
+                float vel = 0.0f;
+                std::memcpy(&vel, prop_ptr + 0x1c, sizeof(float));
+                vel *= 0.25f;
+                std::memcpy(prop_ptr + 0x1c, &vel, sizeof(float));
+                if (key == "width") {
+                    std::memcpy(prop_ptr + 0x10, &new_w, sizeof(float));
+                    parsed.width.start = new_w;
+                } else if (key == "height") {
+                    std::memcpy(prop_ptr + 0x10, &new_h, sizeof(float));
+                    parsed.height.start = new_h;
+                } else if (key == "centerX") {
+                    std::memcpy(prop_ptr + 0x10, &new_cx, sizeof(float));
+                    parsed.center_x.start = new_cx;
+                } else if (key == "centerY") {
+                    std::memcpy(prop_ptr + 0x10, &new_cy, sizeof(float));
+                    parsed.center_y.start = new_cy;
+                }
+            }
+            // Do NOT overwrite corner keys: HyperOS expects its native corner spring unit,
+            // and writing raw pixel radius (e.g. 108) clamps the exiting window into a capsule/egg.
+        }
+        node = rb_next(node, end_node);
+    }
+    return true;
+}
+
 void *hooked_start_sf_animation(void *tx, const void *sp_sc, const void *sp_params) {
     const uint64_t calls = g_start_calls.fetch_add(1, std::memory_order_relaxed) + 1;
     const LaunchCurveConfig cfg = read_curve_config();
-    if ((!cfg.enabled && !cfg.icon_no_clip) || sp_sc == nullptr || sp_params == nullptr) {
+    if (sp_sc == nullptr || sp_params == nullptr) {
+        return g_orig_start_sf(tx, sp_sc, sp_params);
+    }
+    if (!cfg.enabled && !cfg.icon_no_clip) {
+        void *raw_params_only = *static_cast<void *const *>(sp_params);
+        if (raw_params_only != nullptr) {
+            ParsedSfAnim p_only{};
+            if (parse_and_rewrite_sf_animation_params(raw_params_only, cfg, p_only, false, false)) {
+                const bool is_open_only = p_only.width.end > p_only.width.start;
+                const bool is_app_icon_only = (p_only.anim_type == 1 || p_only.anim_type == 2);
+                if (!is_open_only && is_app_icon_only) {
+                    PredBackHandoff handoff{};
+                    const int64_t now_ms = monotonic_ms();
+                    if (read_predback_handoff(now_ms, handoff)) {
+                        apply_predback_handoff_start(raw_params_only, handoff, p_only);
+                    }
+                }
+            }
+        }
         return g_orig_start_sf(tx, sp_sc, sp_params);
     }
 
@@ -981,18 +1266,54 @@ void *hooked_start_sf_animation(void *tx, const void *sp_sc, const void *sp_para
         }
     }
     if (!cfg.enabled || !parsed_ok) {
+        if (!cfg.enabled && parsed_ok) {
+            const bool is_open_only = parsed.width.end > parsed.width.start;
+            const bool is_app_icon_only = (parsed.anim_type == 1 || parsed.anim_type == 2);
+            if (!is_open_only && is_app_icon_only) {
+                PredBackHandoff handoff{};
+                const int64_t now_ms = monotonic_ms();
+                if (read_predback_handoff(now_ms, handoff)) {
+                    apply_predback_handoff_start(raw_params, handoff, parsed);
+                }
+            }
+        }
         return g_orig_start_sf(tx, sp_sc, sp_params);
     }
 
-    const float dw = std::fabs(parsed.width.end - parsed.width.start);
-    const float dh = std::fabs(parsed.height.end - parsed.height.start);
     const bool is_open = parsed.width.end > parsed.width.start;
     // Verified statically in /system_ext/lib64/libsurfaceflinger.so (executeSFAnimation @ 0x40ff28):
     //   animType == 1 -> LayerSnapshot::executeIconAnim (scaleY = cur_h / validIconHeight)
     //   animType == 2 -> LayerSnapshot::executeAppAnim  (scaleY = cur_h / full_h)
     const bool is_icon_layer = (parsed.anim_type == 1);
     const bool is_app_or_icon_anim = (parsed.anim_type == 1 || parsed.anim_type == 2);
+    const float dw = std::fabs(parsed.width.end - parsed.width.start);
+    const float dh = std::fabs(parsed.height.end - parsed.height.start);
 
+    if (!is_open && is_app_or_icon_anim) {
+        PredBackHandoff handoff{};
+        const int64_t now_ms = monotonic_ms();
+        if (read_predback_handoff(now_ms, handoff)) {
+            if (apply_predback_handoff_start(raw_params, handoff, parsed)) {
+                if ((now_ms - g_last_handoff_log_ms) > 100) {
+                    g_last_handoff_log_ms = now_ms;
+                    __android_log_print(
+                        ANDROID_LOG_INFO,
+                        kTag,
+                        "Applied predback handoff: type=%d age=%lldms s=%.3f pos=(%.0f,%.0f) c=%.0f",
+                        parsed.anim_type,
+                        static_cast<long long>(now_ms - handoff.ts_ms),
+                        handoff.scale,
+                        handoff.pos_x,
+                        handoff.pos_y,
+                        handoff.corner_px);
+                }
+            }
+        }
+    }
+
+    const float eff_dw = std::fabs(parsed.width.end - parsed.width.start);
+    const float eff_dh = std::fabs(parsed.height.end - parsed.height.start);
+    (void)dw; (void)dh;
     // Always invoke the real SurfaceFlinger hardware animation first!
     void *result = g_orig_start_sf(tx, sp_sc, sp_params);
     g_hw_rewrites.fetch_add(1, std::memory_order_relaxed);
@@ -1003,7 +1324,7 @@ void *hooked_start_sf_animation(void *tx, const void *sp_sc, const void *sp_para
     //   - D_screen stays ~1750px even when cur_h shrinks to icon size (zero w'->0 spikes).
     const bool use_3d_tilt = is_app_or_icon_anim &&
         cfg.tilt_enabled && cfg.tilt_max_rad > 0.001f &&
-        dw >= 120.0f && dh >= 120.0f &&
+        eff_dw >= 120.0f && eff_dh >= 120.0f &&
         g_tx_ctor != nullptr && g_tx_clear != nullptr &&
         g_tx_apply != nullptr && g_tx_set_surface_rotation != nullptr;
 
@@ -1012,7 +1333,7 @@ void *hooked_start_sf_animation(void *tx, const void *sp_sc, const void *sp_para
         return result;
     }
 
-    cancel_active_for(tx, raw_sc);
+    cancel_active_for(tx, raw_sc, &g_cancel_restart);
 
     ActiveAnim anim{};
     anim.raw_sc = raw_sc;
@@ -1048,7 +1369,7 @@ void *hooked_start_sf_animation(void *tx, const void *sp_sc, const void *sp_para
     anim.icon_ref_h = (parsed.valid_icon_height > 40.0f)
         ? parsed.valid_icon_height
         : std::min(parsed.height.start, parsed.height.end);
-    anim.screen_depth = std::max(anim.display_h, 2000.0f) * 1.05f;
+    anim.screen_depth = std::max(anim.display_h, 2000.0f) * 0.85f;
 
     const float icon_cx = anim.is_open ? parsed.center_x.start : parsed.center_x.end;
     const float icon_cy = anim.is_open ? parsed.center_y.start : parsed.center_y.end;
@@ -1100,9 +1421,7 @@ void *hooked_start_sf_animation(void *tx, const void *sp_sc, const void *sp_para
 
 void *hooked_adjust_sf_animation(void *tx, const void *sp_sc, const void *sp_params) {
     void *raw_sc = (sp_sc != nullptr) ? *static_cast<void *const *>(sp_sc) : nullptr;
-    if (raw_sc != nullptr) {
-        cancel_active_for(tx, raw_sc);
-    }
+    (void)raw_sc;
     const LaunchCurveConfig cfg = read_curve_config();
     if ((cfg.enabled || cfg.icon_no_clip) && sp_params != nullptr) {
         void *raw_params = *static_cast<void *const *>(sp_params);
@@ -1124,7 +1443,7 @@ void *hooked_adjust_sf_animation(void *tx, const void *sp_sc, const void *sp_par
 void *hooked_stop_sf_animation(void *tx, const void *sp_sc, int anim_id) {
     if (sp_sc != nullptr) {
         void *raw_sc = *static_cast<void *const *>(sp_sc);
-        cancel_active_for(tx, raw_sc);
+        cancel_active_for(tx, raw_sc, &g_cancel_stop);
     }
     return g_orig_stop_sf(tx, sp_sc, anim_id);
 }
