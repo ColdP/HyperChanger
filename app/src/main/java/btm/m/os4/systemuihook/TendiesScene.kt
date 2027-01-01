@@ -183,7 +183,11 @@ internal class TendiesScene(
             )
         }.map(::Curve)
         private val emitter = node.child("emitterCells")?.children?.firstOrNull()
-        private val src = (emitter ?: node).child("contents")?.get("src")?.takeIf { it.isNotBlank() }
+        private val src = (emitter ?: node).child("contents")?.let { contents ->
+            contents["src"].takeIf { it.isNotBlank() }
+                ?: contents.child("CGImage")?.get("src")?.takeIf { it.isNotBlank() }
+                ?: contents.children.firstOrNull { it["src"].isNotBlank() }?.get("src")?.takeIf { it.isNotBlank() }
+        }
         val animated: Boolean = emitter != null || curves.any { it.repeat } || children.any { it.animated }
         private val lighten = node.child("compositingFilter")?.get("filter") == "lightenBlendMode"
         private val color = (node.child("backgroundColor")?.get("value") ?: node["backgroundColor"]).numbers()
