@@ -31,6 +31,7 @@ import java.lang.reflect.Field
 import java.nio.ByteBuffer
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -55,8 +56,9 @@ internal val FINGERPRINT_EMOJI_PRESETS = listOf(
 internal const val FINGERPRINT_CUSTOM_ICON_DEFAULT_COLOR: Int = 0xFFFFFFFF.toInt()
 internal const val FINGERPRINT_CUSTOM_ICON_DEFAULT_SCALE: Int = 100
 internal const val FINGERPRINT_CUSTOM_ICON_MIN_SCALE: Int = 50
-internal const val FINGERPRINT_CUSTOM_ICON_MAX_SCALE: Int = 140
+internal const val FINGERPRINT_CUSTOM_ICON_MAX_SCALE: Int = 500
 private const val FINGERPRINT_CUSTOM_ICON_MAX_SIZE_PX = 256
+private const val FINGERPRINT_CUSTOM_ICON_MAX_OUTPUT_PX = 1440
 private const val FINGERPRINT_CUSTOM_ICON_MAX_SOURCE_BYTES = 16 * 1024 * 1024
 private const val FINGERPRINT_CUSTOM_ICON_MAX_GIF_BYTES = 350 * 1024
 
@@ -470,10 +472,37 @@ internal object FingerprintCustomIconHelper {
         }
     }
 
+    private data class ExpandedCanvasLayout(
+        val outW: Int,
+        val outH: Int,
+        val drawW: Float,
+        val drawH: Float,
+    )
+
     /**
-     * Renders the custom fingerprint icon (static image or current animated GIF frame) centered
-     * inside a transparent ARGB_8888 bitmap of [targetWidth] x [targetHeight], matched to the
-     * original icon's visible content box [visibleBoxPx] so AOD and Lockscreen sizes stay identical.
+     * Expands the output bitmap canvas when the scaled icon would exceed the system's
+     * Lockscreen/AOD bitmap dimensions, preventing cropping on Lockscreen and at high scale (up to 500%).
+     */
+    private fun computeExpandedCanvas(
+        safeW: Int,
+        safeH: Int,
+        rawDrawW: Float,
+        rawDrawH: Float,
+    ): ExpandedCanvasLayout {
+        val maxLimit = FINGERPRINT_CUSTOM_ICON_MAX_OUTPUT_PX.toFloat()
+        val maxRaw = max(rawDrawW, rawDrawH)
+        val clamp = if (maxRaw > maxLimit && maxRaw > 0f) maxLimit / maxRaw else 1f
+        val drawW = max(1f, rawDrawW * clamp)
+        val drawH = max(1f, rawDrawH * clamp)
+        val outW = max(safeW, ceil(drawW).toInt() + 4).coerceAtMost(FINGERPRINT_CUSTOM_ICON_MAX_OUTPUT_PX)
+        val outH = max(safeH, ceil(drawH).toInt() + 4).coerceAtMost(FINGERPRINT_CUSTOM_ICON_MAX_OUTPUT_PX)
+        return ExpandedCanvasLayout(outW = outW, outH = outH, drawW = drawW, drawH = drawH)
+    }
+
+    /**
+     * Renders the custom fingerprint icon (static image, text/emoji, or current animated GIF frame)
+     * centered inside a transparent ARGB_8888 bitmap matched to [visibleBoxPx], expanding the canvas
+     * whenever the drawn content exceeds [targetWidth] x [targetHeight] so it never gets clipped.
      */
     fun buildCanvasMatchedBitmap(
         preferences: SharedPreferences,
@@ -494,14 +523,13 @@ internal object FingerprintCustomIconHelper {
             val text = preferences.getString(KEY_FINGERPRINT_CUSTOM_ICON_TEXT, FINGERPRINT_CUSTOM_ICON_DEFAULT_TEXT).orEmpty()
             val textBmp = renderTextBitmap(text, mono, color, 256) ?: return@runCatching null
             val fitScale = (baseBox.toFloat() / 256f) * scalePct
-            val drawW = max(1f, textBmp.width * fitScale)
-            val drawH = max(1f, textBmp.height * fitScale)
-            val left = (safeW - drawW) / 2f
-            val top = (safeH - drawH) / 2f
-            val out = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+            val layout = computeExpandedCanvas(safeW, safeH, textBmp.width * fitScale, textBmp.height * fitScale)
+            val left = (layout.outW - layout.drawW) / 2f
+            val top = (layout.outH - layout.drawH) / 2f
+            val out = Bitmap.createBitmap(layout.outW, layout.outH, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
-            canvas.drawBitmap(textBmp, null, RectF(left, top, left + drawW, top + drawH), paint)
+            canvas.drawBitmap(textBmp, null, RectF(left, top, left + layout.drawW, top + layout.drawH), paint)
             textBmp.recycle()
             return@runCatching out
         }
@@ -513,48 +541,48 @@ internal object FingerprintCustomIconHelper {
                 val dw = max(1, drawable.intrinsicWidth)
                 val dh = max(1, drawable.intrinsicHeight)
                 val fitScale = (baseBox.toFloat() / max(dw, dh).toFloat()) * scalePct
-                val drawW = max(1, (dw * fitScale).roundToInt())
-                val drawH = max(1, (dh * fitScale).roundToInt())
-                val left = (safeW - drawW) / 2
-                val top = (safeH - drawH) / 2
-                val out = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+                val layout = computeExpandedCanvas(safeW, safeH, dw * fitScale, dh * fitScale)
+                val drawWi = max(1, layout.drawW.roundToInt())
+                val drawHi = max(1, layout.drawH.roundToInt())
+                val left = (layout.outW - drawWi) / 2
+                val top = (layout.outH - drawHi) / 2
+                val out = Bitmap.createBitmap(layout.outW, layout.outH, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(out)
-                drawable.setBounds(left, top, left + drawW, top + drawH)
+                drawable.setBounds(left, top, left + drawWi, top + drawHi)
                 drawable.draw(canvas)
                 return@runCatching out
             }
         }
 
         val src = getCachedBitmap(preferences) ?: return@runCatching null
+        val fitScale = (baseBox.toFloat() / max(1, max(src.width, src.height)).toFloat()) * scalePct
+        val layout = computeExpandedCanvas(safeW, safeH, src.width * fitScale, src.height * fitScale)
         val sig = configSignature(preferences)
         synchronized(cacheLock) {
             val existing = cachedMatchedBitmap
             if (existing != null &&
                 !existing.isRecycled &&
                 cachedMatchedSignature == sig &&
-                cachedMatchedWidth == safeW &&
-                cachedMatchedHeight == safeH &&
+                cachedMatchedWidth == layout.outW &&
+                cachedMatchedHeight == layout.outH &&
                 cachedMatchedBox == baseBox
             ) {
                 return@runCatching existing.copy(Bitmap.Config.ARGB_8888, false) ?: existing
             }
         }
 
-        val fitScale = (baseBox.toFloat() / max(1, max(src.width, src.height)).toFloat()) * scalePct
-        val drawW = max(1f, src.width * fitScale)
-        val drawH = max(1f, src.height * fitScale)
-        val left = (safeW - drawW) / 2f
-        val top = (safeH - drawH) / 2f
+        val left = (layout.outW - layout.drawW) / 2f
+        val top = (layout.outH - layout.drawH) / 2f
 
-        val out = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+        val out = Bitmap.createBitmap(layout.outW, layout.outH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
-        canvas.drawBitmap(src, null, RectF(left, top, left + drawW, top + drawH), paint)
+        canvas.drawBitmap(src, null, RectF(left, top, left + layout.drawW, top + layout.drawH), paint)
 
         synchronized(cacheLock) {
             cachedMatchedSignature = sig
-            cachedMatchedWidth = safeW
-            cachedMatchedHeight = safeH
+            cachedMatchedWidth = layout.outW
+            cachedMatchedHeight = layout.outH
             cachedMatchedBox = baseBox
             cachedMatchedBitmap = out
         }
@@ -651,6 +679,16 @@ internal object FingerprintCustomIconHelper {
     fun applyToView(target: Any?, preferences: SharedPreferences) {
         if (target == null) return
         val enabled = preferences.getBoolean(KEY_FINGERPRINT_CUSTOM_ICON_ENABLED, false)
+        if (enabled && target is ViewGroup) {
+            runCatching {
+                target.clipChildren = false
+                target.clipToPadding = false
+                (target.parent as? ViewGroup)?.let { p ->
+                    p.clipChildren = false
+                    p.clipToPadding = false
+                }
+            }
+        }
         val iconViews = collectIconImageViews(target)
         if (iconViews.isEmpty()) return
 
