@@ -13412,8 +13412,7 @@ OverlayDropdownPreference(
                                     TextField(
                                         value = s.fingerprintCustomIconText,
                                         onValueChange = { input ->
-                                            val clipped = input.replace("
-", "").take(8)
+                                            val clipped = input.replace("\r", "").replace("\n", "").take(8)
                                             update {
                                                 it.copy(
                                                     fingerprintCustomIconText = clipped,
@@ -13601,6 +13600,7 @@ OverlayDropdownPreference(
                                     title = tr("色相", "色相"),
                                     value = hsv[0],
                                     valueRange = 0f..360f,
+                                    steps = 359,
                                     defaultValue = 0f,
                                     valueText = "${hsv[0].toInt()}°",
                                     onValueChange = { hue ->
@@ -13609,11 +13609,13 @@ OverlayDropdownPreference(
                                         )
                                         update { it.copy(fingerprintCustomIconColor = next) }
                                     },
+                                    onValueChangeFinished = {},
                                 )
                                 EditableSliderPreference(
                                     title = tr("饱和度", "饱和度"),
                                     value = hsv[1] * 100f,
                                     valueRange = 0f..100f,
+                                    steps = 99,
                                     defaultValue = 0f,
                                     valueText = "${(hsv[1] * 100f).toInt()}%",
                                     onValueChange = { sat ->
@@ -13622,11 +13624,13 @@ OverlayDropdownPreference(
                                         )
                                         update { it.copy(fingerprintCustomIconColor = next) }
                                     },
+                                    onValueChangeFinished = {},
                                 )
                                 EditableSliderPreference(
                                     title = tr("亮度", "亮度"),
                                     value = hsv[2] * 100f,
                                     valueRange = 0f..100f,
+                                    steps = 99,
                                     defaultValue = 100f,
                                     valueText = "${(hsv[2] * 100f).toInt()}%",
                                     onValueChange = { v ->
@@ -13635,6 +13639,7 @@ OverlayDropdownPreference(
                                         )
                                         update { it.copy(fingerprintCustomIconColor = next) }
                                     },
+                                    onValueChangeFinished = {},
                                 )
                             }
                         }
