@@ -161,6 +161,8 @@ data class HookSettings(
     val fingerprintCustomIconMonochrome: Boolean = false,
     val fingerprintCustomIconColor: Int = FINGERPRINT_CUSTOM_ICON_DEFAULT_COLOR,
     val fingerprintCustomIconScale: Int = FINGERPRINT_CUSTOM_ICON_DEFAULT_SCALE,
+    val fingerprintCustomIconMode: Int = FINGERPRINT_CUSTOM_ICON_MODE_IMAGE,
+    val fingerprintCustomIconText: String = FINGERPRINT_CUSTOM_ICON_DEFAULT_TEXT,
     val lockscreenClockColonForceVisible: Boolean = false,
     val lockscreenBigClockWidthLimitRemoved: Boolean = false,
     val lockscreenCarrierHideMode: Int = LOCKSCREEN_CARRIER_HIDE_NONE,
@@ -820,6 +822,14 @@ private fun SharedPreferences.toSettings(): HookSettings {
         KEY_FINGERPRINT_CUSTOM_ICON_SCALE,
         FINGERPRINT_CUSTOM_ICON_DEFAULT_SCALE,
     ).coerceIn(FINGERPRINT_CUSTOM_ICON_MIN_SCALE, FINGERPRINT_CUSTOM_ICON_MAX_SCALE),
+    fingerprintCustomIconMode = getInt(
+        KEY_FINGERPRINT_CUSTOM_ICON_MODE,
+        FINGERPRINT_CUSTOM_ICON_MODE_IMAGE,
+    ).coerceIn(FINGERPRINT_CUSTOM_ICON_MODE_IMAGE, FINGERPRINT_CUSTOM_ICON_MODE_TEXT),
+    fingerprintCustomIconText = getString(
+        KEY_FINGERPRINT_CUSTOM_ICON_TEXT,
+        FINGERPRINT_CUSTOM_ICON_DEFAULT_TEXT,
+    ).orEmpty(),
     lockscreenClockColonForceVisible = getBoolean(
         KEY_LOCKSCREEN_CLOCK_COLON_FORCE_VISIBLE,
         false,
@@ -1292,6 +1302,11 @@ private fun SharedPreferences.write(value: HookSettings) {
             KEY_FINGERPRINT_CUSTOM_ICON_SCALE,
             value.fingerprintCustomIconScale.coerceIn(FINGERPRINT_CUSTOM_ICON_MIN_SCALE, FINGERPRINT_CUSTOM_ICON_MAX_SCALE),
         )
+        .putInt(
+            KEY_FINGERPRINT_CUSTOM_ICON_MODE,
+            value.fingerprintCustomIconMode.coerceIn(FINGERPRINT_CUSTOM_ICON_MODE_IMAGE, FINGERPRINT_CUSTOM_ICON_MODE_TEXT),
+        )
+        .putString(KEY_FINGERPRINT_CUSTOM_ICON_TEXT, value.fingerprintCustomIconText)
         .putBoolean(
             KEY_LOCKSCREEN_CLOCK_COLON_FORCE_VISIBLE,
             value.lockscreenClockColonForceVisible,

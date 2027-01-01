@@ -15,6 +15,8 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
+import android.graphics.Typeface
+import android.text.TextPaint
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -39,6 +41,16 @@ internal const val KEY_FINGERPRINT_CUSTOM_ICON_REVISION = "fingerprint_custom_ic
 internal const val KEY_FINGERPRINT_CUSTOM_ICON_MONOCHROME = "fingerprint_custom_icon_monochrome"
 internal const val KEY_FINGERPRINT_CUSTOM_ICON_COLOR = "fingerprint_custom_icon_color"
 internal const val KEY_FINGERPRINT_CUSTOM_ICON_SCALE = "fingerprint_custom_icon_scale"
+internal const val KEY_FINGERPRINT_CUSTOM_ICON_MODE = "fingerprint_custom_icon_mode"
+internal const val KEY_FINGERPRINT_CUSTOM_ICON_TEXT = "fingerprint_custom_icon_text"
+
+internal const val FINGERPRINT_CUSTOM_ICON_MODE_IMAGE: Int = 0
+internal const val FINGERPRINT_CUSTOM_ICON_MODE_TEXT: Int = 1
+internal const val FINGERPRINT_CUSTOM_ICON_DEFAULT_TEXT: String = "✨"
+
+internal val FINGERPRINT_EMOJI_PRESETS = listOf(
+    "✨", "❤️", "🔥", "🐱", "🌙", "💎", "🌸", "⚡", "🦋", "👑",
+)
 
 internal const val FINGERPRINT_CUSTOM_ICON_DEFAULT_COLOR: Int = 0xFFFFFFFF.toInt()
 internal const val FINGERPRINT_CUSTOM_ICON_DEFAULT_SCALE: Int = 100
@@ -247,6 +259,51 @@ internal object FingerprintCustomIconHelper {
         out
     }.getOrNull()
 
+    /**
+     * Renders custom text or emoji into a crisp ARGB_8888 bitmap of [sizePx] x [sizePx],
+     * auto-sizing to fill ~82% of the icon box. When [monochrome] is enabled, even color emojis
+     * are cleanly converted into a solid silhouette tinted with [tintColor].
+     */
+    fun renderTextBitmap(
+        rawText: String,
+        monochrome: Boolean,
+        tintColor: Int,
+        sizePx: Int = 256,
+    ): Bitmap? = runCatching {
+        val text = rawText.trim()
+        if (text.isEmpty()) return@runCatching null
+        val safeSize = max(32, sizePx)
+        val raw = Bitmap.createBitmap(safeSize, safeSize, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(raw)
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.DITHER_FLAG).apply {
+            color = if (monochrome) Color.WHITE else tintColor
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val maxContentWidth = safeSize * 0.84f
+        var textSize = safeSize * 0.72f
+        paint.textSize = textSize
+        var measuredW = paint.measureText(text)
+        while (measuredW > maxContentWidth && textSize > 16f) {
+            textSize *= 0.88f
+            paint.textSize = textSize
+            measuredW = paint.measureText(text)
+        }
+        val fm = paint.fontMetrics
+        val baselineY = safeSize / 2f - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(text, safeSize / 2f, baselineY, paint)
+        if (!monochrome) return@runCatching raw
+
+        val tinted = Bitmap.createBitmap(safeSize, safeSize, Bitmap.Config.ARGB_8888)
+        val tintCanvas = Canvas(tinted)
+        val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = PorterDuffColorFilter(tintColor, PorterDuff.Mode.SRC_IN)
+        }
+        tintCanvas.drawBitmap(raw, 0f, 0f, tintPaint)
+        raw.recycle()
+        tinted
+    }.getOrNull()
+
     private fun detectTransparency(bitmap: Bitmap): Boolean {
         val stepX = max(1, bitmap.width / 24)
         val stepY = max(1, bitmap.height / 24)
@@ -336,13 +393,15 @@ internal object FingerprintCustomIconHelper {
 
     fun configSignature(preferences: SharedPreferences): String {
         val enabled = preferences.getBoolean(KEY_FINGERPRINT_CUSTOM_ICON_ENABLED, false)
+        val mode = preferences.getInt(KEY_FINGERPRINT_CUSTOM_ICON_MODE, FINGERPRINT_CUSTOM_ICON_MODE_IMAGE)
+        val text = preferences.getString(KEY_FINGERPRINT_CUSTOM_ICON_TEXT, FINGERPRINT_CUSTOM_ICON_DEFAULT_TEXT).orEmpty()
         val base64 = preferences.getString(KEY_FINGERPRINT_CUSTOM_ICON_BASE64, null).orEmpty()
         val rev = preferences.getLong(KEY_FINGERPRINT_CUSTOM_ICON_REVISION, 0L)
         val mono = preferences.getBoolean(KEY_FINGERPRINT_CUSTOM_ICON_MONOCHROME, false)
         val color = preferences.getInt(KEY_FINGERPRINT_CUSTOM_ICON_COLOR, FINGERPRINT_CUSTOM_ICON_DEFAULT_COLOR)
         val scale = preferences.getInt(KEY_FINGERPRINT_CUSTOM_ICON_SCALE, FINGERPRINT_CUSTOM_ICON_DEFAULT_SCALE)
             .coerceIn(FINGERPRINT_CUSTOM_ICON_MIN_SCALE, FINGERPRINT_CUSTOM_ICON_MAX_SCALE)
-        return "$enabled|$rev|$mono|$color|$scale|${base64.hashCode()}|${base64.length}"
+        return "$enabled|$mode|$rev|$mono|$color|$scale|${base64.hashCode()}|${base64.length}|${text.hashCode()}|${text.length}"
     }
 
     fun shouldLogApplied(signature: String): Boolean = synchronized(cacheLock) {
@@ -356,6 +415,8 @@ internal object FingerprintCustomIconHelper {
 
     fun isCurrentIconAnimated(preferences: SharedPreferences): Boolean {
         if (!preferences.getBoolean(KEY_FINGERPRINT_CUSTOM_ICON_ENABLED, false)) return false
+        val mode = preferences.getInt(KEY_FINGERPRINT_CUSTOM_ICON_MODE, FINGERPRINT_CUSTOM_ICON_MODE_IMAGE)
+        if (mode != FINGERPRINT_CUSTOM_ICON_MODE_IMAGE) return false
         val base64 = preferences.getString(KEY_FINGERPRINT_CUSTOM_ICON_BASE64, null).orEmpty()
         return isAnimatedGifBase64(base64)
     }
@@ -425,6 +486,25 @@ internal object FingerprintCustomIconHelper {
         val baseBox = if (visibleBoxPx > 0) visibleBoxPx else min(safeW, safeH)
         val scalePct = preferences.getInt(KEY_FINGERPRINT_CUSTOM_ICON_SCALE, FINGERPRINT_CUSTOM_ICON_DEFAULT_SCALE)
             .coerceIn(FINGERPRINT_CUSTOM_ICON_MIN_SCALE, FINGERPRINT_CUSTOM_ICON_MAX_SCALE) / 100f
+
+        val mode = preferences.getInt(KEY_FINGERPRINT_CUSTOM_ICON_MODE, FINGERPRINT_CUSTOM_ICON_MODE_IMAGE)
+        val mono = preferences.getBoolean(KEY_FINGERPRINT_CUSTOM_ICON_MONOCHROME, false)
+        val color = preferences.getInt(KEY_FINGERPRINT_CUSTOM_ICON_COLOR, FINGERPRINT_CUSTOM_ICON_DEFAULT_COLOR)
+        if (mode == FINGERPRINT_CUSTOM_ICON_MODE_TEXT) {
+            val text = preferences.getString(KEY_FINGERPRINT_CUSTOM_ICON_TEXT, FINGERPRINT_CUSTOM_ICON_DEFAULT_TEXT).orEmpty()
+            val textBmp = renderTextBitmap(text, mono, color, 256) ?: return@runCatching null
+            val fitScale = (baseBox.toFloat() / 256f) * scalePct
+            val drawW = max(1f, textBmp.width * fitScale)
+            val drawH = max(1f, textBmp.height * fitScale)
+            val left = (safeW - drawW) / 2f
+            val top = (safeH - drawH) / 2f
+            val out = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+            canvas.drawBitmap(textBmp, null, RectF(left, top, left + drawW, top + drawH), paint)
+            textBmp.recycle()
+            return@runCatching out
+        }
 
         val base64 = preferences.getString(KEY_FINGERPRINT_CUSTOM_ICON_BASE64, null).orEmpty()
         if (isAnimatedGifBase64(base64)) {
@@ -589,7 +669,15 @@ internal object FingerprintCustomIconHelper {
             return
         }
 
-        val bitmap = getCachedBitmap(preferences) ?: return
+        val mode = preferences.getInt(KEY_FINGERPRINT_CUSTOM_ICON_MODE, FINGERPRINT_CUSTOM_ICON_MODE_IMAGE)
+        val bitmap = if (mode == FINGERPRINT_CUSTOM_ICON_MODE_TEXT) {
+            val text = preferences.getString(KEY_FINGERPRINT_CUSTOM_ICON_TEXT, FINGERPRINT_CUSTOM_ICON_DEFAULT_TEXT).orEmpty()
+            val mono = preferences.getBoolean(KEY_FINGERPRINT_CUSTOM_ICON_MONOCHROME, false)
+            val color = preferences.getInt(KEY_FINGERPRINT_CUSTOM_ICON_COLOR, FINGERPRINT_CUSTOM_ICON_DEFAULT_COLOR)
+            renderTextBitmap(text, mono, color, 256)
+        } else {
+            getCachedBitmap(preferences)
+        } ?: return
         val scale = preferences.getInt(KEY_FINGERPRINT_CUSTOM_ICON_SCALE, FINGERPRINT_CUSTOM_ICON_DEFAULT_SCALE)
             .coerceIn(FINGERPRINT_CUSTOM_ICON_MIN_SCALE, FINGERPRINT_CUSTOM_ICON_MAX_SCALE) / 100f
 
