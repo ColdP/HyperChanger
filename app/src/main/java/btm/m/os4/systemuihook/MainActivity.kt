@@ -13196,6 +13196,472 @@ OverlayDropdownPreference(
                         update { it.copy(fingerprintHideMode = value) }
                     },
                 )
+                val pickFingerprintIcon = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri == null) return@rememberLauncherForActivityResult
+                    runCatching {
+                        val encoded = FingerprintCustomIconHelper.importAndEncode(context, uri)
+                        val rev = System.currentTimeMillis()
+                        update {
+                            it.copy(
+                                fingerprintCustomIconEnabled = true,
+                                fingerprintCustomIconMode = FINGERPRINT_CUSTOM_ICON_MODE_IMAGE,
+                                fingerprintCustomIconBase64 = encoded,
+                                fingerprintCustomIconRevision = rev,
+                            )
+                        }
+                        Toast.makeText(context, tr("已导入指纹图标", "已导入指纹图标"), Toast.LENGTH_SHORT).show()
+                    }.onFailure { err ->
+                        Toast.makeText(
+                            context,
+                            err.message ?: tr("导入失败", "导入失败"),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+                val fingerprintIsTextMode = s.fingerprintCustomIconMode == FINGERPRINT_CUSTOM_ICON_MODE_TEXT
+                val fingerprintIsGif = remember(s.fingerprintCustomIconBase64, fingerprintIsTextMode) {
+                    !fingerprintIsTextMode && FingerprintCustomIconHelper.isAnimatedGifBase64(s.fingerprintCustomIconBase64)
+                }
+                val fingerprintStaticPreview = remember(
+                    s.fingerprintCustomIconMode,
+                    s.fingerprintCustomIconText,
+                    s.fingerprintCustomIconBase64,
+                    s.fingerprintCustomIconRevision,
+                    s.fingerprintCustomIconMonochrome,
+                    s.fingerprintCustomIconColor,
+                ) {
+                    if (fingerprintIsTextMode) {
+                        FingerprintCustomIconHelper.renderTextBitmap(
+                            s.fingerprintCustomIconText,
+                            s.fingerprintCustomIconMonochrome,
+                            s.fingerprintCustomIconColor,
+                            256,
+                        )
+                    } else if (s.fingerprintCustomIconBase64.isBlank()) {
+                        null
+                    } else {
+                        FingerprintCustomIconHelper.decodeForDisplay(
+                            s.fingerprintCustomIconBase64,
+                            s.fingerprintCustomIconMonochrome,
+                            s.fingerprintCustomIconColor,
+                        )
+                    }
+                }
+                var fingerprintGifTick by remember(
+                    s.fingerprintCustomIconBase64,
+                    s.fingerprintCustomIconMonochrome,
+                    s.fingerprintCustomIconColor,
+                ) { mutableStateOf(0) }
+                val fingerprintGifDrawable = remember(
+                    s.fingerprintCustomIconBase64,
+                    s.fingerprintCustomIconRevision,
+                    s.fingerprintCustomIconMonochrome,
+                    s.fingerprintCustomIconColor,
+                ) {
+                    if (fingerprintIsGif) {
+                        FingerprintCustomIconHelper.decodeGifDrawable(
+                            s.fingerprintCustomIconBase64,
+                            s.fingerprintCustomIconMonochrome,
+                            s.fingerprintCustomIconColor,
+                        )
+                    } else {
+                        null
+                    }
+                }
+                LaunchedEffect(fingerprintGifDrawable, s.fingerprintCustomIconEnabled) {
+                    if (fingerprintGifDrawable != null && s.fingerprintCustomIconEnabled) {
+                        while (true) {
+                            kotlinx.coroutines.delay(66L)
+                            fingerprintGifTick++
+                        }
+                    }
+                }
+                val fingerprintPreviewBitmap = remember(
+                    fingerprintStaticPreview,
+                    fingerprintGifDrawable,
+                    fingerprintGifTick,
+                ) {
+                    val drawable = fingerprintGifDrawable
+                    if (drawable != null) {
+                        runCatching {
+                            val bmp = android.graphics.Bitmap.createBitmap(128, 128, android.graphics.Bitmap.Config.ARGB_8888)
+                            val canvas = android.graphics.Canvas(bmp)
+                            val dw = maxOf(1, drawable.intrinsicWidth)
+                            val dh = maxOf(1, drawable.intrinsicHeight)
+                            val ratio = 128f / maxOf(dw, dh).toFloat()
+                            val rw = maxOf(1, (dw * ratio).toInt())
+                            val rh = maxOf(1, (dh * ratio).toInt())
+                            val left = (128 - rw) / 2
+                            val top = (128 - rh) / 2
+                            drawable.setBounds(left, top, left + rw, top + rh)
+                            drawable.draw(canvas)
+                            bmp
+                        }.getOrNull() ?: fingerprintStaticPreview
+                    } else {
+                        fingerprintStaticPreview
+                    }
+                }
+                SwitchPreference(
+                    title = tr("自定义指纹图标", "自定义指纹图标"),
+                    summary = tr("导入自定义图片并支持单色着色", "导入自定义图片并支持单色着色"),
+                    checked = s.fingerprintCustomIconEnabled,
+                    onCheckedChange = { value ->
+                        update { it.copy(fingerprintCustomIconEnabled = value) }
+                    },
+                )
+                AnimatedVisibility(
+                    visible = s.fingerprintCustomIconEnabled,
+                    enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
+                    exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OverlayDropdownPreference(
+                            title = tr("内容类型", "内容类型"),
+                            items = listOf(tr("图片 / 动图", "图片 / 动图"), tr("文字 / 表情", "文字 / 表情")),
+                            selectedIndex = s.fingerprintCustomIconMode.coerceIn(0, 1),
+                            onSelectedIndexChange = { value ->
+                                update {
+                                    it.copy(
+                                        fingerprintCustomIconMode = value,
+                                        fingerprintCustomIconRevision = System.currentTimeMillis(),
+                                    )
+                                }
+                            },
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(ComposeColor(0xFF1E222B))
+                                    .border(1.dp, ComposeColor(0x33FFFFFF), RoundedCornerShape(14.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (fingerprintPreviewBitmap != null) {
+                                    Image(
+                                        bitmap = fingerprintPreviewBitmap.asImageBitmap(),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(44.dp),
+                                        contentScale = ContentScale.Fit,
+                                    )
+                                } else {
+                                    Text(
+                                        text = if (fingerprintIsTextMode) tr("无文字", "无文字") else tr("无图片", "无图片"),
+                                        fontSize = 11.sp,
+                                        color = ComposeColor(0x99FFFFFF),
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (!fingerprintIsTextMode) {
+                                    Text(
+                                        text = tr("导入图片或动图（PNG / JPG / 350KB 内 GIF）", "导入图片或动图（PNG / JPG / 350KB 内 GIF）"),
+                                        fontSize = 13.sp,
+                                        color = ComposeColor(0xFFD0D4DC),
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(ComposeColor(0xFF2B6EF3))
+                                                .clickable { pickFingerprintIcon.launch(arrayOf("image/*")) }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        ) {
+                                            Text(
+                                                text = if (s.fingerprintCustomIconBase64.isBlank()) tr("导入图片", "导入图片") else tr("更换图片", "更换图片"),
+                                                fontSize = 13.sp,
+                                                color = ComposeColor.White,
+                                            )
+                                        }
+                                        if (s.fingerprintCustomIconBase64.isNotBlank()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(ComposeColor(0x33FFFFFF))
+                                                    .clickable {
+                                                        update {
+                                                            it.copy(
+                                                                fingerprintCustomIconBase64 = "",
+                                                                fingerprintCustomIconRevision = System.currentTimeMillis(),
+                                                            )
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            ) {
+                                                Text(
+                                                    text = tr("清除", "清除"),
+                                                    fontSize = 13.sp,
+                                                    color = ComposeColor.White,
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    TextField(
+                                        value = s.fingerprintCustomIconText,
+                                        onValueChange = { input ->
+                                            val clipped = input.replace("\r", "").replace("\n", "").take(8)
+                                            update {
+                                                it.copy(
+                                                    fingerprintCustomIconText = clipped,
+                                                    fingerprintCustomIconRevision = System.currentTimeMillis(),
+                                                )
+                                            }
+                                        },
+                                        label = tr("输入文字或表情", "输入文字或表情"),
+                                        useLabelAsPlaceholder = true,
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+                        AnimatedVisibility(
+                            visible = fingerprintIsTextMode,
+                            enter = fadeIn(tween(150)),
+                            exit = fadeOut(tween(120)),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FINGERPRINT_EMOJI_PRESETS.take(5).forEach { emoji ->
+                                        val selected = s.fingerprintCustomIconText == emoji
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    if (selected) ComposeColor(0x442B6EF3) else ComposeColor(0x22FFFFFF),
+                                                )
+                                                .border(
+                                                    width = if (selected) 1.5.dp else 1.dp,
+                                                    color = if (selected) ComposeColor(0xFF2B6EF3) else ComposeColor(0x22FFFFFF),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                )
+                                                .clickable {
+                                                    update {
+                                                        it.copy(
+                                                            fingerprintCustomIconText = emoji,
+                                                            fingerprintCustomIconRevision = System.currentTimeMillis(),
+                                                        )
+                                                    }
+                                                }
+                                                .padding(vertical = 6.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(text = emoji, fontSize = 18.sp)
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FINGERPRINT_EMOJI_PRESETS.drop(5).forEach { emoji ->
+                                        val selected = s.fingerprintCustomIconText == emoji
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    if (selected) ComposeColor(0x442B6EF3) else ComposeColor(0x22FFFFFF),
+                                                )
+                                                .border(
+                                                    width = if (selected) 1.5.dp else 1.dp,
+                                                    color = if (selected) ComposeColor(0xFF2B6EF3) else ComposeColor(0x22FFFFFF),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                )
+                                                .clickable {
+                                                    update {
+                                                        it.copy(
+                                                            fingerprintCustomIconText = emoji,
+                                                            fingerprintCustomIconRevision = System.currentTimeMillis(),
+                                                        )
+                                                    }
+                                                }
+                                                .padding(vertical = 6.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(text = emoji, fontSize = 18.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        SwitchPreference(
+                            title = tr("改为单色", "改为单色"),
+                            summary = tr("透明图标纯色着色，照片转单色灰度", "透明图标纯色着色，照片转单色灰度"),
+                            checked = s.fingerprintCustomIconMonochrome,
+                            onCheckedChange = { value ->
+                                update { it.copy(fingerprintCustomIconMonochrome = value) }
+                            },
+                        )
+                        AnimatedVisibility(
+                            visible = s.fingerprintCustomIconMonochrome,
+                            enter = fadeIn(tween(150)),
+                            exit = fadeOut(tween(120)),
+                        ) {
+                            val hsv = remember(s.fingerprintCustomIconColor) {
+                                FloatArray(3).also {
+                                    android.graphics.Color.colorToHSV(s.fingerprintCustomIconColor, it)
+                                }
+                            }
+                            val hexLabel = remember(s.fingerprintCustomIconColor) {
+                                String.format("#%06X", s.fingerprintCustomIconColor and 0xFFFFFF)
+                            }
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FINGERPRINT_MONOCHROME_PRESETS.forEach { preset ->
+                                        val selected = s.fingerprintCustomIconColor == preset.color
+                                        Box(
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .background(ComposeColor(preset.color))
+                                                .border(
+                                                    width = if (selected) 2.5.dp else 1.dp,
+                                                    color = if (selected) ComposeColor(0xFF2B6EF3) else ComposeColor(0x66FFFFFF),
+                                                    shape = CircleShape,
+                                                )
+                                                .clickable {
+                                                    update { it.copy(fingerprintCustomIconColor = preset.color) }
+                                                },
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(ComposeColor(s.fingerprintCustomIconColor))
+                                            .border(1.dp, ComposeColor(0x88FFFFFF), CircleShape),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(10.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(
+                                                Brush.horizontalGradient(
+                                                    listOf(
+                                                        ComposeColor(0xFFFF0000),
+                                                        ComposeColor(0xFFFFFF00),
+                                                        ComposeColor(0xFF00FF00),
+                                                        ComposeColor(0xFF00FFFF),
+                                                        ComposeColor(0xFF0000FF),
+                                                        ComposeColor(0xFFFF00FF),
+                                                        ComposeColor(0xFFFF0000),
+                                                    ),
+                                                ),
+                                            ),
+                                    )
+                                    Text(
+                                        text = hexLabel,
+                                        fontSize = 12.sp,
+                                        color = ComposeColor(0xFFD0D4DC),
+                                    )
+                                }
+                                EditableSliderPreference(
+                                    title = tr("色相", "色相"),
+                                    value = hsv[0],
+                                    valueRange = 0f..360f,
+                                    steps = 359,
+                                    defaultValue = 0f,
+                                    valueText = "${hsv[0].toInt()}°",
+                                    onValueChange = { hue ->
+                                        val next = android.graphics.Color.HSVToColor(
+                                            floatArrayOf(hue.coerceIn(0f, 360f), hsv[1], hsv[2]),
+                                        )
+                                        update { it.copy(fingerprintCustomIconColor = next) }
+                                    },
+                                    onValueChangeFinished = {},
+                                )
+                                EditableSliderPreference(
+                                    title = tr("饱和度", "饱和度"),
+                                    value = hsv[1] * 100f,
+                                    valueRange = 0f..100f,
+                                    steps = 99,
+                                    defaultValue = 0f,
+                                    valueText = "${(hsv[1] * 100f).toInt()}%",
+                                    onValueChange = { sat ->
+                                        val next = android.graphics.Color.HSVToColor(
+                                            floatArrayOf(hsv[0], (sat / 100f).coerceIn(0f, 1f), hsv[2]),
+                                        )
+                                        update { it.copy(fingerprintCustomIconColor = next) }
+                                    },
+                                    onValueChangeFinished = {},
+                                )
+                                EditableSliderPreference(
+                                    title = tr("亮度", "亮度"),
+                                    value = hsv[2] * 100f,
+                                    valueRange = 0f..100f,
+                                    steps = 99,
+                                    defaultValue = 100f,
+                                    valueText = "${(hsv[2] * 100f).toInt()}%",
+                                    onValueChange = { v ->
+                                        val next = android.graphics.Color.HSVToColor(
+                                            floatArrayOf(hsv[0], hsv[1], (v / 100f).coerceIn(0f, 1f)),
+                                        )
+                                        update { it.copy(fingerprintCustomIconColor = next) }
+                                    },
+                                    onValueChangeFinished = {},
+                                )
+                            }
+                        }
+                        var fpScaleSlider by remember(s.fingerprintCustomIconScale) {
+                            mutableFloatStateOf(s.fingerprintCustomIconScale.toFloat())
+                        }
+                        EditableSliderPreference(
+                            title = tr("图标大小", "图标大小"),
+                            value = fpScaleSlider,
+                            valueText = "${fpScaleSlider.roundToInt()}%",
+                            valueRange = FINGERPRINT_CUSTOM_ICON_MIN_SCALE.toFloat()..FINGERPRINT_CUSTOM_ICON_MAX_SCALE.toFloat(),
+                            steps = FINGERPRINT_CUSTOM_ICON_MAX_SCALE - FINGERPRINT_CUSTOM_ICON_MIN_SCALE - 1,
+                            defaultValue = FINGERPRINT_CUSTOM_ICON_DEFAULT_SCALE.toFloat(),
+                            onValueChange = { fpScaleSlider = it },
+                            onValueChangeFinished = {
+                                val next = fpScaleSlider.roundToInt()
+                                    .coerceIn(FINGERPRINT_CUSTOM_ICON_MIN_SCALE, FINGERPRINT_CUSTOM_ICON_MAX_SCALE)
+                                update { it.copy(fingerprintCustomIconScale = next) }
+                            },
+                        )
+                    }
+                }
                 SharedViewArrowPreference(title = tr("unlockIslandPage", "解锁岛"), onClick = { open(PageId.UNLOCK_ISLAND) })
             }
         }

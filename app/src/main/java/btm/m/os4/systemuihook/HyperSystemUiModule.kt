@@ -1539,6 +1539,11 @@ class HyperSystemUiModule : XposedModule() {
                         }.onFailure { error ->
                             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Skipped unsupported lockscreen fingerprint animation hook", error)
                         }
+                        runCatching {
+                            installCustomFingerprintIconFrameHook(param.defaultClassLoader, preferences)
+                        }.onFailure { error ->
+                            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Skipped custom fingerprint frame hook", error)
+                        }
                         fingerprintIconHookInstalled = true
                     }
                     if (param.packageName == SYSTEM_UI && !systemUiDepthHookInstalled) {
@@ -10850,6 +10855,13 @@ class HyperSystemUiModule : XposedModule() {
                             // The platform method only clears the animation/icon surface. The
                             // FOD view remains attached and continues receiving touch events.
                             dismissIcon.invoke(chain.thisObject)
+                        } else {
+                            FingerprintCustomIconHelper.evictFrameCacheFromIconView(chain.thisObject, preferences)
+                            FingerprintCustomIconHelper.applyToView(chain.thisObject, preferences)
+                            val frameAnim = FingerprintCustomIconHelper.getFrameAnimationFromIconView(chain.thisObject)
+                            if (frameAnim != null) {
+                                FingerprintGifTicker.updateFrameAnimation(frameAnim, preferences)
+                            }
                         }
                         result
                     }
@@ -11125,12 +11137,17 @@ class HyperSystemUiModule : XposedModule() {
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("lockscreen-fod-animation-icon-resource-$index")
                     .intercept { chain ->
+                        val res = chain.proceed()
+                        val resId = res as? Int ?: 0
+                        if (resId != 0) {
+                            FingerprintCustomIconHelper.recordFingerIconResId(resId)
+                        }
                         if (fingerprintHideMode(preferences) == FINGERPRINT_HIDE_LOCKSCREEN &&
                             keyguardAuthen.getBoolean(chain.thisObject)
                         ) {
                             LOCKSCREEN_HIDDEN_FINGERPRINT_ICON_RESOURCE
                         } else {
-                            chain.proceed()
+                            res
                         }
                     }
             }
@@ -11153,6 +11170,185 @@ class HyperSystemUiModule : XposedModule() {
         }.onFailure { error ->
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install HyperOS 4 lockscreen FOD animation hooks", error)
         }
+    }
+
+    private fun installCustomFingerprintIconFrameHook(
+        classLoader: ClassLoader,
+        preferences: SharedPreferences,
+    ) {
+        if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
+        var hookedDrawIcon = 0
+        var hookedFrameDraw = 0
+        var hookedDecode = 0
+
+        runCatching {
+            val internalClass = classLoader.loadClass(
+                "com.miui.keyguard.biometrics.fod.MiuiGxzwAnimView\$MiuiGxzwAnimViewInternal",
+            )
+            val drawFingerMethod = internalClass.getDeclaredMethod(
+                "drawFingerprintIcon",
+                Boolean::class.javaPrimitiveType,
+            )
+            hookDeoptimized(drawFingerMethod)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("lockscreen-fod-custom-icon-draw-flag")
+                .intercept { chain ->
+                    FingerprintCustomIconHelper.enterDrawFingerprintIcon()
+                    try {
+                        chain.proceed()
+                    } finally {
+                        FingerprintCustomIconHelper.exitDrawFingerprintIcon()
+                    }
+                }
+            hookedDrawIcon = 1
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(
+                this,
+                Log.WARN,
+                TAG,
+                "Could not hook MiuiGxzwAnimViewInternal.drawFingerprintIcon",
+                error,
+            )
+        }
+
+        val frameClass = runCatching {
+            classLoader.loadClass("com.miui.keyguard.biometrics.fod.MiuiGxzwFrameAnimation")
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(
+                this,
+                Log.WARN,
+                TAG,
+                "MiuiGxzwFrameAnimation not found on this build; falling back to view hook only",
+                error,
+            )
+        }.getOrNull()
+
+        if (frameClass != null) {
+            runCatching {
+                val drawMethods = frameClass.declaredMethods.filter { method ->
+                    method.name == "draw" &&
+                        method.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType))
+                }
+                check(drawMethods.isNotEmpty()) { "MiuiGxzwFrameAnimation.draw(int) not found" }
+                drawMethods.forEachIndexed { idx, drawMethod ->
+                    hookDeoptimized(drawMethod)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("lockscreen-fod-custom-icon-frame-draw-$idx")
+                        .intercept { chain ->
+                            val resId = chain.getArg(0) as? Int ?: 0
+                            if (resId != 0 && FingerprintCustomIconHelper.isInDrawFingerprintIcon()) {
+                                FingerprintCustomIconHelper.recordFingerIconResId(resId)
+                                FingerprintGifTicker.recordStaticIcon(chain.thisObject, resId, preferences)
+                            }
+                            FingerprintCustomIconHelper.evictFrameCacheIfConfigChanged(
+                                chain.thisObject,
+                                resId,
+                                preferences,
+                            )
+                            chain.proceed()
+                        }
+                }
+                hookedFrameDraw = drawMethods.size
+            }.onFailure { error ->
+                btm.m.os4.systemuihook.HookModuleLogger.log(
+                    this,
+                    Log.WARN,
+                    TAG,
+                    "Could not hook MiuiGxzwFrameAnimation.draw(int)",
+                    error,
+                )
+            }
+
+            runCatching {
+                val decodeMethods = frameClass.declaredMethods.filter { method ->
+                    method.name == "decodeBitmap" &&
+                        method.returnType == Bitmap::class.java &&
+                        method.parameterCount in 1..2 &&
+                        !method.parameterTypes[0].isPrimitive
+                }
+                check(decodeMethods.isNotEmpty()) { "MiuiGxzwFrameAnimation.decodeBitmap not found" }
+                decodeMethods.forEachIndexed { idx, decodeMethod ->
+                    hookDeoptimized(decodeMethod)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("lockscreen-fod-custom-icon-decode-$idx")
+                        .intercept { chain ->
+                            val original = chain.proceed() as? Bitmap
+                            if (fingerprintHideMode(preferences) == FINGERPRINT_HIDE_GLOBAL) {
+                                return@intercept original
+                            }
+                            if (!preferences.getBoolean(KEY_FINGERPRINT_CUSTOM_ICON_ENABLED, false)) {
+                                return@intercept original
+                            }
+                            val resId = chain.getArg(0) as? Int ?: 0
+                            if (resId == 0 || !FingerprintCustomIconHelper.isFingerIconResId(resId)) {
+                                return@intercept original
+                            }
+                            val targetW = if (original != null && !original.isRecycled && original.width > 0) {
+                                original.width
+                            } else {
+                                256
+                            }
+                            val targetH = if (original != null && !original.isRecycled && original.height > 0) {
+                                original.height
+                            } else {
+                                256
+                            }
+                            val visibleBox = FingerprintCustomIconHelper.measureVisibleContentBox(resId, original)
+                            val custom = FingerprintCustomIconHelper.buildCanvasMatchedBitmap(
+                                preferences,
+                                targetW,
+                                targetH,
+                                visibleBox,
+                            ) ?: return@intercept original
+                            val sig = "${FingerprintCustomIconHelper.configSignature(preferences)}|res=$resId"
+                            if (FingerprintCustomIconHelper.shouldLogApplied(sig)) {
+                                btm.m.os4.systemuihook.HookModuleLogger.log(
+                                    this,
+                                    Log.INFO,
+                                    TAG,
+                                    "Applied custom fingerprint icon: resId=$resId, orig=${targetW}x${targetH}, box=$visibleBox",
+                                )
+                            }
+                            custom
+                        }
+                }
+                hookedDecode = decodeMethods.size
+            }.onFailure { error ->
+                btm.m.os4.systemuihook.HookModuleLogger.log(
+                    this,
+                    Log.WARN,
+                    TAG,
+                    "Could not hook MiuiGxzwFrameAnimation.decodeBitmap",
+                    error,
+                )
+            }
+        }
+
+        runCatching {
+            val iconClass = classLoader.loadClass(MIUI_GXZW_ICON_VIEW_CLASS)
+            val stopMethods = iconClass.declaredMethods.filter { method ->
+                method.name == "dismissFingerpirntIcon" ||
+                    method.name == "dismissGxzwIconView" ||
+                    method.name == "onDetachedFromWindow" ||
+                    method.name == "onTouchDown"
+            }
+            stopMethods.forEachIndexed { idx, method ->
+                hookDeoptimized(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("lockscreen-fod-custom-icon-gif-stop-$idx")
+                    .intercept { chain ->
+                        FingerprintGifTicker.stop()
+                        chain.proceed()
+                    }
+            }
+        }
+
+        btm.m.os4.systemuihook.HookModuleLogger.log(
+            this,
+            Log.INFO,
+            TAG,
+            "Installed custom fingerprint icon frame hooks: drawIcon=$hookedDrawIcon, frameDraw=$hookedFrameDraw, decode=$hookedDecode",
+        )
     }
 
     /**
@@ -13901,5 +14097,71 @@ class HyperSystemUiModule : XposedModule() {
         private var controlCenterButtonsHiddenByCollapse = true
         private var controlCenterButtonsCollapsing = false
         private val stackedMobileDualContainerId = View.generateViewId()
+    }
+}
+
+private object FingerprintGifTicker {
+    private const val FRAME_INTERVAL_MS = 66L
+    private val handler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    @Volatile private var frameAnimRef: java.lang.ref.WeakReference<Any>? = null
+    @Volatile private var drawMethodRef: java.lang.reflect.Method? = null
+    @Volatile private var activeResId: Int = 0
+    @Volatile private var running: Boolean = false
+    @Volatile private var prefsRef: java.lang.ref.WeakReference<SharedPreferences>? = null
+
+    private val tickRunnable = object : Runnable {
+        override fun run() {
+            if (!running) return
+            val prefs = prefsRef?.get()
+            val anim = frameAnimRef?.get()
+            val method = drawMethodRef
+            val resId = activeResId
+            if (prefs == null || anim == null || method == null || resId == 0 ||
+                !FingerprintCustomIconHelper.isCurrentIconAnimated(prefs)
+            ) {
+                running = false
+                return
+            }
+            runCatching {
+                FingerprintCustomIconHelper.evictSingleResId(anim, resId)
+                method.invoke(anim, resId)
+            }.onFailure {
+                running = false
+                return
+            }
+            handler.postDelayed(this, FRAME_INTERVAL_MS)
+        }
+    }
+
+    fun recordStaticIcon(frameAnim: Any, resId: Int, preferences: SharedPreferences) {
+        if (resId == 0) return
+        activeResId = resId
+        updateFrameAnimation(frameAnim, preferences)
+    }
+
+    fun updateFrameAnimation(frameAnim: Any, preferences: SharedPreferences) {
+        frameAnimRef = java.lang.ref.WeakReference(frameAnim)
+        prefsRef = java.lang.ref.WeakReference(preferences)
+        if (drawMethodRef == null || drawMethodRef?.declaringClass != frameAnim.javaClass) {
+            drawMethodRef = runCatching {
+                frameAnim.javaClass.getDeclaredMethod("draw", Int::class.javaPrimitiveType).apply {
+                    isAccessible = true
+                }
+            }.getOrNull()
+        }
+        if (!FingerprintCustomIconHelper.isCurrentIconAnimated(preferences) || activeResId == 0) {
+            stop()
+            return
+        }
+        if (!running) {
+            running = true
+            handler.removeCallbacks(tickRunnable)
+            handler.postDelayed(tickRunnable, FRAME_INTERVAL_MS)
+        }
+    }
+
+    fun stop() {
+        running = false
+        handler.removeCallbacks(tickRunnable)
     }
 }

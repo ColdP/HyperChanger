@@ -155,6 +155,14 @@ data class HookSettings(
     val rasterWallpaperCustomSensitivity: Float = 1f,
     val notificationFodPositionLimitRemoved: Boolean = false,
     val fingerprintHideMode: Int = 0,
+    val fingerprintCustomIconEnabled: Boolean = false,
+    val fingerprintCustomIconBase64: String = "",
+    val fingerprintCustomIconRevision: Long = 0L,
+    val fingerprintCustomIconMonochrome: Boolean = false,
+    val fingerprintCustomIconColor: Int = FINGERPRINT_CUSTOM_ICON_DEFAULT_COLOR,
+    val fingerprintCustomIconScale: Int = FINGERPRINT_CUSTOM_ICON_DEFAULT_SCALE,
+    val fingerprintCustomIconMode: Int = FINGERPRINT_CUSTOM_ICON_MODE_IMAGE,
+    val fingerprintCustomIconText: String = FINGERPRINT_CUSTOM_ICON_DEFAULT_TEXT,
     val lockscreenClockColonForceVisible: Boolean = false,
     val lockscreenBigClockWidthLimitRemoved: Boolean = false,
     val lockscreenCarrierHideMode: Int = LOCKSCREEN_CARRIER_HIDE_NONE,
@@ -805,6 +813,23 @@ private fun SharedPreferences.toSettings(): HookSettings {
         // The legacy hide-icon choice was global; preserve it during upgrade.
         if (getInt(KEY_NOTIFICATION_FOD_MODE, 0) == 1) 2 else 0
     },
+    fingerprintCustomIconEnabled = getBoolean(KEY_FINGERPRINT_CUSTOM_ICON_ENABLED, false),
+    fingerprintCustomIconBase64 = getString(KEY_FINGERPRINT_CUSTOM_ICON_BASE64, "").orEmpty(),
+    fingerprintCustomIconRevision = getLong(KEY_FINGERPRINT_CUSTOM_ICON_REVISION, 0L),
+    fingerprintCustomIconMonochrome = getBoolean(KEY_FINGERPRINT_CUSTOM_ICON_MONOCHROME, false),
+    fingerprintCustomIconColor = getInt(KEY_FINGERPRINT_CUSTOM_ICON_COLOR, FINGERPRINT_CUSTOM_ICON_DEFAULT_COLOR),
+    fingerprintCustomIconScale = getInt(
+        KEY_FINGERPRINT_CUSTOM_ICON_SCALE,
+        FINGERPRINT_CUSTOM_ICON_DEFAULT_SCALE,
+    ).coerceIn(FINGERPRINT_CUSTOM_ICON_MIN_SCALE, FINGERPRINT_CUSTOM_ICON_MAX_SCALE),
+    fingerprintCustomIconMode = getInt(
+        KEY_FINGERPRINT_CUSTOM_ICON_MODE,
+        FINGERPRINT_CUSTOM_ICON_MODE_IMAGE,
+    ).coerceIn(FINGERPRINT_CUSTOM_ICON_MODE_IMAGE, FINGERPRINT_CUSTOM_ICON_MODE_TEXT),
+    fingerprintCustomIconText = getString(
+        KEY_FINGERPRINT_CUSTOM_ICON_TEXT,
+        FINGERPRINT_CUSTOM_ICON_DEFAULT_TEXT,
+    ).orEmpty(),
     lockscreenClockColonForceVisible = getBoolean(
         KEY_LOCKSCREEN_CLOCK_COLON_FORCE_VISIBLE,
         false,
@@ -1268,6 +1293,20 @@ private fun SharedPreferences.write(value: HookSettings) {
         .putFloat(KEY_RASTER_WALLPAPER_CUSTOM_SENSITIVITY, value.rasterWallpaperCustomSensitivity)
         .putBoolean(KEY_NOTIFICATION_FOD_POSITION_LIMIT_REMOVED, value.notificationFodPositionLimitRemoved)
         .putInt(KEY_FINGERPRINT_HIDE_MODE, value.fingerprintHideMode)
+        .putBoolean(KEY_FINGERPRINT_CUSTOM_ICON_ENABLED, value.fingerprintCustomIconEnabled)
+        .putString(KEY_FINGERPRINT_CUSTOM_ICON_BASE64, value.fingerprintCustomIconBase64)
+        .putLong(KEY_FINGERPRINT_CUSTOM_ICON_REVISION, value.fingerprintCustomIconRevision)
+        .putBoolean(KEY_FINGERPRINT_CUSTOM_ICON_MONOCHROME, value.fingerprintCustomIconMonochrome)
+        .putInt(KEY_FINGERPRINT_CUSTOM_ICON_COLOR, value.fingerprintCustomIconColor)
+        .putInt(
+            KEY_FINGERPRINT_CUSTOM_ICON_SCALE,
+            value.fingerprintCustomIconScale.coerceIn(FINGERPRINT_CUSTOM_ICON_MIN_SCALE, FINGERPRINT_CUSTOM_ICON_MAX_SCALE),
+        )
+        .putInt(
+            KEY_FINGERPRINT_CUSTOM_ICON_MODE,
+            value.fingerprintCustomIconMode.coerceIn(FINGERPRINT_CUSTOM_ICON_MODE_IMAGE, FINGERPRINT_CUSTOM_ICON_MODE_TEXT),
+        )
+        .putString(KEY_FINGERPRINT_CUSTOM_ICON_TEXT, value.fingerprintCustomIconText)
         .putBoolean(
             KEY_LOCKSCREEN_CLOCK_COLON_FORCE_VISIBLE,
             value.lockscreenClockColonForceVisible,
