@@ -7,21 +7,26 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
+import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Build
 import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import java.io.ByteArrayOutputStream
 import java.lang.reflect.Field
+import java.nio.ByteBuffer
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
@@ -41,6 +46,7 @@ internal const val FINGERPRINT_CUSTOM_ICON_MIN_SCALE: Int = 50
 internal const val FINGERPRINT_CUSTOM_ICON_MAX_SCALE: Int = 140
 private const val FINGERPRINT_CUSTOM_ICON_MAX_SIZE_PX = 256
 private const val FINGERPRINT_CUSTOM_ICON_MAX_SOURCE_BYTES = 16 * 1024 * 1024
+private const val FINGERPRINT_CUSTOM_ICON_MAX_GIF_BYTES = 350 * 1024
 
 internal data class FingerprintMonochromePreset(
     val label: String,
@@ -67,20 +73,42 @@ internal object FingerprintCustomIconHelper {
     private var cachedMatchedSignature: String? = null
     private var cachedMatchedWidth: Int = 0
     private var cachedMatchedHeight: Int = 0
+    private var cachedMatchedBox: Int = 0
     private var cachedMatchedBitmap: Bitmap? = null
+
+    private var cachedGifDrawable: Drawable? = null
+    private var cachedGifSignature: String? = null
 
     private var lastFrameCacheSignature: String? = null
     private var lastLoggedSignature: String? = null
 
     private val knownFingerIconResIds = ConcurrentHashMap.newKeySet<Int>()
+    private val contentBoxCache = ConcurrentHashMap<Int, Int>()
     private val inDrawFingerprintIcon = ThreadLocal<Boolean>()
 
     private val originalDrawables = WeakHashMap<ImageView, Drawable?>()
     private val originalScales = WeakHashMap<ImageView, Pair<Float, Float>>()
 
     /**
-     * Reads an image from [uri], safely downsamples to at most 256px on the longest edge,
-     * and encodes it as a compact Base64 PNG suitable for RemotePreferences sharing with SystemUI.
+     * Fast check whether a Base64-encoded icon payload is a GIF (GIF87a / GIF89a header).
+     */
+    fun isAnimatedGifBase64(base64: String): Boolean =
+        base64.startsWith("R0lGOD")
+
+    private fun isGifBytes(bytes: ByteArray): Boolean {
+        if (bytes.size < 6) return false
+        return bytes[0] == 'G'.code.toByte() &&
+            bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() &&
+            bytes[3] == '8'.code.toByte() &&
+            (bytes[4] == '7'.code.toByte() || bytes[4] == '9'.code.toByte()) &&
+            bytes[5] == 'a'.code.toByte()
+    }
+
+    /**
+     * Reads an image (or animated GIF) from [uri].
+     * - Animated GIFs (<= 350KB) are stored directly as Base64 to preserve animation & Binder safety.
+     * - Static images are safely downsampled to at most 256px and encoded as Base64 PNG.
      */
     fun importAndEncode(context: Context, uri: Uri): String {
         val resolver = context.contentResolver
@@ -97,6 +125,13 @@ internal object FingerprintCustomIconHelper {
             }
             out.toByteArray()
         } ?: error("无法打开所选图片")
+
+        if (isGifBytes(bytes)) {
+            require(bytes.size <= FINGERPRINT_CUSTOM_ICON_MAX_GIF_BYTES) {
+                "动图请控制在 350KB 以内（以免超过系统配置同步上限）"
+            }
+            return Base64.encodeToString(bytes, Base64.NO_WRAP)
+        }
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -133,10 +168,64 @@ internal object FingerprintCustomIconHelper {
         return Base64.encodeToString(png, Base64.NO_WRAP)
     }
 
+    private fun buildMonochromeFilter(monochrome: Boolean, tintColor: Int, transparent: Boolean): ColorFilter? {
+        if (!monochrome) return null
+        return if (transparent) {
+            PorterDuffColorFilter(tintColor, PorterDuff.Mode.SRC_IN)
+        } else {
+            val r = Color.red(tintColor) / 255f
+            val g = Color.green(tintColor) / 255f
+            val b = Color.blue(tintColor) / 255f
+            val gray = ColorMatrix().apply { setSaturation(0f) }
+            val tint = ColorMatrix(
+                floatArrayOf(
+                    r, 0f, 0f, 0f, 0f,
+                    0f, g, 0f, 0f, 0f,
+                    0f, 0f, b, 0f, 0f,
+                    0f, 0f, 0f, 1f, 0f,
+                ),
+            )
+            gray.postConcat(tint)
+            ColorMatrixColorFilter(gray)
+        }
+    }
+
     /**
-     * Decodes [base64] PNG and optionally transforms it into a monochrome icon:
+     * Decodes a GIF payload into an AnimatedImageDrawable (API 28+) with optional monochrome tint.
+     */
+    fun decodeGifDrawable(
+        base64: String,
+        monochrome: Boolean,
+        tintColor: Int,
+    ): Drawable? = runCatching {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return@runCatching null
+        if (!isAnimatedGifBase64(base64)) return@runCatching null
+        val bytes = Base64.decode(base64, Base64.DEFAULT)
+        val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+        val drawable = ImageDecoder.decodeDrawable(source)
+        if (drawable is AnimatedImageDrawable) {
+            drawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+            drawable.start()
+        }
+        if (monochrome) {
+            val sampleBmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            val hasAlpha = sampleBmp?.let {
+                val res = detectTransparency(it)
+                it.recycle()
+                res
+            } ?: false
+            drawable.colorFilter = buildMonochromeFilter(true, tintColor, hasAlpha)
+        } else {
+            drawable.colorFilter = null
+        }
+        drawable
+    }.getOrNull()
+
+    /**
+     * Decodes [base64] PNG/JPG/WebP (or first frame of GIF) and optionally transforms it into
+     * a monochrome icon:
      * - Transparent logos/icons use SRC_IN silhouette tinting for crisp vector-like edges.
-     * - Opaque photos convert to grayscale luminance tinted toward [tintColor] so detail remains visible.
+     * - Opaque photos convert to grayscale luminance tinted toward [tintColor].
      */
     fun decodeForDisplay(
         base64: String,
@@ -152,26 +241,8 @@ internal object FingerprintCustomIconHelper {
         val canvas = Canvas(out)
         val hasTransparency = detectTransparency(src)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        if (hasTransparency) {
-            paint.colorFilter = PorterDuffColorFilter(tintColor, PorterDuff.Mode.SRC_IN)
-            canvas.drawBitmap(src, 0f, 0f, paint)
-        } else {
-            val r = Color.red(tintColor) / 255f
-            val g = Color.green(tintColor) / 255f
-            val b = Color.blue(tintColor) / 255f
-            val gray = ColorMatrix().apply { setSaturation(0f) }
-            val tint = ColorMatrix(
-                floatArrayOf(
-                    r, 0f, 0f, 0f, 0f,
-                    0f, g, 0f, 0f, 0f,
-                    0f, 0f, b, 0f, 0f,
-                    0f, 0f, 0f, 1f, 0f,
-                ),
-            )
-            gray.postConcat(tint)
-            paint.colorFilter = ColorMatrixColorFilter(gray)
-            canvas.drawBitmap(src, 0f, 0f, paint)
-        }
+        paint.colorFilter = buildMonochromeFilter(true, tintColor, hasTransparency)
+        canvas.drawBitmap(src, 0f, 0f, paint)
         src.recycle()
         out
     }.getOrNull()
@@ -192,6 +263,55 @@ internal object FingerprintCustomIconHelper {
             y += stepY
         }
         return total > 0 && transparent.toFloat() / total.toFloat() >= 0.05f
+    }
+
+    /**
+     * Measures the visible non-transparent bounding box size (max of width/height) of the
+     * system's original fingerprint icon bitmap, so AOD and Lockscreen icons match the exact
+     * same visual ring diameter instead of jumping in size on wake/sleep.
+     */
+    fun measureVisibleContentBox(resId: Int, original: Bitmap?): Int {
+        if (original == null || original.isRecycled || original.width <= 0 || original.height <= 0) {
+            return 0
+        }
+        if (resId != 0) {
+            contentBoxCache[resId]?.let { return it }
+        }
+        val w = original.width
+        val h = original.height
+        val stepX = max(1, w / 48)
+        val stepY = max(1, h / 48)
+        var minX = w
+        var minY = h
+        var maxX = -1
+        var maxY = -1
+        runCatching {
+            var y = 0
+            while (y < h) {
+                var x = 0
+                while (x < w) {
+                    if (Color.alpha(original.getPixel(x, y)) >= 24) {
+                        if (x < minX) minX = x
+                        if (x > maxX) maxX = x
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
+                    x += stepX
+                }
+                y += stepY
+            }
+        }
+        val box = if (maxX >= minX && maxY >= minY) {
+            val cw = (maxX - minX + stepX).coerceAtMost(w)
+            val ch = (maxY - minY + stepY).coerceAtMost(h)
+            max(cw, ch)
+        } else {
+            min(w, h)
+        }
+        if (resId != 0 && box > 0) {
+            contentBoxCache[resId] = box
+        }
+        return box
     }
 
     fun recordFingerIconResId(resId: Int) {
@@ -234,6 +354,31 @@ internal object FingerprintCustomIconHelper {
         }
     }
 
+    fun isCurrentIconAnimated(preferences: SharedPreferences): Boolean {
+        if (!preferences.getBoolean(KEY_FINGERPRINT_CUSTOM_ICON_ENABLED, false)) return false
+        val base64 = preferences.getString(KEY_FINGERPRINT_CUSTOM_ICON_BASE64, null).orEmpty()
+        return isAnimatedGifBase64(base64)
+    }
+
+    private fun getCachedGifDrawable(preferences: SharedPreferences): Drawable? {
+        val base64 = preferences.getString(KEY_FINGERPRINT_CUSTOM_ICON_BASE64, null).orEmpty()
+        if (!isAnimatedGifBase64(base64)) return null
+        val rev = preferences.getLong(KEY_FINGERPRINT_CUSTOM_ICON_REVISION, 0L)
+        val mono = preferences.getBoolean(KEY_FINGERPRINT_CUSTOM_ICON_MONOCHROME, false)
+        val color = preferences.getInt(KEY_FINGERPRINT_CUSTOM_ICON_COLOR, FINGERPRINT_CUSTOM_ICON_DEFAULT_COLOR)
+        val sig = "$rev|$mono|$color|${base64.hashCode()}|${base64.length}"
+        synchronized(cacheLock) {
+            val existing = cachedGifDrawable
+            if (existing != null && cachedGifSignature == sig) {
+                return existing
+            }
+            val created = decodeGifDrawable(base64, mono, color)
+            cachedGifDrawable = created
+            cachedGifSignature = sig
+            return created
+        }
+    }
+
     private fun getCachedBitmap(preferences: SharedPreferences): Bitmap? {
         val base64 = preferences.getString(KEY_FINGERPRINT_CUSTOM_ICON_BASE64, null).orEmpty()
         if (base64.isBlank()) return null
@@ -265,18 +410,42 @@ internal object FingerprintCustomIconHelper {
     }
 
     /**
-     * Renders the custom fingerprint icon centered inside a transparent ARGB_8888 bitmap
-     * matching the exact [targetWidth] x [targetHeight] expected by MiuiGxzwFrameAnimation,
-     * preserving sensor alignment and applying the user-configured scale percentage.
+     * Renders the custom fingerprint icon (static image or current animated GIF frame) centered
+     * inside a transparent ARGB_8888 bitmap of [targetWidth] x [targetHeight], matched to the
+     * original icon's visible content box [visibleBoxPx] so AOD and Lockscreen sizes stay identical.
      */
     fun buildCanvasMatchedBitmap(
         preferences: SharedPreferences,
         targetWidth: Int,
         targetHeight: Int,
+        visibleBoxPx: Int = 0,
     ): Bitmap? = runCatching {
-        val src = getCachedBitmap(preferences) ?: return@runCatching null
         val safeW = max(1, targetWidth)
         val safeH = max(1, targetHeight)
+        val baseBox = if (visibleBoxPx > 0) visibleBoxPx else min(safeW, safeH)
+        val scalePct = preferences.getInt(KEY_FINGERPRINT_CUSTOM_ICON_SCALE, FINGERPRINT_CUSTOM_ICON_DEFAULT_SCALE)
+            .coerceIn(FINGERPRINT_CUSTOM_ICON_MIN_SCALE, FINGERPRINT_CUSTOM_ICON_MAX_SCALE) / 100f
+
+        val base64 = preferences.getString(KEY_FINGERPRINT_CUSTOM_ICON_BASE64, null).orEmpty()
+        if (isAnimatedGifBase64(base64)) {
+            val drawable = getCachedGifDrawable(preferences)
+            if (drawable != null) {
+                val dw = max(1, drawable.intrinsicWidth)
+                val dh = max(1, drawable.intrinsicHeight)
+                val fitScale = (baseBox.toFloat() / max(dw, dh).toFloat()) * scalePct
+                val drawW = max(1, (dw * fitScale).roundToInt())
+                val drawH = max(1, (dh * fitScale).roundToInt())
+                val left = (safeW - drawW) / 2
+                val top = (safeH - drawH) / 2
+                val out = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(out)
+                drawable.setBounds(left, top, left + drawW, top + drawH)
+                drawable.draw(canvas)
+                return@runCatching out
+            }
+        }
+
+        val src = getCachedBitmap(preferences) ?: return@runCatching null
         val sig = configSignature(preferences)
         synchronized(cacheLock) {
             val existing = cachedMatchedBitmap
@@ -284,18 +453,14 @@ internal object FingerprintCustomIconHelper {
                 !existing.isRecycled &&
                 cachedMatchedSignature == sig &&
                 cachedMatchedWidth == safeW &&
-                cachedMatchedHeight == safeH
+                cachedMatchedHeight == safeH &&
+                cachedMatchedBox == baseBox
             ) {
                 return@runCatching existing.copy(Bitmap.Config.ARGB_8888, false) ?: existing
             }
         }
 
-        val scalePct = preferences.getInt(KEY_FINGERPRINT_CUSTOM_ICON_SCALE, FINGERPRINT_CUSTOM_ICON_DEFAULT_SCALE)
-            .coerceIn(FINGERPRINT_CUSTOM_ICON_MIN_SCALE, FINGERPRINT_CUSTOM_ICON_MAX_SCALE) / 100f
-        val fitScale = min(
-            safeW.toFloat() / max(1, src.width).toFloat(),
-            safeH.toFloat() / max(1, src.height).toFloat(),
-        ) * scalePct
+        val fitScale = (baseBox.toFloat() / max(1, max(src.width, src.height)).toFloat()) * scalePct
         val drawW = max(1f, src.width * fitScale)
         val drawH = max(1f, src.height * fitScale)
         val left = (safeW - drawW) / 2f
@@ -310,12 +475,26 @@ internal object FingerprintCustomIconHelper {
             cachedMatchedSignature = sig
             cachedMatchedWidth = safeW
             cachedMatchedHeight = safeH
+            cachedMatchedBox = baseBox
             cachedMatchedBitmap = out
         }
-        // Return an independent copy so if SystemUI recycles its frame-animation cache bitmap,
-        // our internal cache remains valid and never triggers 'trying to use a recycled bitmap'.
         out.copy(Bitmap.Config.ARGB_8888, false) ?: out
     }.getOrNull()
+
+    /**
+     * Removes a single [resId] from MiuiGxzwFrameAnimation.mGxzwAnimCacheBitmapHashMap
+     * to force an immediate re-decode (used for animated GIF frame ticks).
+     */
+    fun evictSingleResId(frameAnimation: Any?, resId: Int) {
+        if (frameAnimation == null || resId == 0) return
+        runCatching {
+            val mapField = findFieldInHierarchy(frameAnimation.javaClass, "mGxzwAnimCacheBitmapHashMap")
+                ?: return@runCatching
+            mapField.isAccessible = true
+            val map = mapField.get(frameAnimation) as? MutableMap<*, *> ?: return@runCatching
+            map.remove(resId)
+        }
+    }
 
     /**
      * Evicts cached static icon bitmaps from MiuiGxzwFrameAnimation.mGxzwAnimCacheBitmapHashMap
@@ -351,18 +530,22 @@ internal object FingerprintCustomIconHelper {
         }
     }
 
+    fun getFrameAnimationFromIconView(iconView: Any?): Any? {
+        if (iconView == null) return null
+        return runCatching {
+            val outer = readField(iconView, "mMiuiGxzwAnimView") ?: return@runCatching null
+            val internal = readField(outer, "mMiuiGxzwAnimView") ?: return@runCatching null
+            readField(internal, "mMiuiGxzwFrameAnimation")
+        }.getOrNull()
+    }
+
     /**
      * Navigates HyperOS 4's MiuiGxzwIconView -> mMiuiGxzwAnimView -> mMiuiGxzwAnimView
      * -> mMiuiGxzwFrameAnimation chain to clear stale cached icon bitmaps when settings change.
      */
     fun evictFrameCacheFromIconView(iconView: Any?, preferences: SharedPreferences) {
-        if (iconView == null) return
-        runCatching {
-            val outer = readField(iconView, "mMiuiGxzwAnimView") ?: return@runCatching
-            val internal = readField(outer, "mMiuiGxzwAnimView") ?: return@runCatching
-            val frameAnim = readField(internal, "mMiuiGxzwFrameAnimation") ?: return@runCatching
-            evictFrameCacheIfConfigChanged(frameAnim, 0, preferences)
-        }
+        val frameAnim = getFrameAnimationFromIconView(iconView) ?: return
+        evictFrameCacheIfConfigChanged(frameAnim, 0, preferences)
     }
 
     private fun readField(target: Any, name: String): Any? {

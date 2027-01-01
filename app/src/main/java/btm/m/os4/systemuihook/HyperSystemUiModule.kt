@@ -10858,6 +10858,10 @@ class HyperSystemUiModule : XposedModule() {
                         } else {
                             FingerprintCustomIconHelper.evictFrameCacheFromIconView(chain.thisObject, preferences)
                             FingerprintCustomIconHelper.applyToView(chain.thisObject, preferences)
+                            val frameAnim = FingerprintCustomIconHelper.getFrameAnimationFromIconView(chain.thisObject)
+                            if (frameAnim != null) {
+                                FingerprintGifTicker.updateFrameAnimation(frameAnim, preferences)
+                            }
                         }
                         result
                     }
@@ -11234,6 +11238,7 @@ class HyperSystemUiModule : XposedModule() {
                             val resId = chain.getArg(0) as? Int ?: 0
                             if (resId != 0 && FingerprintCustomIconHelper.isInDrawFingerprintIcon()) {
                                 FingerprintCustomIconHelper.recordFingerIconResId(resId)
+                                FingerprintGifTicker.recordStaticIcon(chain.thisObject, resId, preferences)
                             }
                             FingerprintCustomIconHelper.evictFrameCacheIfConfigChanged(
                                 chain.thisObject,
@@ -11288,18 +11293,20 @@ class HyperSystemUiModule : XposedModule() {
                             } else {
                                 256
                             }
+                            val visibleBox = FingerprintCustomIconHelper.measureVisibleContentBox(resId, original)
                             val custom = FingerprintCustomIconHelper.buildCanvasMatchedBitmap(
                                 preferences,
                                 targetW,
                                 targetH,
+                                visibleBox,
                             ) ?: return@intercept original
-                            val sig = FingerprintCustomIconHelper.configSignature(preferences)
+                            val sig = "${FingerprintCustomIconHelper.configSignature(preferences)}|res=$resId"
                             if (FingerprintCustomIconHelper.shouldLogApplied(sig)) {
                                 btm.m.os4.systemuihook.HookModuleLogger.log(
                                     this,
                                     Log.INFO,
                                     TAG,
-                                    "Applied custom fingerprint icon: resId=$resId, size=${custom.width}x${custom.height}",
+                                    "Applied custom fingerprint icon: resId=$resId, orig=${targetW}x${targetH}, box=$visibleBox",
                                 )
                             }
                             custom
@@ -11314,6 +11321,25 @@ class HyperSystemUiModule : XposedModule() {
                     "Could not hook MiuiGxzwFrameAnimation.decodeBitmap",
                     error,
                 )
+            }
+        }
+
+        runCatching {
+            val iconClass = classLoader.loadClass(MIUI_GXZW_ICON_VIEW_CLASS)
+            val stopMethods = iconClass.declaredMethods.filter { method ->
+                method.name == "dismissFingerpirntIcon" ||
+                    method.name == "dismissGxzwIconView" ||
+                    method.name == "onDetachedFromWindow" ||
+                    method.name == "onTouchDown"
+            }
+            stopMethods.forEachIndexed { idx, method ->
+                hookDeoptimized(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("lockscreen-fod-custom-icon-gif-stop-$idx")
+                    .intercept { chain ->
+                        FingerprintGifTicker.stop()
+                        chain.proceed()
+                    }
             }
         }
 
@@ -14071,5 +14097,71 @@ class HyperSystemUiModule : XposedModule() {
         private var controlCenterButtonsHiddenByCollapse = true
         private var controlCenterButtonsCollapsing = false
         private val stackedMobileDualContainerId = View.generateViewId()
+    }
+}
+
+private object FingerprintGifTicker {
+    private const val FRAME_INTERVAL_MS = 66L
+    private val handler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    @Volatile private var frameAnimRef: java.lang.ref.WeakReference<Any>? = null
+    @Volatile private var drawMethodRef: java.lang.reflect.Method? = null
+    @Volatile private var activeResId: Int = 0
+    @Volatile private var running: Boolean = false
+    @Volatile private var prefsRef: java.lang.ref.WeakReference<SharedPreferences>? = null
+
+    private val tickRunnable = object : Runnable {
+        override fun run() {
+            if (!running) return
+            val prefs = prefsRef?.get()
+            val anim = frameAnimRef?.get()
+            val method = drawMethodRef
+            val resId = activeResId
+            if (prefs == null || anim == null || method == null || resId == 0 ||
+                !FingerprintCustomIconHelper.isCurrentIconAnimated(prefs)
+            ) {
+                running = false
+                return
+            }
+            runCatching {
+                FingerprintCustomIconHelper.evictSingleResId(anim, resId)
+                method.invoke(anim, resId)
+            }.onFailure {
+                running = false
+                return
+            }
+            handler.postDelayed(this, FRAME_INTERVAL_MS)
+        }
+    }
+
+    fun recordStaticIcon(frameAnim: Any, resId: Int, preferences: SharedPreferences) {
+        if (resId == 0) return
+        activeResId = resId
+        updateFrameAnimation(frameAnim, preferences)
+    }
+
+    fun updateFrameAnimation(frameAnim: Any, preferences: SharedPreferences) {
+        frameAnimRef = java.lang.ref.WeakReference(frameAnim)
+        prefsRef = java.lang.ref.WeakReference(preferences)
+        if (drawMethodRef == null || drawMethodRef?.declaringClass != frameAnim.javaClass) {
+            drawMethodRef = runCatching {
+                frameAnim.javaClass.getDeclaredMethod("draw", Int::class.javaPrimitiveType).apply {
+                    isAccessible = true
+                }
+            }.getOrNull()
+        }
+        if (!FingerprintCustomIconHelper.isCurrentIconAnimated(preferences) || activeResId == 0) {
+            stop()
+            return
+        }
+        if (!running) {
+            running = true
+            handler.removeCallbacks(tickRunnable)
+            handler.postDelayed(tickRunnable, FRAME_INTERVAL_MS)
+        }
+    }
+
+    fun stop() {
+        running = false
+        handler.removeCallbacks(tickRunnable)
     }
 }
