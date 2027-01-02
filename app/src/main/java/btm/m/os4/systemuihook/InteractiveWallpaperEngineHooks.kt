@@ -25,6 +25,7 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
     private val root = "com.miui.miwallpaper."
     private val main = Handler(Looper.getMainLooper())
     private val players = WeakHashMap<Any, Player>()
+    private val lastVisible = WeakHashMap<Any, Boolean>()
     private lateinit var animator: Field
     private lateinit var current: Field
     private lateinit var seek: Method
@@ -74,21 +75,37 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
             remove(owner)
             val rawPath = (path as? Uri)?.path
             val id = PersonaTrack.identity(rawPath, "linkage")
-            dbg("player.d path=$rawPath id=$id")
+            val initFrame = runCatching { current.getInt(owner) }.getOrDefault(-1)
+            val savedVis = synchronized(players) { lastVisible[owner] }
+            dbg("player.d path=$rawPath id=$id initFrame=$initFrame savedVis=$savedVis")
             if (id == null) return@after
             // Keep the idle samples after Home outside the range driven by Folme.
             total.setInt(owner, PersonaTrack.home(id))
-            synchronized(players) { players[owner] = Player(owner, id) }
+            val track = Player(owner, id)
+            synchronized(players) { players[owner] = track }
+            if (savedVis == true) track.visible(true)
+            if (initFrame in 0..PersonaTrack.home(id)) track.position(initFrame)
             scheduleReport()
         }
         after(engine.getDeclaredMethod("S", SurfaceHolder::class.java)) { owner, _, _ ->
-            val track = find(animator.get(owner)) ?: return@after
-            track.engine = WeakReference(owner)
+            val anim = animator.get(owner) ?: return@after
             val host = outer.get(owner) as? WallpaperService.Engine
-            track.visible(host?.isVisible == true)
+            val vis = host?.isVisible == true
+            synchronized(players) { lastVisible[anim] = vis }
+            val track = find(anim)
+            dbg("engine.S vis=$vis hasTrack=${track != null}")
+            if (track != null) {
+                track.engine = WeakReference(owner)
+                track.visible(vis)
+            }
         }
         after(engine.getDeclaredMethod("h", Boolean::class.javaPrimitiveType)) { owner, shown, _ ->
-            find(animator.get(owner))?.visible(shown == true)
+            val anim = animator.get(owner) ?: return@after
+            val vis = shown == true
+            synchronized(players) { lastVisible[anim] = vis }
+            val track = find(anim)
+            dbg("engine.h vis=$vis hasTrack=${track != null}")
+            track?.visible(vis)
         }
         after(player.getDeclaredMethod("b")) { owner, _, _ -> remove(owner) }
         val transition = engine.declaredMethods.single { it.name == "N" && it.parameterCount == 2 &&
@@ -97,7 +114,10 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
             .setId("hc-persona-transition").intercept { chain ->
                 protect("transition") {
                     val state = chain.getArg(0) as? Enum<*>
-                    find(animator.get(chain.thisObject))?.transition(state?.ordinal == 0)
+                    val aod = state?.ordinal == 0
+                    val track = find(animator.get(chain.thisObject))
+                    dbg("engine.N state=${state?.name} ord=${state?.ordinal} aod=$aod hasTrack=${track != null}")
+                    track?.transition(aod)
                 }
                 chain.proceed()
             }
