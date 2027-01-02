@@ -21,6 +21,7 @@ internal const val KEY_DYN_WP_BYPASS_VALIDATION = "dynamic_wallpaper_port_bypass
 internal const val KEY_DYN_WP_DISABLED_PACKS = "dynamic_wallpaper_port_disabled_packs"
 internal const val KEY_DYN_WP_DISABLED_ENTRIES = "dynamic_wallpaper_port_disabled_entries"
 internal const val KEY_DYN_WP_CLOUD_MIRROR = "dynamic_wallpaper_port_cloud_mirror"
+internal const val KEY_DYN_WP_TENDIES_LIVE_RENDER = "dynamic_wallpaper_port_tendies_live_render"
 
 internal const val DYN_WP_PLAYBACK_ALL_KEYFRAME = 0
 internal const val DYN_WP_PLAYBACK_LOOP = 1
@@ -59,6 +60,7 @@ internal data class DynamicWallpaperPortSettings(
     val disabledPackIds: Set<String> = emptySet(),
     val disabledEntryIds: Set<String> = emptySet(),
     val cloudMirror: String = DYN_WP_MIRROR_GITHUB,
+    val tendiesLiveRender: Boolean = false,
 ) {
     fun normalized(): DynamicWallpaperPortSettings = copy(
         playbackMode = playbackMode.coerceIn(DYN_WP_PLAYBACK_ALL_KEYFRAME, DYN_WP_PLAYBACK_ONCE),
@@ -101,6 +103,7 @@ internal fun readDynamicWallpaperPortSettings(p: SharedPreferences): DynamicWall
         disabledPackIds = decodeStringSet(p.getString(KEY_DYN_WP_DISABLED_PACKS, "[]")),
         disabledEntryIds = decodeStringSet(p.getString(KEY_DYN_WP_DISABLED_ENTRIES, "[]")),
         cloudMirror = p.getString(KEY_DYN_WP_CLOUD_MIRROR, DYN_WP_MIRROR_GITHUB).orEmpty(),
+        tendiesLiveRender = p.getBoolean(KEY_DYN_WP_TENDIES_LIVE_RENDER, false),
     ).normalized()
 }
 
@@ -146,6 +149,7 @@ internal class DynamicWallpaperPortSettingsStore(context: Context) {
             .putString(KEY_DYN_WP_DISABLED_PACKS, JSONArray(v.disabledPackIds.sorted()).toString())
             .putString(KEY_DYN_WP_DISABLED_ENTRIES, JSONArray(v.disabledEntryIds.sorted()).toString())
             .putString(KEY_DYN_WP_CLOUD_MIRROR, v.cloudMirror)
+            .putBoolean(KEY_DYN_WP_TENDIES_LIVE_RENDER, v.tendiesLiveRender)
             .apply()
     }
 }
@@ -176,4 +180,5 @@ internal fun completeDynamicWallpaperPortPreset(values: JSONObject) {
     ensureString(KEY_DYN_WP_DISABLED_PACKS, "[]")
     ensureString(KEY_DYN_WP_DISABLED_ENTRIES, "[]")
     ensureString(KEY_DYN_WP_CLOUD_MIRROR, DYN_WP_MIRROR_GITHUB)
+    ensureBool(KEY_DYN_WP_TENDIES_LIVE_RENDER, false)
 }
