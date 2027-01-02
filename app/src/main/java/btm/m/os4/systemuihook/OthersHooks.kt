@@ -98,6 +98,11 @@ internal class OthersHooks(
     fun installSettingsTitleBarBlurHooks(param: PackageLoadedParam, preferences: SharedPreferences) =
         settingsTitleBarBlurHooks.install(param, preferences)
 
+    private val settingsGlassHooks by lazy { SettingsGlassHooks(module, hookDeoptimized) }
+
+    fun installSettingsGlass(param: PackageLoadedParam, preferences: SharedPreferences) =
+        settingsGlassHooks.install(param, preferences)
+
     private val sogouImeXiaomiHooks by lazy { SogouImeXiaomiHooks(module, hookDeoptimized) }
 
     fun installSogouImeXiaomiHooks(param: PackageLoadedParam, preferences: SharedPreferences) =

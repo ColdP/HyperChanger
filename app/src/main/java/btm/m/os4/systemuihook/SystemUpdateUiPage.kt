@@ -1036,7 +1036,7 @@ private fun UpdaterOptionalColorPreference(
 }
 
 @Composable
-private fun UpdaterAssetPreferenceGroup(
+internal fun UpdaterAssetPreferenceGroup(
     settings: SystemUpdateUiSettings,
     baseSlot: String,
     title: String,
@@ -1178,7 +1178,7 @@ private fun UpdaterAssetRow(
     }
 }
 
-private fun loadPreviewBitmap(context: Context, uri: Uri): Bitmap? = runCatching {
+internal fun loadPreviewBitmap(context: Context, uri: Uri): Bitmap? = runCatching {
     val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { return@runCatching it }
     val drawable = LogoDrawableLoader.loadBytes(context, bytes) ?: return@runCatching null

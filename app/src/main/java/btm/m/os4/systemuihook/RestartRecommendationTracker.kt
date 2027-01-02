@@ -162,6 +162,10 @@ internal fun restartScopesForPreference(group: String, key: String): Set<ScopeAp
         key.startsWith("rear_") || key.contains("rear_screen") || key.contains("subscreen") ->
             setOf(ScopeApplication.SUBSCREEN_CENTER, ScopeApplication.THEME_MANAGER, ScopeApplication.PERSONAL_ASSISTANT)
         key.startsWith("raster_wallpaper_") -> setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.WALLPAPER)
+        key == KEY_WALLPAPER_BLUR_STRENGTH ->
+            setOf(ScopeApplication.AOD, ScopeApplication.THEME_MANAGER, ScopeApplication.WALLPAPER)
+        key in LOCKSCREEN_WALLPAPER_EFFECTS_KEYS || key == CLOCK_GLASS_LIMIT_KEY ->
+            setOf(ScopeApplication.AOD, ScopeApplication.THEME_MANAGER, ScopeApplication.SYSTEM_UI)
         key.startsWith("lockscreen_") || key.startsWith("mini_player_") || key.startsWith("lift_to_wake_") ||
             key == "hyperchanger_lockscreen_clock_horizontal_offset_v2" ->
             setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.AOD)

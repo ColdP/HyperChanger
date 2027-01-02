@@ -7,6 +7,7 @@ import android.app.Activity
 import android.app.NotificationChannel
 import android.app.admin.DevicePolicyManager
 import android.content.Context
+import android.content.Intent
 import android.content.res.Resources
 import android.content.res.TypedArray
 import android.content.res.ColorStateList
@@ -53,6 +54,11 @@ class SettingsDeviceModule : XposedModule() {
         val appearance = getRemotePreferences(SETTINGS_APPEARANCE_PREFERENCES)
         SettingsAppearanceSources.attachRemotePreferences(appearance, preferences)
         runCatching {
+            installRetroUpdaterEntry(param.defaultClassLoader, hookPreferences)
+        }.onFailure { error ->
+            HookModuleLogger.log(this, Log.WARN, TAG, "Settings updater entry unavailable", error)
+        }
+        runCatching {
             if (hookPreferences.getBoolean(KEY_UNLOCK_NEVER_SCREEN_TIMEOUT, false)) {
                 installNeverScreenTimeoutHooks(param.defaultClassLoader)
             }
@@ -98,6 +104,34 @@ class SettingsDeviceModule : XposedModule() {
         }.onFailure { error ->
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install Settings device-profile hooks", error)
         }
+    }
+
+    // Settings 17 builds an explicit UpdateActivity intent, bypassing the updater trampoline.
+    private fun installRetroUpdaterEntry(loader: ClassLoader, prefs: SharedPreferences) {
+        val utils = loader.loadClass("com.android.settings.device.MiuiAboutPhoneUtils")
+        val factory = utils.getDeclaredMethod("getUpdaterIntent", Context::class.java, Boolean::class.javaPrimitiveType!!)
+        check(factory.returnType == Intent::class.java)
+        utils.declaredMethods.filter { it.name == "startUpdater" }.forEach { runCatching { deoptimize(it) } }
+        hook(factory).setExceptionMode(ExceptionMode.PROTECTIVE)
+            .setId("settings:retro-updater-entry").intercept { chain ->
+                val original = chain.proceed()
+                val intent = original as? Intent ?: return@intercept original
+                val component = intent.component ?: return@intercept original
+                if (component.packageName != "com.android.updater" ||
+                    component.className != "com.android.updater.UpdateActivity" ||
+                    intent.getStringExtra("caller") != "Settings"
+                ) return@intercept original
+
+                val retro = readUpdaterRetro(prefs)
+                val detail = intent.getIntExtra("page_label", 0) == 1
+                if (!retro.enabled || (detail && !retro.details)) return@intercept original
+                val context = chain.getArg(0) as? Context ?: return@intercept original
+                val legacy = Intent(intent).setClassName(component.packageName, "com.android.updater.MainActivity2")
+                val target = legacy.resolveActivityInfo(context.packageManager, 0)
+                if (target?.exported != true || !target.enabled) return@intercept original
+                if (detail) legacy.putExtra("user_action", "user_action_show_detail")
+                legacy
+            }
     }
 
     private fun installNeverScreenTimeoutHooks(classLoader: ClassLoader) {

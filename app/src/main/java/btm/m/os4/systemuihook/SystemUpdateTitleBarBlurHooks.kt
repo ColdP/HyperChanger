@@ -47,6 +47,7 @@ internal class SystemUpdateTitleBarBlurHooks(
         var lastAlpha: Float = 0f,
         var originalClipChildren: Boolean? = null,
         var failed: Boolean = false,
+        var retroLog: Boolean = false,
         var customScrollAlpha: Float? = null,
         var keepTransparent: Boolean = false,
     )
@@ -73,7 +74,8 @@ internal class SystemUpdateTitleBarBlurHooks(
         if (installed || param.packageName != UPDATER_PACKAGE) return
         val blurEnabled = readSystemUpdateTitleBarBlurSettings(prefs).enabled
         val customUiEnabled = readSystemUpdateUiSettings(prefs).isActive
-        if (!blurEnabled && !customUiEnabled) return
+        val automatic = blurEnabled || (customUiEnabled && !readUpdaterRetro(prefs).enabled)
+        if (!automatic && !readUpdaterRetro(prefs).enabled) return
 
         val loader = param.defaultClassLoader
         val type = loader.loadClass(BAR)
@@ -106,7 +108,7 @@ internal class SystemUpdateTitleBarBlurHooks(
         hookDeoptimized(draw).setExceptionMode(ExceptionMode.PROTECTIVE)
             .setId("hyperchanger:updater-titlebar:draw").intercept { chain ->
                 val bar = chain.thisObject as? ViewGroup
-                if (bar != null && !isSplitBar(bar)) {
+                if (automatic && bar != null && !isSplitBar(bar)) {
                     ensure(bar)
                 }
                 val state = bar?.let { owned[it] }
@@ -137,7 +139,7 @@ internal class SystemUpdateTitleBarBlurHooks(
             .setId("hyperchanger:updater-titlebar:inflate").intercept { chain ->
                 val result = chain.proceed()
                 (chain.thisObject as? ViewGroup)?.let { bar ->
-                    if (!isSplitBar(bar)) ensure(bar)
+                    if (automatic && !isSplitBar(bar)) ensure(bar)
                 }
                 result
             }
@@ -186,14 +188,15 @@ internal class SystemUpdateTitleBarBlurHooks(
      * `ActionBarContainer` gradient blur layer. Pass `null` when detaching to hand control back
      * to the native MIUIX scroll mask animation.
      */
-    fun setCustomScrollState(bar: ViewGroup, keepTransparent: Boolean, scrollAlpha: Float?) {
+    fun setCustomScrollState(bar: ViewGroup, keepTransparent: Boolean, scrollAlpha: Float?, retroLog: Boolean = false) {
         if (!installed || isSplitBar(bar)) return
         ensure(bar)
         val state = owned[bar] ?: return
         val normalizedAlpha = scrollAlpha?.coerceIn(0f, 1f)
-        if (state.keepTransparent == keepTransparent && state.customScrollAlpha == normalizedAlpha) {
+        if (state.retroLog == retroLog && state.keepTransparent == keepTransparent && state.customScrollAlpha == normalizedAlpha) {
             return
         }
+        state.retroLog = retroLog
         state.keepTransparent = keepTransparent
         state.customScrollAlpha = normalizedAlpha
         try {
@@ -207,6 +210,13 @@ internal class SystemUpdateTitleBarBlurHooks(
             restore(bar, state)
             HookModuleLogger.log(module, Log.WARN, TAG, "Keeping native Updater title bar on custom scroll", error)
         }
+    }
+
+    fun releaseRetroLog(bar: ViewGroup) {
+        val state = owned[bar]?.takeIf { it.retroLog } ?: return
+        owned.remove(bar)
+        restore(bar, state)
+        bar.removeView(state.blur)
     }
 
     fun isBlurEnabled(): Boolean =
@@ -316,7 +326,7 @@ internal class SystemUpdateTitleBarBlurHooks(
 
     private fun update(bar: ViewGroup, state: State, alphaField: Field?) {
         if (state.failed) return
-        val blurEnabled = readSystemUpdateTitleBarBlurSettings(preferences).enabled
+        val blurEnabled = state.retroLog || readSystemUpdateTitleBarBlurSettings(preferences).enabled
         val customAlpha = state.customScrollAlpha
         val keepTransparent = state.keepTransparent
 

@@ -22,8 +22,16 @@ internal class LockscreenHooks(
     private val bottomGestureLine = LockscreenBottomGestureLineHook(module, logTag)
     private val clockCustom = LockscreenClockCustomHooks(module, logTag)
     private val videoDepth = VideoDepthHooks(module)
+    private val wallpaperEffects = LockscreenWallpaperEffectsHooks(module)
+    private val depthBackgroundSystemUi = LockscreenDepthBackgroundSystemUiHooks(module)
     private val clockGlass = LockscreenClockGlassHooks(module)
     private val interactiveWallpaper = InteractiveWallpaperHooks(module)
+
+    fun isDepthBackgroundSystemUiActive(): Boolean = depthBackgroundSystemUi.isActive()
+
+    fun installDepthBackgroundSystemUiHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
+        depthBackgroundSystemUi.install(classLoader, preferences)
+    }
 
     private val interactiveEditor = InteractiveWallpaperEditorHooks(module)
 
@@ -37,6 +45,7 @@ internal class LockscreenHooks(
 
     fun installClockGlassHooks(classLoader: ClassLoader, preferences: SharedPreferences, editor: Boolean) {
         clockGlass.install(classLoader, preferences, editor)
+        if (editor) wallpaperEffects.install(classLoader, preferences)
     }
 
     fun installVideoDepthHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
