@@ -357,6 +357,20 @@ internal fun DynamicWallpaperLibraryPage(
                                 }
                             },
                         )
+                        SwitchPreference(
+                            title = tr("dyn_wp_tendies_live_title", "测试版实时渲染"),
+                            summary = tr(
+                                "dyn_wp_tendies_live_summary",
+                                "绕过 MP4 循环，用硬件 Canvas + 120Hz VSync 实时直绘交互壁纸（需重新导入 .tendies；耗电较高）",
+                            ),
+                            checked = settings.tendiesLiveRender,
+                            enabled = !busy,
+                            onCheckedChange = { enable ->
+                                store.update(service) { it.copy(tendiesLiveRender = enable) }
+                                settings = store.settings
+                                changed()
+                            },
+                        )
                         SharedViewArrowPreference(
                             title = tr("dyn_wp_cloud_title", "云端壁纸"),
                             summary = tr(
