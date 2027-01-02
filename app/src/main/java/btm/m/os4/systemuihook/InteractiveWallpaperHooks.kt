@@ -86,15 +86,17 @@ internal class InteractiveWallpaperHooks(private val module: HyperSystemUiModule
             BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle())
     }
 
-    private fun sendProgress(context: Context, ratio: Float, duration: Long) {
+    private fun sendProgress(context: Context, ratio: Float, duration: Long, unlock: Boolean = false) {
         val now = SystemClock.uptimeMillis()
-        if (duration <= 0L && ratio > 0f && ratio < 1f && now - lastProgressSent < 8L) return
+        if (!unlock && duration <= 0L && ratio > 0f && ratio < 1f && now - lastProgressSent < 4L) return
         lastProgressSent = now
         context.sendBroadcast(
             Intent(POSTER_PROGRESS)
                 .setPackage("com.miui.miwallpaper")
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
                 .putExtra("ratio", ratio.coerceIn(0f, 1f))
-                .putExtra("duration", duration.coerceAtLeast(0L)),
+                .putExtra("duration", duration.coerceAtLeast(0L))
+                .putExtra("unlock", unlock),
             null,
             BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle(),
         )
@@ -150,8 +152,12 @@ internal class InteractiveWallpaperHooks(private val module: HyperSystemUiModule
                 val view = clock.get() ?: return@after
                 val showing = chain.getArg(0) == true
                 val occluded = chain.getArg(1) == true
+                val wasLocked = locked
                 locked = showing && !occluded
                 dragging = false
+                if (wasLocked && !showing && !occluded) {
+                    sendProgress(view.context, 1f, 260L, unlock = true)
+                }
                 if (sceneId?.let { !PersonaTrack.isPersona(it) } == true) return@after
                 if (selected && !occluded) {
                     if (showing && view.context.getSystemService(PowerManager::class.java)?.isInteractive == true) {
@@ -176,7 +182,10 @@ internal class InteractiveWallpaperHooks(private val module: HyperSystemUiModule
                 } else if (dragging) {
                     dragging = false
                     effect?.wake()
-                    sendProgress(view.context, progress, 260L)
+                    // Only snap back to Lock when still locked and clearly canceled; otherwise let unlock/HOME win.
+                    if (locked && fraction >= 0.5f) {
+                        sendProgress(view.context, 0f, 260L)
+                    }
                 }
             }
         }

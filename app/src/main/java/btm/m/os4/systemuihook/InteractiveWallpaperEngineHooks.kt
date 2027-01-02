@@ -32,6 +32,7 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
     private lateinit var seek: Method
     private lateinit var cancel: Method
     private var installed = false
+    @Volatile private var lastHostState = -1
     private fun liveRenderEnabled(): Boolean = runCatching {
         module.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
             .getBoolean(KEY_DYN_WP_TENDIES_LIVE_RENDER, false)
@@ -244,6 +245,7 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
                     val track = find(animator.get(chain.thisObject))
                     dbg("engine.${transition.name} state=${state?.name} ord=${state?.ordinal} aod=$aod hasTrack=${track != null}")
                     track?.transition(aod)
+                    state?.ordinal?.let { lastHostState = it }
                     if (track?.live != null) {
                         when (state?.ordinal) {
                             0 -> track.live.setAnchorState(0f)
@@ -389,14 +391,18 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
                         POSTER_PROGRESS -> {
                             val r = intent.getFloatExtra("ratio", 0f)
                             val d = intent.getLongExtra("duration", 0L)
+                            val unlock = intent.getBooleanExtra("unlock", false)
                             if (!r.isFinite()) return
+                            // Never let a stale lockscreen drag broadcast pull Home or AOD back to Lock.
+                            if (!unlock && lastHostState != -1 && lastHostState != 1) return
+                            if (unlock) lastHostState = 2
                             val targets = synchronized(players) { players.values.filter { it.live != null } }
                             val now = SystemClock.uptimeMillis()
-                            if (now - lastSysUiDragLog >= 80L || r <= 0f || r >= 1f || d > 0L) {
+                            if (now - lastSysUiDragLog >= 80L || unlock || r <= 0f || r >= 1f || d > 0L) {
                                 lastSysUiDragLog = now
-                                dbg("drag src=sysui ratio=${"%.3f".format(r)} dur=$d targets=${targets.size}")
+                                dbg("drag src=sysui ratio=${"%.3f".format(r)} dur=$d unlock=$unlock host=$lastHostState targets=${targets.size}")
                             }
-                            targets.forEach { it.drag(r, d) }
+                            targets.forEach { it.drag(if (unlock) 1f else r, d) }
                         }
                     }
                 }

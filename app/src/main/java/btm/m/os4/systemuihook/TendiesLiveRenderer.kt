@@ -251,8 +251,14 @@ internal class TendiesLiveRenderer(
         handler.post {
             if (closed) return@post
             val clamped = ratio.coerceIn(0f, 1f)
-            dragging = duration <= 0L && clamped > 0f && clamped < 1f
+            val activeDrag = duration <= 0L && clamped > 0f && clamped < 1f
+            dragging = activeDrag
             targetState = 1f + clamped
+            if (activeDrag) {
+                // Zero-lag direct follow during live touch drag (no spring lag on top of SystemUI).
+                state = targetState
+                velocity = 0f
+            }
             updateScheduleLocked()
         }
     }
