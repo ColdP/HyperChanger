@@ -27,7 +27,7 @@ internal class TendiesArchive(file: File) : java.io.Closeable {
             val members = files.filter { it.startsWith(root) }
             val docs = members.filter { it.endsWith("/main.caml", true) || it == "main.caml" }
             val images = members.filter { image.matches(it) }
-            require(images.isNotEmpty() && docs.size <= 8)
+            require(images.isNotEmpty() && docs.size <= 16)
             val name = root.dropLast(1).substringAfterLast('/').removeSuffix(".wallpaper")
                 .substringAfter('.').substringBefore('-').replace('_', ' ').take(64)
             Variant(name, docs, images)
@@ -46,13 +46,13 @@ internal class TendiesArchive(file: File) : java.io.Closeable {
     }
 
     fun parse(path: String): CamlNode {
-        val text = bytes(path, 2 * 1024 * 1024).toString(Charsets.UTF_8)
+        val text = bytes(path, 16 * 1024 * 1024).toString(Charsets.UTF_8)
         require("<!DOCTYPE" !in text && "<!ENTITY" !in text)
         val stack = mutableListOf(CamlNode("document", emptyMap()))
         var count = 0
         SAXParserFactory.newInstance().newSAXParser().parse(InputSource(text.reader()), object : DefaultHandler() {
             override fun startElement(uri: String?, local: String?, qName: String, attrs: Attributes) {
-                require(++count <= 20000 && stack.size < 64 && attrs.length <= 100)
+                require(++count <= 250000 && stack.size < 128 && attrs.length <= 100)
                 val node = CamlNode(qName.substringAfter(':'), (0 until attrs.length).associate {
                     attrs.getQName(it) to attrs.getValue(it)
                 })

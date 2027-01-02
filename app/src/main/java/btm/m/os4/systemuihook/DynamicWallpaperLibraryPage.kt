@@ -221,7 +221,11 @@ internal fun DynamicWallpaperLibraryPage(
                             conversion = tr("dyn_wp_tendies_progress", "正在转换交互壁纸 %1\$d/%2\$d · %3\$d%%").format(index, total, percent)
                         })
                     } catch (e: CancellationException) { throw e }
-                    catch (e: Throwable) { throw IllegalArgumentException(tr("dyn_wp_tendies_error", "无法转换交互壁纸，请检查网络连接、文件格式和剩余空间。"), e) }
+                    catch (e: Throwable) {
+                        android.util.Log.e("HyperChangerTendies", "Failed to import .tendies", e)
+                        val detail = "${e::class.java.simpleName}: ${e.message.orEmpty().take(120)}"
+                        throw IllegalArgumentException(tr("dyn_wp_tendies_error", "无法转换交互壁纸，请检查网络连接、文件格式和剩余空间。") + "\n($detail)", e)
+                    }
                     finally { conversion = null }
                 } else library.importPackZip(uri)
                 // Newly imported packs default to enabled and auto-sync to system sandbox immediately.

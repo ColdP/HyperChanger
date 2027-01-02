@@ -25,15 +25,38 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
     private val root = "com.miui.miwallpaper."
     private val main = Handler(Looper.getMainLooper())
     private val players = WeakHashMap<Any, Player>()
+    private val lastVisible = WeakHashMap<Any, Boolean>()
     private lateinit var animator: Field
     private lateinit var current: Field
     private lateinit var seek: Method
     private lateinit var cancel: Method
     private var installed = false
+    private fun dbg(msg: String, err: Throwable? = null) {
+        runCatching {
+            HookModuleLogger.log(
+                module,
+                if (err != null) ModuleLog.WARN else ModuleLog.INFO,
+                "HCTendiesDbg",
+                msg,
+                err,
+            )
+        }
+        runCatching {
+            val f = java.io.File("/data/user/0/com.miui.miwallpaper/files/hc-tendies-dbg.log")
+            f.parentFile?.mkdirs()
+            val ts = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+            val line = "$ts $msg" + (if (err != null) " :: ${err::class.java.simpleName}: ${err.message}" else "") + "\n"
+            f.appendText(line)
+        }
+    }
     @Volatile private var report: Runnable? = null
 
     fun install(loader: ClassLoader) {
-        if (installed || !ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
+        if (installed) return
+        if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) {
+            dbg("blocked by ModuleSafetyRuntime LOCKSCREEN")
+            return
+        }
         installed = true
         val engine = loader.loadClass(root + "wallpaperservice.impl.LinkageVideoEngine")
         val player = loader.loadClass(root + "animation.LinkageVideoAnimator")
@@ -50,36 +73,96 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
 
         after(player.getDeclaredMethod("d", Uri::class.java, SurfaceHolder::class.java)) { owner, path, _ ->
             remove(owner)
-            val id = PersonaTrack.identity((path as? Uri)?.path, "linkage") ?: return@after
+            val rawPath = (path as? Uri)?.path
+            val id = PersonaTrack.identity(rawPath, "linkage")
+            val initFrame = runCatching { current.getInt(owner) }.getOrDefault(-1)
+            val savedVis = synchronized(players) { lastVisible[owner] }
+            dbg("player.d path=$rawPath id=$id initFrame=$initFrame savedVis=$savedVis")
+            if (id == null) return@after
             // Keep the idle samples after Home outside the range driven by Folme.
             total.setInt(owner, PersonaTrack.home(id))
-            synchronized(players) { players[owner] = Player(owner, id) }
+            val track = Player(owner, id)
+            synchronized(players) { players[owner] = track }
+            if (savedVis == true) track.visible(true)
+            if (initFrame in 0..PersonaTrack.home(id)) track.position(initFrame)
             scheduleReport()
         }
-        after(engine.getDeclaredMethod("S", SurfaceHolder::class.java)) { owner, _, _ ->
-            val track = find(animator.get(owner)) ?: return@after
-            track.engine = WeakReference(owner)
-            val host = outer.get(owner) as? WallpaperService.Engine
-            track.visible(host?.isVisible == true)
+
+        // Resolve SurfaceHolder lifecycle method(s) across MiWallpaper R8 versions
+        // (e.g. S in older builds; Q/R/l in 7.1.9.1-ALPHA).
+        val surfaceMethods = engine.declaredMethods.filter {
+            it.parameterCount == 1 &&
+                it.parameterTypes[0] == SurfaceHolder::class.java &&
+                it.returnType == Void.TYPE
         }
-        after(engine.getDeclaredMethod("h", Boolean::class.javaPrimitiveType)) { owner, shown, _ ->
-            find(animator.get(owner))?.visible(shown == true)
+        val preferredSurface = surfaceMethods.filter { it.name == "S" }.ifEmpty { surfaceMethods }
+        preferredSurface.forEach { method ->
+            after(method) { owner, _, _ ->
+                val anim = animator.get(owner) ?: return@after
+                val host = outer.get(owner) as? WallpaperService.Engine
+                val vis = host?.isVisible == true
+                synchronized(players) { lastVisible[anim] = vis }
+                val track = find(anim)
+                dbg("engine.${method.name}(SurfaceHolder) vis=$vis hasTrack=${track != null}")
+                if (track != null) {
+                    track.engine = WeakReference(owner)
+                    track.visible(vis)
+                }
+            }
         }
+
+        // Resolve visibility callback across MiWallpaper R8 versions
+        // (h(Z) in older builds; g(Z) in 7.1.9.1-ALPHA).
+        val visMethod = engine.declaredMethods.firstOrNull {
+            it.parameterCount == 1 &&
+                it.parameterTypes[0] == Boolean::class.javaPrimitiveType &&
+                it.returnType == Void.TYPE &&
+                (it.name == "h" || it.name == "g")
+        } ?: engine.declaredMethods.firstOrNull {
+            it.parameterCount == 1 &&
+                it.parameterTypes[0] == Boolean::class.javaPrimitiveType &&
+                it.returnType == Void.TYPE
+        } ?: error("LinkageVideoEngine visibility method not found")
+        after(visMethod) { owner, shown, _ ->
+            val anim = animator.get(owner) ?: return@after
+            val vis = shown == true
+            synchronized(players) { lastVisible[anim] = vis }
+            val track = find(anim)
+            dbg("engine.${visMethod.name}(Boolean) vis=$vis hasTrack=${track != null}")
+            track?.visible(vis)
+        }
+
         after(player.getDeclaredMethod("b")) { owner, _, _ -> remove(owner) }
-        val transition = engine.declaredMethods.single { it.name == "N" && it.parameterCount == 2 &&
-            it.parameterTypes[1] == Boolean::class.javaPrimitiveType }
+
+        // Resolve state transition callback across MiWallpaper R8 versions
+        // (N(DeviceState, Z) in older builds; M(DeviceState, Z) in 7.1.9.1-ALPHA).
+        val transition = engine.declaredMethods.firstOrNull {
+            it.parameterCount == 2 &&
+                it.parameterTypes[0].isEnum &&
+                it.parameterTypes[1] == Boolean::class.javaPrimitiveType &&
+                (it.name == "N" || it.name == "M")
+        } ?: engine.declaredMethods.single {
+            it.parameterCount == 2 &&
+                it.parameterTypes[0].isEnum &&
+                it.parameterTypes[1] == Boolean::class.javaPrimitiveType
+        }
         module.hookDeoptimized(transition).setExceptionMode(ExceptionMode.PROTECTIVE)
             .setId("hc-persona-transition").intercept { chain ->
                 protect("transition") {
                     val state = chain.getArg(0) as? Enum<*>
-                    find(animator.get(chain.thisObject))?.transition(state?.ordinal == 0)
+                    val aod = state?.ordinal == 0
+                    val track = find(animator.get(chain.thisObject))
+                    dbg("engine.${transition.name} state=${state?.name} ord=${state?.ordinal} aod=$aod hasTrack=${track != null}")
+                    track?.transition(aod)
                 }
                 chain.proceed()
             }
+
         after(seek) { owner, value, _ ->
             val frame = value as Int
             find(owner)?.position(frame)
         }
+
         protect("fullscreen AOD") {
             val fullscreen = loader.loadClass(root + "utils.FullscreenAodUtil")
             val enabled = fullscreen.getDeclaredMethod("b")
@@ -116,6 +199,10 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
             }
         }
         protect("identity") { installIdentity(loader) }
+        dbg(
+            "installed ok surface=${preferredSurface.joinToString(",") { it.name }} " +
+                "vis=${visMethod.name} transition=${transition.name}"
+        )
     }
 
     private fun find(owner: Any?): Player? = synchronized(players) { players[owner] }
@@ -178,6 +265,7 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
 
         @Synchronized fun visible(value: Boolean) {
             shown = value
+            dbg("visible=$value id=$id frame=$frame dozing=$dozing swiping=$swiping")
             if (!value) endDrag()
             schedule()
         }
@@ -204,6 +292,9 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
 
         @Synchronized fun position(value: Int) {
             if (value !in 0..homeFrame) return
+            if (value != frame) {
+                dbg("position=$value (lock=$lockFrame home=$homeFrame) shown=$shown dozing=$dozing hasIdle=$hasIdle")
+            }
             frame = value
             sample = -1
             schedule()
@@ -251,6 +342,9 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
             if (frame != lockFrame && frame != homeFrame) return
             val next = PersonaTrack.idle(id, frame, now)
             protect("idle frame") {
+                if (sample == -1 || next % 16 == 0) {
+                    dbg("idle tick frame=$frame next=$next loop=$loop")
+                }
                 if (sample != next) {
                     // Keep the host's currentFrame at the logical anchor between decoder requests.
                     if (next == frame) current.setInt(target, -1)
@@ -270,7 +364,7 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
 
     private fun after(method: Method, action: (Any, Any?, Any?) -> Unit) {
         module.hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
-            .setId("hc-persona-player-" + method.name).intercept { chain ->
+            .setId("hc-persona-player-${method.declaringClass.simpleName}-${method.name}").intercept { chain ->
                 val result = chain.proceed()
                 protect(method.name) {
                     chain.thisObject?.let { action(it, chain.args.getOrNull(0), chain.args.getOrNull(1)) }
@@ -281,6 +375,7 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
 
     private inline fun protect(step: String, block: () -> Unit) {
         runCatching(block).onFailure {
+            dbg("error in $step", it)
             HookModuleLogger.log(module, ModuleLog.WARN, "HyperSystemUiHook", "P3R player $step", it)
         }
     }
