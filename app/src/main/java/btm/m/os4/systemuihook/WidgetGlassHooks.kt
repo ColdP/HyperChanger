@@ -47,6 +47,10 @@ internal class WidgetGlassHooks(
     private val backdropLogged = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val kickTimes = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, Long>())
     private val kickCounts = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, Int>())
+    // The Express card subtree scan is expensive; run it at most every few frames on
+    // pre-draw. A fresh RemoteViews apply/update always force-cleans immediately.
+    private val lastCleanMs = java.util.Collections.synchronizedMap(java.util.WeakHashMap<View, Long>())
+    private val cleanThrottleMs = 120L
     // Alpha we forced to 0f while stripping opaque backdrops, keyed by the view and grouped per
     // host. AppWidgetHostView / RemoteViews trees are recycled and re-bound; a reused ImageView
     // that is not explicitly re-alpha'd would otherwise stay transparent (icons / whole cards fade
@@ -76,6 +80,9 @@ internal class WidgetGlassHooks(
         listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key.startsWith(ASSISTANT_WIDGET_GLASS_PREFIX)) settings = readWidgetGlassSettings(preferences)
             if (key == null || key == KEY_WIDGET_GLASS) androidGlass = readWidgetSettings(preferences).androidGlass
+            // Switching glass off must hand forced alphas back immediately instead of
+            // waiting for each recycled host to be rebound or the PA process restarted.
+            if (!enabledForTarget()) restoreAllHostsAlpha()
         }.also(preferences::registerOnSharedPreferenceChangeListener)
         installMamlWriter(loader)
         installWidgetSampling(loader)
@@ -340,18 +347,25 @@ internal class WidgetGlassHooks(
         // kind is re-resolved immediately instead of waiting for the negative TTL.
         targetCache.remove(host)
         targetMissAt.remove(host)
+        // RemoteViews reuses child Views (background ImageViews, icons) across bindings.
+        // Hand every alpha we forced to 0 back to its original value BEFORE scanning the new
+        // tree, then re-hide only what the current binding actually needs. Otherwise a
+        // recycled icon that is no longer a full-bleed background stays transparent until the
+        // Personal Assistant process is restarted.
+        restoreHostAlpha(host)
         val kind = targetKindOf(host)
         if (kind == null) {
-            // Re-bound to a card that is no longer a glass target (or kind resolution changed):
-            // undo any alpha we forced on the previous tree before it is drawn.
-            restoreHostAlpha(host)
+            // Re-bound to a card that is no longer a glass target (or kind resolution changed).
             return
         }
         ensureBlurHooks(host)
-        cleanHostBackdrop(host)
+        cleanHostBackdrop(host, force = true)
         if (hostGuards.containsKey(host)) return
         val listener = ViewTreeObserver.OnPreDrawListener {
             if (!host.isAttachedToWindow) {
+                // Recycle / detach: return forced alphas before the view tree is cached and
+                // reused, otherwise a detached card can come back permanently transparent.
+                restoreHostAlpha(host)
                 runCatching { host.viewTreeObserver.removeOnPreDrawListener(hostGuards[host]) }
                 hostGuards.remove(host)
                 return@OnPreDrawListener false
@@ -401,13 +415,30 @@ internal class WidgetGlassHooks(
         if (n > 0) android.util.Log.i("WidgetGlass", "restoreHostAlpha host=${host.javaClass.simpleName} restored=$n")
     }
 
-    private fun cleanHostBackdrop(host: View) {
+    /** Feature switched off / prefs changed: release every forced alpha and drop guards. */
+    private fun restoreAllHostsAlpha() {
+        val hosts = hostHiddenViews.keys.toList()
+        for (h in hosts) restoreHostAlpha(h)
+        for ((h, listener) in hostGuards.entries.toList()) {
+            runCatching { h.viewTreeObserver.removeOnPreDrawListener(listener) }
+            hostGuards.remove(h)
+        }
+        lastCleanMs.clear()
+    }
+
+    private fun cleanHostBackdrop(host: View, force: Boolean = false) {
         runCatching {
             val kind = targetKindOf(host) ?: return
+            val now = android.os.SystemClock.uptimeMillis()
+            if (!force) {
+                val last = lastCleanMs[host] ?: 0L
+                if (now - last < cleanThrottleMs) return
+            }
+            lastCleanMs[host] = now
             if (glassTagId == 0) {
                 glassTagId = host.resources.getIdentifier("pa_tag_widget_container_glass_registered", "id", "com.miui.personalassistant")
             }
-            if (glassTagId != 0) host.setTag(glassTagId, true)
+            if (glassTagId != 0 && host.getTag(glassTagId) != true) host.setTag(glassTagId, true)
             if (!backdropLogged.contains(kind)) {
                 backdropLogged.add(kind)
                 android.util.Log.i("WidgetGlass", "backdrop clean active kind=" + kind + " tag=" + glassTagId)
@@ -425,7 +456,7 @@ internal class WidgetGlassHooks(
                         if (isBlurLayer(gc)) continue
                         when {
                             gc is android.widget.ImageView && (gc.layoutParams?.width == ViewGroup.LayoutParams.MATCH_PARENT) -> {
-                                gc.setImageDrawable(null)
+                                if (gc.drawable != null) gc.setImageDrawable(null)
                                 if (gc.background != null) gc.background = null
                                 if (gc.alpha != 0f) { hideAlpha(gc, host); gc.alpha = 0f }
                             }
@@ -454,7 +485,6 @@ internal class WidgetGlassHooks(
             // Kick PA's own material refresh while the host is actually visible on screen.
             // First apply may run during background pre-load when PA skips glass; retry a bounded
             // number of times (never touching host.background, which holds the glass layer).
-            val now = android.os.SystemClock.uptimeMillis()
             val last = kickTimes[host] ?: 0L
             val cnt = kickCounts[host] ?: 0
             if (host.isShown && now - last >= 3000L && cnt < 4) {
@@ -490,7 +520,7 @@ internal class WidgetGlassHooks(
                 (lp.height == ViewGroup.LayoutParams.MATCH_PARENT || (lp.height in 1..320) ||
                     lp.height == ViewGroup.LayoutParams.WRAP_CONTENT || (v.height in 1..320))
             if (isFullBg || isWideBanner || isExpressBgRes) {
-                v.setImageDrawable(null)
+                if (v.drawable != null) v.setImageDrawable(null)
                 if (v.alpha != 0f) { hideAlpha(v, host); v.alpha = 0f }
             }
             if (v.background != null) v.background = null
