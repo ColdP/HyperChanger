@@ -78,63 +78,99 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
         val outer = engine.declaredFields.single { WallpaperService.Engine::class.java.isAssignableFrom(it.type) }
             .apply { isAccessible = true }
 
-        after(player.getDeclaredMethod("d", Uri::class.java, SurfaceHolder::class.java)) { owner, path, holderArg ->
-            remove(owner)
-            val rawPath = (path as? Uri)?.path
-            val id = PersonaTrack.identity(rawPath, "linkage")
-            val initFrame = runCatching { current.getInt(owner) }.getOrDefault(-1)
-            val origTotal = runCatching { total.getInt(owner) }.getOrDefault(-1)
-            val savedVis = synchronized(players) { lastVisible[owner] }
-            if (id == null) {
-                dbg("player.d path=$rawPath id=null initFrame=$initFrame origTotal=$origTotal savedVis=$savedVis")
-                return@after
-            }
-            val homeFrame = PersonaTrack.home(id)
-            val loopSpec = if (id.startsWith("b")) PersonaTrack.readLoopSpec(rawPath, id) else null
-            val idlePerSide = when {
-                loopSpec != null -> loopSpec.frames
-                id.startsWith("b") && origTotal > homeFrame + 1 -> {
-                    val raw = (origTotal - homeFrame - 1) / 2
-                    if (raw >= PersonaTrack.IDLE_FRAMES_LONG - 2) PersonaTrack.IDLE_FRAMES_LONG
-                    else PersonaTrack.IDLE_FRAMES_DEFAULT
-                }
-                else -> PersonaTrack.IDLE_FRAMES_DEFAULT
-            }
-            val effectiveLoopSpec = loopSpec ?: if (id.startsWith("b")) {
-                PersonaTrack.LoopSpec(
-                    idlePerSide,
-                    if (idlePerSide >= PersonaTrack.IDLE_FRAMES_LONG - 2) PersonaTrack.IDLE_FPS_LONG
-                    else PersonaTrack.IDLE_FPS_DEFAULT,
-                )
-            } else null
+        val playerDMethod = player.getDeclaredMethod("d", Uri::class.java, SurfaceHolder::class.java)
+        module.hookDeoptimized(playerDMethod).setExceptionMode(ExceptionMode.PROTECTIVE)
+            .setId("hc-persona-player-${playerDMethod.declaringClass.simpleName}-${playerDMethod.name}")
+            .intercept { chain ->
+                val owner = chain.thisObject
+                val path = chain.args.getOrNull(0)
+                val holderArg = chain.args.getOrNull(1)
+                if (owner == null) return@intercept chain.proceed()
 
-            val liveEnabled = id.startsWith("b") && liveRenderEnabled()
-            val ctx = runCatching { playerService?.get(owner) as? Context }.getOrNull()
-            val liveRenderer = if (liveEnabled && ctx != null) {
-                val extracted = TendiesLivePayload.extract(rawPath, id, ctx.cacheDir)
-                if (extracted != null) {
-                    val dark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                        Configuration.UI_MODE_NIGHT_YES
-                    runCatching { cancel.invoke(owner) }
-                    TendiesLiveRenderer(ctx, extracted, dark) { m, e -> dbg(m, e) }.also { live ->
-                        (holderArg as? SurfaceHolder)?.let { live.attachHolder(it) }
-                        if (savedVis == true) live.setVisible(true)
+                val rawPath = (path as? Uri)?.path
+                val id = PersonaTrack.identity(rawPath, "linkage")
+                val liveEnabled = id != null && id.startsWith("b") && liveRenderEnabled()
+                if (liveEnabled && id != null) {
+                    val ctx = runCatching { playerService?.get(owner) as? Context }.getOrNull()
+                    val extracted = ctx?.let { TendiesLivePayload.extract(rawPath, id, it.cacheDir) }
+                    if (ctx != null && extracted != null) {
+                        var intercepted = false
+                        protect("player.d live") {
+                            remove(owner)
+                            val savedVis = synchronized(players) { lastVisible[owner] }
+                            val initFrame = runCatching { current.getInt(owner) }.getOrDefault(-1)
+                            val homeFrame = PersonaTrack.home(id)
+                            val loopSpec = PersonaTrack.readLoopSpec(rawPath, id)
+                            val idlePerSide = loopSpec?.frames ?: PersonaTrack.IDLE_FRAMES_DEFAULT
+                            val effectiveLoopSpec = loopSpec ?: PersonaTrack.LoopSpec(
+                                idlePerSide,
+                                if (idlePerSide >= PersonaTrack.IDLE_FRAMES_LONG - 2) PersonaTrack.IDLE_FPS_LONG
+                                else PersonaTrack.IDLE_FPS_DEFAULT,
+                            )
+                            val dark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                                Configuration.UI_MODE_NIGHT_YES
+                            runCatching { cancel.invoke(owner) }
+                            val liveRenderer = TendiesLiveRenderer(ctx, extracted, dark) { m, e -> dbg(m, e) }.also { live ->
+                                val sh = holderArg as? SurfaceHolder
+                                if (sh?.surface?.isValid == true) {
+                                    live.attachHolder(sh)
+                                }
+                                if (savedVis == true) live.setVisible(true)
+                            }
+                            dbg("player.d path=$rawPath id=$id initFrame=$initFrame home=$homeFrame idlePerSide=$idlePerSide loopFps=${effectiveLoopSpec.fps} savedVis=$savedVis live=true (MediaCodec bypassed)")
+                            total.setInt(owner, homeFrame)
+                            val track = Player(owner, id, idlePerSide, effectiveLoopSpec, liveRenderer)
+                            synchronized(players) { players[owner] = track }
+                            if (savedVis == true) track.visible(true)
+                            if (initFrame in 0..homeFrame) track.position(initFrame)
+                            scheduleReport()
+                            intercepted = true
+                        }
+                        if (intercepted) return@intercept null
+                    } else if (ctx != null) {
+                        dbg("live enabled but no embedded payload in $rawPath; falling back to MP4 loop")
                     }
-                } else {
-                    dbg("live enabled but no embedded payload in $rawPath; falling back to MP4 loop")
-                    null
                 }
-            } else null
 
-            dbg("player.d path=$rawPath id=$id initFrame=$initFrame origTotal=$origTotal idlePerSide=$idlePerSide loopFps=${effectiveLoopSpec?.fps} savedVis=$savedVis live=${liveRenderer != null}")
-            // Keep the idle samples after Home outside the range driven by Folme.
-            total.setInt(owner, homeFrame)
-            val track = Player(owner, id, idlePerSide, effectiveLoopSpec, liveRenderer)
-            synchronized(players) { players[owner] = track }
-            if (savedVis == true) track.visible(true)
-            if (initFrame in 0..homeFrame) track.position(initFrame)
-            scheduleReport()
-        }
+                val result = chain.proceed()
+                protect(playerDMethod.name) {
+                    remove(owner)
+                    val initFrame = runCatching { current.getInt(owner) }.getOrDefault(-1)
+                    val origTotal = runCatching { total.getInt(owner) }.getOrDefault(-1)
+                    val savedVis = synchronized(players) { lastVisible[owner] }
+                    if (id == null) {
+                        dbg("player.d path=$rawPath id=null initFrame=$initFrame origTotal=$origTotal savedVis=$savedVis")
+                        return@protect
+                    }
+                    val homeFrame = PersonaTrack.home(id)
+                    val loopSpec = if (id.startsWith("b")) PersonaTrack.readLoopSpec(rawPath, id) else null
+                    val idlePerSide = when {
+                        loopSpec != null -> loopSpec.frames
+                        id.startsWith("b") && origTotal > homeFrame + 1 -> {
+                            val raw = (origTotal - homeFrame - 1) / 2
+                            if (raw >= PersonaTrack.IDLE_FRAMES_LONG - 2) PersonaTrack.IDLE_FRAMES_LONG
+                            else PersonaTrack.IDLE_FRAMES_DEFAULT
+                        }
+                        else -> PersonaTrack.IDLE_FRAMES_DEFAULT
+                    }
+                    val effectiveLoopSpec = loopSpec ?: if (id.startsWith("b")) {
+                        PersonaTrack.LoopSpec(
+                            idlePerSide,
+                            if (idlePerSide >= PersonaTrack.IDLE_FRAMES_LONG - 2) PersonaTrack.IDLE_FPS_LONG
+                            else PersonaTrack.IDLE_FPS_DEFAULT,
+                        )
+                    } else null
+                    dbg("player.d path=$rawPath id=$id initFrame=$initFrame origTotal=$origTotal idlePerSide=$idlePerSide loopFps=${effectiveLoopSpec?.fps} savedVis=$savedVis live=false")
+                    // Keep the idle samples after Home outside the range driven by Folme.
+                    total.setInt(owner, homeFrame)
+                    val track = Player(owner, id, idlePerSide, effectiveLoopSpec, null)
+                    synchronized(players) { players[owner] = track }
+                    if (savedVis == true) track.visible(true)
+                    if (initFrame in 0..homeFrame) track.position(initFrame)
+                    scheduleReport()
+                }
+                result
+            }
 
         // Resolve SurfaceHolder lifecycle method(s) across MiWallpaper R8 versions
         // (e.g. S in older builds; Q/R/l in 7.1.9.1-ALPHA).
@@ -154,7 +190,12 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
                 dbg("engine.${method.name}(SurfaceHolder) vis=$vis hasTrack=${track != null} live=${track?.live != null}")
                 if (track != null) {
                     track.engine = WeakReference(owner)
-                    (holderArg as? SurfaceHolder)?.let { track.live?.attachHolder(it) }
+                    val sh = holderArg as? SurfaceHolder
+                    if (sh?.surface?.isValid == true) {
+                        track.live?.attachHolder(sh)
+                    } else {
+                        track.live?.detachHolder()
+                    }
                     track.visible(vis)
                 }
             }
@@ -214,10 +255,24 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
                 chain.proceed()
             }
 
-        after(seek) { owner, value, _ ->
-            val frame = value as Int
-            find(owner)?.position(frame)
-        }
+        module.hookDeoptimized(seek).setExceptionMode(ExceptionMode.PROTECTIVE)
+            .setId("hc-persona-player-${seek.declaringClass.simpleName}-${seek.name}")
+            .intercept { chain ->
+                val owner = chain.thisObject
+                val frame = chain.args.getOrNull(0) as? Int
+                val track = find(owner)
+                if (track?.live != null) {
+                    if (frame != null) {
+                        protect("seek live") { track.position(frame) }
+                    }
+                    return@intercept null
+                }
+                val result = chain.proceed()
+                if (frame != null) {
+                    protect(seek.name) { track?.position(frame) }
+                }
+                result
+            }
 
         protect("fullscreen AOD") {
             val fullscreen = loader.loadClass(root + "utils.FullscreenAodUtil")

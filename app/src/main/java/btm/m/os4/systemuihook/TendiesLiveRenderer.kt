@@ -126,7 +126,7 @@ internal class TendiesLiveRenderer(
     @Volatile private var state = 1f
     @Volatile private var targetState = 1f
     @Volatile private var dragging = false
-    @Volatile private var frameRateApplied = false
+    private var frameRateSurface: Surface? = null
 
     private var choreographer: Choreographer? = null
     private var archive: TendiesArchive? = null
@@ -162,11 +162,31 @@ internal class TendiesLiveRenderer(
         if (closed) return
         handler.post {
             if (closed) return@post
-            holder = newHolder
-            frameRateApplied = false
+            if (newHolder == null || newHolder.surface?.isValid != true) {
+                unscheduleLocked()
+                holder = null
+                frameRateSurface = null
+                return@post
+            }
+            if (holder !== newHolder) {
+                holder = newHolder
+            }
+            if (frameRateSurface !== newHolder.surface) {
+                frameRateSurface = null
+            }
             applyFrameRateIfReady()
             drawOnce()
             updateScheduleLocked()
+        }
+    }
+
+    fun detachHolder() {
+        if (closed) return
+        handler.post {
+            if (closed) return@post
+            unscheduleLocked()
+            holder = null
+            frameRateSurface = null
         }
     }
 
@@ -233,14 +253,14 @@ internal class TendiesLiveRenderer(
             scene = null
             archive = null
             holder = null
+            frameRateSurface = null
             thread.quitSafely()
         }
     }
 
     private fun applyFrameRateIfReady() {
-        if (frameRateApplied) return
         val s = holder?.surface ?: return
-        if (!s.isValid) return
+        if (!s.isValid || s === frameRateSurface) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val maxHz = runCatching {
                 val dm = context.getSystemService(android.hardware.display.DisplayManager::class.java)
@@ -251,7 +271,7 @@ internal class TendiesLiveRenderer(
             }.getOrDefault(120f).coerceAtLeast(60f)
             runCatching {
                 s.setFrameRate(maxHz, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
-                frameRateApplied = true
+                frameRateSurface = s
                 dbg("live setFrameRate(${maxHz}f) ok", null)
             }.onFailure {
                 dbg("live setFrameRate(${maxHz}f) failed", it)
@@ -313,7 +333,9 @@ internal class TendiesLiveRenderer(
         } catch (t: Throwable) {
             dbg("live render error", t)
         } finally {
-            runCatching { h.unlockCanvasAndPost(canvas) }
+            if (holder === h && s.isValid) {
+                runCatching { h.unlockCanvasAndPost(canvas) }
+            }
         }
     }
 }
