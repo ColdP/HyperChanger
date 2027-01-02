@@ -380,11 +380,30 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
                         .setShareIdentityEnabled(true).toBundle())
                 }
             }
+            var lastSysUiDragLog = 0L
             context.registerReceiver(object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {
-                    if (sentFromPackage == "com.android.systemui") scheduleReport()
+                    if (sentFromPackage != "com.android.systemui") return
+                    when (intent.action) {
+                        POSTER_QUERY -> scheduleReport()
+                        POSTER_PROGRESS -> {
+                            val r = intent.getFloatExtra("ratio", 0f)
+                            val d = intent.getLongExtra("duration", 0L)
+                            if (!r.isFinite()) return
+                            val targets = synchronized(players) { players.values.filter { it.live != null } }
+                            val now = SystemClock.uptimeMillis()
+                            if (now - lastSysUiDragLog >= 80L || r <= 0f || r >= 1f || d > 0L) {
+                                lastSysUiDragLog = now
+                                dbg("drag src=sysui ratio=${"%.3f".format(r)} dur=$d targets=${targets.size}")
+                            }
+                            targets.forEach { it.drag(r, d) }
+                        }
+                    }
                 }
-            }, IntentFilter(POSTER_QUERY), Context.RECEIVER_EXPORTED)
+            }, IntentFilter().apply {
+                addAction(POSTER_QUERY)
+                addAction(POSTER_PROGRESS)
+            }, Context.RECEIVER_EXPORTED)
             scheduleReport()
         }
     }

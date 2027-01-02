@@ -20,6 +20,8 @@ import io.github.libxposed.api.XposedInterface.ExceptionMode
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 
+internal const val POSTER_PROGRESS = "btm.m.os4.systemuihook.wallpaper.progress"
+
 /** Synchronizes Keyguard with the scene attached to Xiaomi's wallpaper engines. */
 internal class InteractiveWallpaperHooks(private val module: HyperSystemUiModule) {
     private var installed = false
@@ -29,6 +31,7 @@ internal class InteractiveWallpaperHooks(private val module: HyperSystemUiModule
     private var depth: WallpaperClockDepth? = null
     private var locked = false
     private var dragging = false
+    private var lastProgressSent = 0L
     private var effect: PosterClockEffect? = null
     private var registered = false
     private val receiver = object : BroadcastReceiver() {
@@ -81,6 +84,20 @@ internal class InteractiveWallpaperHooks(private val module: HyperSystemUiModule
     private fun query(context: Context) {
         context.sendBroadcast(Intent(POSTER_QUERY).setPackage("com.miui.miwallpaper"), null,
             BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle())
+    }
+
+    private fun sendProgress(context: Context, ratio: Float, duration: Long) {
+        val now = SystemClock.uptimeMillis()
+        if (duration <= 0L && ratio > 0f && ratio < 1f && now - lastProgressSent < 8L) return
+        lastProgressSent = now
+        context.sendBroadcast(
+            Intent(POSTER_PROGRESS)
+                .setPackage("com.miui.miwallpaper")
+                .putExtra("ratio", ratio.coerceIn(0f, 1f))
+                .putExtra("duration", duration.coerceAtLeast(0L)),
+            null,
+            BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle(),
+        )
     }
 
     private fun register(context: Context) {
@@ -151,13 +168,15 @@ internal class InteractiveWallpaperHooks(private val module: HyperSystemUiModule
                 val view = clock.get() ?: return@after
                 val fraction = chain.getArg(0) as Float
                 if (!fraction.isFinite()) return@after
+                val progress = (1f - fraction).coerceIn(0f, 1f)
                 if (chain.getArg(2) == true && fraction < 1f && view.isShown) {
                     dragging = true
-                    val progress = (1f - fraction).coerceIn(0f, 1f)
                     effect?.seek(progress)
+                    sendProgress(view.context, progress, 0L)
                 } else if (dragging) {
                     dragging = false
                     effect?.wake()
+                    sendProgress(view.context, progress, 260L)
                 }
             }
         }
