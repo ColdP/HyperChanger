@@ -10659,6 +10659,12 @@ public class Main extends XposedModule {
             AmapNav.ensureMapPage();
             return;
         }
+        // Record the dismissal before any morph work: a thrown animation must not leave the
+        // wake auto-open retry chain armed, or a late retry bounces the cover back mid-exit.
+        sTapSuppressed = true;
+        sAutoOpenPending = false;
+        sKeepPageOnEntry = false;
+        main().removeCallbacks(AUTO_OPEN_RETRY);
         int from = LockLyrics.wantsCompactArtwork()
                 ? CoverMorphRoute.LYRICS : CoverMorphRoute.COVER;
         if (MiniPlayerRuntime.prepareSceneExit()) {
@@ -10668,9 +10674,6 @@ public class Main extends XposedModule {
         } else {
             CoverMorphLayer.cancel();
         }
-        sTapSuppressed = true;
-        sAutoOpenPending = false;
-        sKeepPageOnEntry = false;
         Xp.log(TAG + why + ": leaving cover mode");
         MotionTrace.start("toggle-out");
         setCoverEnabled(false, true);
@@ -11555,8 +11558,14 @@ public class Main extends XposedModule {
     static void maybeAutoOpenOnLock() {
         sAutoOpenPending = false;
         if (!sAutoOpenCover || !sLockCover) return;
+        // A fresh wake is a new lit session: forget a tap-dismiss from the previous one. SCREEN_OFF
+        // normally already cleared it; this also covers an AOD re-wake that did not go through OFF.
+        // The retry chain below must NOT clear it again, otherwise a manual exit inside the
+        // 300/900/1600ms entry window is undone by a late retry and the cover bounces back.
+        sTapSuppressed = false;
+        sTrackKey = "";
         // SCREEN_ON can arrive before the keyguard/card are laid out, so schedule a short retry
-        // chain; the runnable confirms the locked keyguard before touching the dismissal latch.
+        // chain; the runnable confirms the locked keyguard before arming the one-shot.
         main().removeCallbacks(AUTO_OPEN_RETRY);
         main().postDelayed(AUTO_OPEN_RETRY, 300L);
         main().postDelayed(AUTO_OPEN_RETRY, 900L);
@@ -11590,16 +11599,20 @@ public class Main extends XposedModule {
                 return;
             }
 
-            boolean wasSuppressed = sTapSuppressed;
-            // The latch is normally already cleared at SCREEN_OFF; this covers a wake that did
-            // not go through off (AOD re-wake) and any late dismissal.
-            sTapSuppressed = false;
-            sTrackKey = "";
+            // A manual tap-dismiss during this entry window wins: stop the retry chain and do
+            // not clear the latch or re-arm, or the cover bounces back right after the user
+            // exited (the first 1-2s after opening the lock). A stale latch from a previous
+            // session is cleared once, at maybeAutoOpenOnLock() on the fresh wake.
+            if (sTapSuppressed) {
+                Xp.log(TAG + "auto-open skip: user dismissed during entry window, stop retries");
+                main().removeCallbacks(AUTO_OPEN_RETRY);
+                return;
+            }
             // Arm the one-shot for a card that binds after this retry window; onMediaUpdate
             // consumes it as an explicit entry and clears it once the cover is entered.
             sAutoOpenPending = true;
-            Xp.log(TAG + "auto-open arm: suppressed=" + wasSuppressed
-                    + " card=" + (sCardKnown ? (sCardShowing ? sCardKey : "gone") : "unknown")
+            Xp.log(TAG + "auto-open arm: card="
+                    + (sCardKnown ? (sCardShowing ? sCardKey : "gone") : "unknown")
                     + " collapsed=" + MiniPlayerRuntime.mediaCollapsedByDefault(sAppCtx)
                     + " keyguard=" + keyguardShowing());
             if (sCardShowing) {
@@ -12475,6 +12488,14 @@ public class Main extends XposedModule {
             return;
         }
         boolean fullScreen = effectiveCoverStyle().mode != CoverCardStyle.CARD;
+        // 需求（2027-01-02）：展开的大封面（大图）点击不再收缩 / 退出，与歌词页一样无交互。
+        // CARD 样式只拦截大封面方块本身；FULL 样式整屏即封面。媒体卡片内小缩略图点击
+        // 「从音乐锁屏恢复普通锁屏」走 feedTap.coverThumbHit 与 swallowArtTap，不在此拦截，保持原逻辑。
+        if (fullScreen || CoverCardLayer.artworkAt(x, y)) {
+            Xp.log(TAG + "big cover artwork tap ignored (no collapse/exit) at "
+                    + (int) x + "," + (int) y + " fullScreen=" + fullScreen);
+            return;
+        }
         if (!fullScreen && (LockLyrics.wantsCompactArtwork() || !CoverCardLayer.artworkAt(x, y))) return;
         if (!sCloseLyriclessCover && LockLyrics.sEnabled && !LockLyrics.hasLyrics()) {
             // Default behaviour: without a lyric page, retain the cover scene and compact
