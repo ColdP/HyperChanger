@@ -223,6 +223,7 @@ class HyperSystemUiModule : XposedModule() {
         )
     }
     private val islandSmoothingHook by lazy { IslandSmoothingHook(this) }
+    private val smallIslandGlassHook by lazy { SmallIslandGlassHook(this) }
     private val lockscreenFaceUnlockHook by lazy { LockscreenFaceUnlockHook(this) }
     private val unlockFocusAuthHook by lazy { UnlockFocusAuthHook(this) }
     private val customDepthWallpaperHooks by lazy { CustomDepthWallpaperHooks(this) }
@@ -3855,6 +3856,7 @@ class HyperSystemUiModule : XposedModule() {
         systemUiHooks.installDynamicIslandBottomGlowHook(classLoader, preferences)
         systemUiHooks.installIslandSimulationGlowBridge(classLoader)
         installDynamicIslandGlassBlurHook(classLoader, preferences)
+        smallIslandGlassHook.install(classLoader, preferences)
         installMediaSourceIconHooks(classLoader, preferences)
         systemUiHooks.installDynamicIslandMiniBarHook(classLoader, preferences)
         systemUiHooks.installDynamicIslandAppearanceHooks(classLoader, preferences)

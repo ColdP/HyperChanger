@@ -1694,6 +1694,7 @@ private fun Root(
                     ExpandedIslandGlassSettingsStore(context).syncRemote(it)
                     ExpandedIslandLiquidGlassSettingsStore(context).syncRemote(it)
                     NotificationLiquidGlassSettingsStore(context).syncRemote(it)
+                    SmallIslandGlassSettingsStore(context).syncRemote(it)
                     ExpandedIslandGradientSettingsStore(context).syncRemote(it)
                     NotificationStackBlurSettingsStore(context).syncRemote(it)
                     ControlCenterHeaderHeightSettingsStore(context).syncRemote(it)
@@ -10631,6 +10632,8 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
     var landscapeShiftSettings by remember { mutableStateOf(landscapeShiftStore.settings) }
     val appearanceStore = remember(context) { DynamicIslandAppearanceSettingsStore(context) }
     var appearanceSettings by remember { mutableStateOf(appearanceStore.settings) }
+    val smallIslandGlassStore = remember(context) { SmallIslandGlassSettingsStore(context) }
+    var smallIslandGlassSettings by remember { mutableStateOf(smallIslandGlassStore.settings) }
     fun updateWidth(transform: (IslandWidthSettings) -> IslandWidthSettings) {
         widthStore.update(service, transform)
         widthSettings = widthStore.settings
@@ -10655,6 +10658,10 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
         appearanceStore.update(service, transform)
         appearanceSettings = appearanceStore.settings
     }
+    fun updateSmallIslandGlass(transform: (SmallIslandGlassSettings) -> SmallIslandGlassSettings) {
+        smallIslandGlassStore.update(service, transform)
+        smallIslandGlassSettings = smallIslandGlassStore.settings
+    }
     LaunchedEffect(service) {
         service?.let(widthStore::syncRemote)
         widthSettings = widthStore.settings
@@ -10668,6 +10675,8 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
         landscapeShiftSettings = landscapeShiftStore.settings
         service?.let(appearanceStore::syncRemote)
         appearanceSettings = appearanceStore.settings
+        service?.let(smallIslandGlassStore::syncRemote)
+        smallIslandGlassSettings = smallIslandGlassStore.settings
     }
     AppList(p, scroll, 28) {
         item {
@@ -10685,6 +10694,65 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
                         suffix = "%",
                         defaultValue = ISLAND_SMOOTHING_DEFAULT_PERCENT,
                     ) { percent -> updateSmoothing { it.copy(percent = percent) } }
+                }
+            }
+        }
+        item {
+            Group(tr("smallIslandGlassGroup", "小岛柔光玻璃")) {
+                SwitchPreference(
+                    title = tr("smallIslandGlassEnabled", "收起态小岛柔光玻璃"),
+                    checked = smallIslandGlassSettings.enabled,
+                    onCheckedChange = { enabled ->
+                        updateSmallIslandGlass { it.copy(enabled = enabled) }
+                    },
+                )
+                AnimatedVisibility(visible = smallIslandGlassSettings.enabled) {
+                    Column {
+                        OverlayDropdownPreference(
+                            title = tr("smallIslandGlassMaterial", "材质模式"),
+                            items = listOf(
+                                tr("smallIslandGlassMaterialSoft", "柔光磨砂"),
+                                tr("smallIslandGlassMaterialLiquid", "液态折射（实验）"),
+                            ),
+                            selectedIndex = if (
+                                smallIslandGlassSettings.material == SmallIslandGlassMaterial.LIQUID
+                            ) 1 else 0,
+                            onSelectedIndexChange = { index ->
+                                updateSmallIslandGlass {
+                                    it.copy(
+                                        material = if (index == 1) {
+                                            SmallIslandGlassMaterial.LIQUID
+                                        } else {
+                                            SmallIslandGlassMaterial.SOFT
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                        AnimatedVisibility(
+                            visible = smallIslandGlassSettings.material == SmallIslandGlassMaterial.SOFT,
+                        ) {
+                            Column {
+                                SwitchPreference(
+                                    title = tr("smallIslandGlassUseGlobal", "使用全局柔光玻璃参数"),
+                                    checked = smallIslandGlassSettings.useGlobal,
+                                    onCheckedChange = { value ->
+                                        updateSmallIslandGlass { it.copy(useGlobal = value) }
+                                    },
+                                )
+                                AnimatedVisibility(visible = !smallIslandGlassSettings.useGlobal) {
+                                    SoftGlassMaterialSliders(
+                                        smallIslandGlassSettings.glass,
+                                        includeBackdrop = true,
+                                    ) { transform ->
+                                        updateSmallIslandGlass {
+                                            it.copy(glass = transform(it.glass))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
