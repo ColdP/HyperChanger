@@ -241,6 +241,14 @@ class HyperSystemUiModule : XposedModule() {
         }.onFailure { error ->
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install system framework hooks", error)
         }
+        runCatching {
+            val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+            if (preferences.getBoolean(KEY_OVERLAY_ANIM_ENABLED, true)) {
+                OverlayAnimHooks.install(this, "android", param.classLoader)
+            }
+        }.onFailure { error ->
+            Log.w(TAG, "Could not install overlay anim hooks in system_server: $error")
+        }
     }
 
     private val othersHooks by lazy {
@@ -1404,6 +1412,17 @@ class HyperSystemUiModule : XposedModule() {
             }.onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install Super XiaoAI floating window hooks", error) }
             return
         }
+        if (param.packageName == "com.android.quicksearchbox") {
+            runCatching {
+                val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+                if (preferences.getBoolean(KEY_OVERLAY_ANIM_ENABLED, true)) {
+                    OverlayAnimHooks.install(this, param.packageName, param.defaultClassLoader)
+                }
+            }.onFailure { error ->
+                Log.w(TAG, "Could not install overlay anim hooks in " + param.packageName + ": " + error)
+            }
+            return
+        }
         if (param.packageName !in SYSTEM_UI_TARGETS) return
         if (param.packageName == SUPER_XIAOAI_IME || param.packageName == SUPER_XIAOAI_PHRASE) {
             installSuperXiaoAiHooks(param.packageName, param.defaultClassLoader)
@@ -1411,9 +1430,17 @@ class HyperSystemUiModule : XposedModule() {
         }
         runCatching {
             val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+            if (preferences.getBoolean(KEY_OVERLAY_ANIM_ENABLED, true) &&
+                (param.packageName == SYSTEM_UI || param.packageName == PERSONAL_ASSISTANT)
+            ) {
+                OverlayAnimHooks.install(this, param.packageName, param.defaultClassLoader)
+            }
             when (param.packageName) {
                 SYSTEM_UI, SYSTEM_UI_PLUGIN -> {
                     controlCenterHooks.installHeaderHooks(param.defaultClassLoader, preferences)
+                    if (param.packageName == SYSTEM_UI) {
+                        LockScreenStatusBarHider.install(this, preferences)
+                    }
                     statusBarHooks.installImportedIconHooks(preferences)
                     if (param.packageName == SYSTEM_UI) {
                         statusBarHooks.installAdjustmentHooks(param.defaultClassLoader, preferences)

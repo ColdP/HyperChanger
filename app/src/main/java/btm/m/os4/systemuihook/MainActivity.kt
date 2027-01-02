@@ -3422,6 +3422,9 @@ private fun OtherSectionPage(
             ),
         )
     }
+    val overlayAnimStore = remember(context) { OverlayAnimSettingsStore(context) }
+    var overlayAnimSettings by remember { mutableStateOf(overlayAnimStore.settings) }
+
     AppPage(
     when (section) {
         PageId.OTHER_JOYOSE -> tr("joyoseTitle", "Joyose")
@@ -3520,6 +3523,18 @@ private fun OtherSectionPage(
         }
         if (section == PageId.OTHER_EXPERIMENTAL) item {
             Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
+                SwitchPreference(
+                    title = tr("overlayAnimTitle", "负一屏与全局搜索开闭动画"),
+                    summary = tr(
+                        "overlayAnimSummary",
+                        "补齐负一屏（智能助理）与全局搜索打开/关闭应用的原生级过渡动画",
+                    ),
+                    checked = overlayAnimSettings.overlayAnimEnabled,
+                    onCheckedChange = { enabled ->
+                        overlayAnimStore.update(service) { it.copy(overlayAnimEnabled = enabled) }
+                        overlayAnimSettings = overlayAnimStore.settings
+                    },
+                )
                 SharedViewArrowPreference(
                     title = tr("环境检测", "环境检测"),
                     onClick = { open(PageId.ENVIRONMENT_DETECTION) },
@@ -12790,6 +12805,8 @@ private fun LockSectionPage(
     var wallpaperEffects by remember(wallpaperEffectsStore) { mutableStateOf(wallpaperEffectsStore.settings) }
     val videoDepthStore = remember(context) { VideoDepthSettingsStore(context) }
     var videoDepthEnabled by remember(videoDepthStore) { mutableStateOf(videoDepthStore.enabled) }
+    val lockStatusBarStore = remember(context) { OverlayAnimSettingsStore(context) }
+    var lockStatusBarSettings by remember { mutableStateOf(lockStatusBarStore.settings) }
     val lockscreenNotificationOffsetStore = remember(context) {
         LockscreenNotificationBottomOffsetSettingsStore(context)
     }
@@ -13184,6 +13201,17 @@ private fun LockSectionPage(
                     checked = s.lockscreenBigClockWidthLimitRemoved,
                     onCheckedChange = { value ->
                         update { it.copy(lockscreenBigClockWidthLimitRemoved = value) }
+                    },
+                )
+                SwitchPreference(
+                    title = tr("lockscreenHideStatusBar", "锁屏隐藏状态栏"),
+                    summary = tr("lockscreenHideStatusBarSummary", "锁屏时隐藏状态栏，解锁后恢复"),
+                    checked = lockStatusBarSettings.lockScreenHideStatusBar,
+                    onCheckedChange = { value ->
+                        lockStatusBarStore.update(clockHorizontalService) {
+                            it.copy(lockScreenHideStatusBar = value)
+                        }
+                        lockStatusBarSettings = lockStatusBarStore.settings
                     },
                 )
                 OverlayDropdownPreference(

@@ -3,6 +3,10 @@
   "creator": "btm_m",
   "locale": "ja",
   "strings": {
+    "overlayAnimTitle": "マイナスワン画面と検索のアプリ開閉アニメーション",
+    "overlayAnimSummary": "マイナスワン画面（スマートアシスタント）とグローバル検索からアプリを開く・閉じるときのネイティブ級トランジションアニメーションを補完します",
+    "lockscreenHideStatusBar": "ロック画面でステータスバーを隠す",
+    "lockscreenHideStatusBarSummary": "ロック画面の表示中はステータスバーを隠し、ロック解除後に復元します",
     "unknown_version": "未インストール、またはバージョンを取得できません",
     "version_message": "現在の %s のバージョンは未対応のため、機能を有効にできません。\n現在のバージョン：%s\n必要なバージョン：%s",
     "unsupported_version": "未対応のバージョン",

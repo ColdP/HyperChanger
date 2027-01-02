@@ -3,6 +3,10 @@
   "creator": "btm_m",
   "locale": "en",
   "strings": {
+    "overlayAnimTitle": "负一屏与全局搜索开闭动画",
+    "overlayAnimSummary": "补齐负一屏（智能助理）与全局搜索打开/关闭应用的原生级过渡动画",
+    "lockscreenHideStatusBar": "锁屏隐藏状态栏",
+    "lockscreenHideStatusBarSummary": "锁屏时隐藏状态栏，解锁后恢复",
     "unknown_version": "未安装或无法读取版本",
     "version_message": "%s 的当前版本尚未适配，无法开启此功能。\n当前版本：%s\n需要版本：%s",
     "unsupported_version": "版本未适配",

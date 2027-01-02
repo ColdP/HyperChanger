@@ -175,6 +175,7 @@ object ModulePresetCodec {
                 completeLockscreenClockTiltPreset(values)
                 completeLockscreenWallpaperEffectsPreset(values)
                 completeLockscreenEditorSliderPreset(values, context)
+                completeOverlayAnimPreset(values)
                 completeLockscreenClockGlassRefractionPreset(values)
                 readLockscreenClockGlassRefractionSystemOrNull(context)?.let { live ->
                     values.put(KEY_LOCKSCREEN_CLOCK_GLASS_REFRACTION, typed("int", live))
@@ -356,6 +357,7 @@ object ModulePresetCodec {
                 completeLockscreenClockTiltPreset(values)
                 completeLockscreenWallpaperEffectsPreset(values)
                 completeLockscreenEditorSliderPreset(values)
+                completeOverlayAnimPreset(values)
                 completeLockscreenClockGlassRefractionPreset(values)
                 completeLockscreenWidgetExtendedPreset(values)
                 completeLockscreenWidgetGlassPreset(values)
@@ -529,6 +531,7 @@ object ModulePresetCodec {
                 completeLockscreenClockTiltPreset(values)
                 completeLockscreenWallpaperEffectsPreset(values)
                 completeLockscreenEditorSliderPreset(values)
+                completeOverlayAnimPreset(values)
                 completeLockscreenClockGlassRefractionPreset(values)
                 completeLockscreenWidgetExtendedPreset(values)
                 completeLockscreenWidgetGlassPreset(values)
