@@ -244,8 +244,12 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
                     val track = find(animator.get(chain.thisObject))
                     dbg("engine.${transition.name} state=${state?.name} ord=${state?.ordinal} aod=$aod hasTrack=${track != null}")
                     track?.transition(aod)
-                    if (track?.live != null && aod) {
-                        track.live.setAnchorState(0f)
+                    if (track?.live != null) {
+                        when (state?.ordinal) {
+                            0 -> track.live.setAnchorState(0f)
+                            1 -> track.live.setAnchorState(1f)
+                            2 -> track.live.setAnchorState(2f)
+                        }
                     }
                 }
                 chain.proceed()
@@ -414,14 +418,17 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
             frame = value
             sample = -1
             if (live != null) {
-                val exactState = when {
-                    value <= 0 -> 0f
-                    value < lockFrame -> value.toFloat() / lockFrame.coerceAtLeast(1)
-                    value == lockFrame -> 1f
-                    value < homeFrame -> 1f + (value - lockFrame).toFloat() / (homeFrame - lockFrame).coerceAtLeast(1)
-                    else -> 2f
+                // Only use the very first frame as initial anchor before engine.M/drag drives the 120Hz spring.
+                if (frame == -1) {
+                    val initTarget = when {
+                        value <= 0 -> 0f
+                        value < lockFrame -> value.toFloat() / lockFrame.coerceAtLeast(1)
+                        value == lockFrame -> 1f
+                        value < homeFrame -> 1f + (value - lockFrame).toFloat() / (homeFrame - lockFrame).coerceAtLeast(1)
+                        else -> 2f
+                    }
+                    live.snapInitialState(initTarget)
                 }
-                live.setExactState(exactState)
             }
             schedule()
         }
@@ -436,7 +443,7 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
         fun drag(ratio: Float, duration: Long) {
             if (!ratio.isFinite()) return
             if (live != null) {
-                live.setDragRatio(ratio)
+                live.setDragRatio(ratio, duration)
                 return
             }
             val generation = gesture

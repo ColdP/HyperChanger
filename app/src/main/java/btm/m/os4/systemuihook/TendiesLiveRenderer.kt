@@ -15,6 +15,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import kotlin.math.abs
+import kotlin.math.exp
 
 /**
  * Beta real-time 120Hz renderer for .tendies interactive wallpapers.
@@ -125,6 +126,7 @@ internal class TendiesLiveRenderer(
     @Volatile private var holder: SurfaceHolder? = null
     @Volatile private var state = 1f
     @Volatile private var targetState = 1f
+    private var velocity = 0f
     @Volatile private var dragging = false
     private var frameRateSurface: Surface? = null
 
@@ -199,6 +201,11 @@ internal class TendiesLiveRenderer(
                 lastFrameNanos = SystemClock.elapsedRealtimeNanos()
                 applyFrameRateIfReady()
                 if (!scheduled) drawOnce()
+            } else if (dozing) {
+                // Screen is already hidden; settle silently to sleep anchor for next wake.
+                state = 0f
+                targetState = 0f
+                velocity = 0f
             }
             updateScheduleLocked()
         }
@@ -221,35 +228,31 @@ internal class TendiesLiveRenderer(
         if (closed) return
         handler.post {
             if (closed) return@post
-            if (!dragging) {
-                targetState = newTarget.coerceIn(0f, 2f)
-                updateScheduleLocked()
-            }
+            dragging = false
+            targetState = newTarget.coerceIn(0f, 2f)
+            updateScheduleLocked()
         }
     }
 
-    fun setExactState(value: Float) {
+    fun snapInitialState(value: Float) {
         if (closed || !value.isFinite()) return
         handler.post {
             if (closed) return@post
             val clamped = value.coerceIn(0f, 2f)
             state = clamped
             targetState = clamped
-            if (dozing) {
-                drawOnce()
-            }
+            velocity = 0f
             updateScheduleLocked()
         }
     }
 
-    fun setDragRatio(ratio: Float) {
+    fun setDragRatio(ratio: Float, duration: Long = 0L) {
         if (closed || !ratio.isFinite()) return
         handler.post {
             if (closed) return@post
             val clamped = ratio.coerceIn(0f, 1f)
-            dragging = clamped > 0f && clamped < 1f
-            state = 1f + clamped
-            targetState = state
+            dragging = duration <= 0L && clamped > 0f && clamped < 1f
+            targetState = 1f + clamped
             updateScheduleLocked()
         }
     }
@@ -291,7 +294,7 @@ internal class TendiesLiveRenderer(
     }
 
     private fun updateScheduleLocked() {
-        val settlingToSleep = dozing && abs(targetState - state) > 0.002f
+        val settlingToSleep = dozing && (abs(targetState - state) > 0.001f || abs(velocity) > 0.004f)
         val shouldRun = !closed && visible && (!dozing || settlingToSleep) && scene != null && holder?.surface?.isValid == true
         if (shouldRun && !scheduled) {
             scheduled = true
@@ -310,17 +313,28 @@ internal class TendiesLiveRenderer(
 
     override fun doFrame(frameTimeNanos: Long) {
         scheduled = false
-        val settlingToSleep = dozing && abs(targetState - state) > 0.002f
+        val settlingToSleep = dozing && (abs(targetState - state) > 0.001f || abs(velocity) > 0.004f)
         if (closed || !visible || (dozing && !settlingToSleep) || scene == null) return
-        val dt = ((frameTimeNanos - lastFrameNanos).coerceIn(0L, 100_000_000L)) / 1_000_000_000f
+        val dt = ((frameTimeNanos - lastFrameNanos).coerceIn(0L, 50_000_000L)) / 1_000_000_000f
         lastFrameNanos = frameTimeNanos
-        if (!dragging && abs(targetState - state) > 0.001f) {
-            val step = (dt * 8f).coerceIn(0f, 1f)
-            state += (targetState - state) * step
-            if (abs(targetState - state) <= 0.002f) state = targetState
+        if (dt > 0f && (abs(targetState - state) > 0.0005f || abs(velocity) > 0.002f)) {
+            val omega = when {
+                dragging -> 34f // tight, fluid finger tracking (iPhone-like)
+                dozing -> 8.5f  // smooth settle into AOD without flashing
+                else -> 12f     // silky critically-damped Lock <-> Home spring
+            }
+            val decay = exp(-omega * dt)
+            val delta = state - targetState
+            val temp = (velocity + omega * delta) * dt
+            velocity = (velocity - omega * temp) * decay
+            state = (targetState + (delta + temp) * decay).coerceIn(0f, 2f)
+            if (abs(targetState - state) <= 0.0008f && abs(velocity) <= 0.003f) {
+                state = targetState
+                velocity = 0f
+            }
         }
         drawOnce(frameTimeNanos)
-        val keepGoing = !dozing || abs(targetState - state) > 0.002f
+        val keepGoing = !dozing || abs(targetState - state) > 0.001f || abs(velocity) > 0.004f
         if (!closed && visible && keepGoing && holder?.surface?.isValid == true) {
             scheduled = true
             choreographer?.postFrameCallback(this)
