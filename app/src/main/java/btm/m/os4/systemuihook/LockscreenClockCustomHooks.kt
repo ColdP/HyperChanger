@@ -190,9 +190,9 @@ internal class LockscreenClockCustomHooks(
             Triple(aod, fullAod, flag)
         }.getOrNull()
         val inAodPreview = base.context?.packageName == "com.miui.aod"
-        val forceFlatAod = if (inAodPreview) {
-            !isFullAodKeepTiltEnabled()
-        } else aodInfo?.let { (aod, fullAod, _) ->
+        // 编辑器（com.miui.aod）的预览始终按 3D 倾斜显示，不受「保持3D时钟」开关影响：
+        // 该开关的语义是「全屏 AOD 保持倾斜」，默认关；拿它压编辑器，三个滑块调了也看不到效果。
+        val forceFlatAod = if (inAodPreview) false else aodInfo?.let { (aod, fullAod, _) ->
             aod && !(fullAod && isFullAodKeepTiltEnabled())
         } == true
         val follow = LockscreenClockExtraFlags.isComponentRowFollowTilt(flag)
@@ -1810,7 +1810,7 @@ internal class LockscreenClockCustomHooks(
                         Triple(isAod, isFullAod, wpExtraFlag)
                     }.getOrNull() else null
                     // 全屏 AOD + 「保持3D时钟」开 → 保持倾斜；其余 AOD 一律摆正。
-                    // 息屏预览页（com.miui.aod）同样跟随这个开关：关 → 平铺，开 → 3D。
+                    // 编辑器预览（isEditor）恒定倾斜，不受这个开关影响（开关只管 AOD 是否保持倾斜）。
                     val inAodPreview = view.context?.packageName == "com.miui.aod"
                     val forceFlatAod = if (inAodPreview && !isEditor) {
                         !isFullAodKeepTiltEnabled()
@@ -1818,7 +1818,6 @@ internal class LockscreenClockCustomHooks(
                         isAod && !(isFullAod && isFullAodKeepTiltEnabled())
                     } == true
                     val rec = when {
-                        isEditor && inAodPreview -> if (isFullAodKeepTiltEnabled()) 1f else 0f
                         isEditor -> 1f
                         forceFlatAod -> 0f
                         else -> sTiltRecovery

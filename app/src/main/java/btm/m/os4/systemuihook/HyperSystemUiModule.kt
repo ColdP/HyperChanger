@@ -228,6 +228,7 @@ class HyperSystemUiModule : XposedModule() {
     private val customDepthWallpaperHooks by lazy { CustomDepthWallpaperHooks(this) }
     private val dynamicWallpaperPortHooks by lazy { DynamicWallpaperPortHooks(this) }
     private val interactiveWallpaperEngineHooks by lazy { InteractiveWallpaperEngineHooks(this) }
+    private val miWallpaperBlurStrengthHooks by lazy { MiWallpaperBlurStrengthHooks(this) }
     private val os4100ScreenRecorderIslandHook by lazy { Os4100ScreenRecorderIslandHook(this, TAG) }
     private val os4100MultiAppVolumeHook by lazy { Os4100MultiAppVolumeHook(this, TAG) }
     internal fun installHook(member: java.lang.reflect.Executable) = hook(member)
@@ -239,6 +240,14 @@ class HyperSystemUiModule : XposedModule() {
             installFrameworkHooks(param.classLoader, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
         }.onFailure { error ->
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install system framework hooks", error)
+        }
+        runCatching {
+            val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+            if (preferences.getBoolean(KEY_OVERLAY_ANIM_ENABLED, true)) {
+                OverlayAnimHooks.install(this, "android", param.classLoader)
+            }
+        }.onFailure { error ->
+            Log.w(TAG, "Could not install overlay anim hooks in system_server: $error")
         }
     }
 
@@ -1318,6 +1327,9 @@ class HyperSystemUiModule : XposedModule() {
             runCatching {
                 othersHooks.installSettingsTitleBarBlurHooks(param, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
             }.onFailure { error -> HookModuleLogger.log(this, Log.WARN, TAG, "Could not install Settings title bar gradient blur", error) }
+            runCatching {
+                othersHooks.installSettingsGlass(param, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+            }.onFailure { error -> HookModuleLogger.log(this, Log.WARN, TAG, "Could not install Settings glass", error) }
             othersHooks.installHotspotTemperatureHooks(param, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
             runCatching {
                 othersHooks.installSettingsAdvancedColorStyleHook(param.defaultClassLoader, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
@@ -1379,6 +1391,14 @@ class HyperSystemUiModule : XposedModule() {
             }.onFailure { error ->
                 HookModuleLogger.log(this, Log.WARN, TAG, "Could not install interactive wallpaper engine hook", error)
             }
+            runCatching {
+                miWallpaperBlurStrengthHooks.install(
+                    param.defaultClassLoader,
+                    getRemotePreferences(REMOTE_PREFERENCE_GROUP),
+                )
+            }.onFailure { error ->
+                HookModuleLogger.log(this, Log.WARN, TAG, "Could not install MiWallpaper blur strength hook", error)
+            }
             return
         }
         if (param.packageName == XMSF_PACKAGE) {
@@ -1392,6 +1412,17 @@ class HyperSystemUiModule : XposedModule() {
             }.onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install Super XiaoAI floating window hooks", error) }
             return
         }
+        if (param.packageName == "com.android.quicksearchbox") {
+            runCatching {
+                val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+                if (preferences.getBoolean(KEY_OVERLAY_ANIM_ENABLED, true)) {
+                    OverlayAnimHooks.install(this, param.packageName, param.defaultClassLoader)
+                }
+            }.onFailure { error ->
+                Log.w(TAG, "Could not install overlay anim hooks in " + param.packageName + ": " + error)
+            }
+            return
+        }
         if (param.packageName !in SYSTEM_UI_TARGETS) return
         if (param.packageName == SUPER_XIAOAI_IME || param.packageName == SUPER_XIAOAI_PHRASE) {
             installSuperXiaoAiHooks(param.packageName, param.defaultClassLoader)
@@ -1399,9 +1430,17 @@ class HyperSystemUiModule : XposedModule() {
         }
         runCatching {
             val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+            if (preferences.getBoolean(KEY_OVERLAY_ANIM_ENABLED, true) &&
+                (param.packageName == SYSTEM_UI || param.packageName == PERSONAL_ASSISTANT)
+            ) {
+                OverlayAnimHooks.install(this, param.packageName, param.defaultClassLoader)
+            }
             when (param.packageName) {
                 SYSTEM_UI, SYSTEM_UI_PLUGIN -> {
                     controlCenterHooks.installHeaderHooks(param.defaultClassLoader, preferences)
+                    if (param.packageName == SYSTEM_UI) {
+                        LockScreenStatusBarHider.install(this, preferences)
+                    }
                     statusBarHooks.installImportedIconHooks(preferences)
                     if (param.packageName == SYSTEM_UI) {
                         statusBarHooks.installAdjustmentHooks(param.defaultClassLoader, preferences)
@@ -1547,6 +1586,7 @@ class HyperSystemUiModule : XposedModule() {
                         fingerprintIconHookInstalled = true
                     }
                     if (param.packageName == SYSTEM_UI && !systemUiDepthHookInstalled) {
+                        lockscreenHooks.installDepthBackgroundSystemUiHooks(param.defaultClassLoader, preferences)
                         installSystemUiDepthHooks(param.defaultClassLoader, preferences)
                         systemUiDepthHookInstalled = true
                     }
@@ -1721,6 +1761,11 @@ class HyperSystemUiModule : XposedModule() {
                     }
                     installAodLockscreenTemplateLimitHook(param.defaultClassLoader, preferences)
                     installVideoWallpaperGlassSupportHook(param.defaultClassLoader, preferences)
+                    if (!themeManagerDepthEffectHookInstalled) {
+                        installDepthEffectHook(param.defaultClassLoader, preferences)
+                        installAodThirdPartyWallpaperDepthHook(param.defaultClassLoader, preferences)
+                        themeManagerDepthEffectHookInstalled = true
+                    }
                     lockscreenHooks.installClockCustomThemeManagerHooks(param.defaultClassLoader, preferences)
                     if (preferences.getBoolean("unlock_xiaomi_18_rear_screen_ai", false) || preferences.getBoolean("remove_custom_rear_screen_restrictions", false)) {
                         othersHooks.installCustomRearScreenWidgetRegistration(param.defaultClassLoader)
@@ -7281,7 +7326,7 @@ class HyperSystemUiModule : XposedModule() {
             val thresholdClass = classLoader.loadClass(DEPTH_THRESHOLD_CLASS)
             val evaluatorClass = classLoader.loadClass(DEPTH_EVALUATOR_CLASS)
             val constructor = thresholdClass.getDeclaredConstructor(Double::class.javaPrimitiveType)
-            hook(constructor)
+            hookDeoptimized(constructor)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("depth-image-threshold")
                 .intercept { chain ->
@@ -7289,7 +7334,7 @@ class HyperSystemUiModule : XposedModule() {
                     if (preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) &&
                         original == DEFAULT_DEPTH_IMAGE_THRESHOLD
                     ) {
-                        btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Replacing DepthAvoidEvaluator image threshold: 0.2 -> 1.0")
+                        btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Replacing DepthAvoidEvaluator image threshold: 0.2 -> $UNLIMITED_DEPTH_IMAGE_THRESHOLD")
                         chain.proceed(arrayOf(UNLIMITED_DEPTH_IMAGE_THRESHOLD))
                     } else {
                         chain.proceed()
@@ -7301,20 +7346,13 @@ class HyperSystemUiModule : XposedModule() {
                 .intercept { chain ->
                     val result = chain.proceed()
                     if (preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false)) {
-                        runCatching {
-                            val threshold = evaluatorClass
-                                .getDeclaredField(IMAGE_THRESHOLD_FIELD)
-                                .get(null)
-                            thresholdClass
-                                .getDeclaredField(THRESHOLD_RATE_FIELD)
-                                .setDouble(threshold, UNLIMITED_DEPTH_IMAGE_THRESHOLD)
-                            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Verified DepthAvoidEvaluator image threshold: 1.0")
-                        }.onFailure { error ->
-                            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not verify depth image threshold", error)
-                        }
+                        raiseDepthImageThresholdFields(evaluatorClass, thresholdClass)
                     }
                     result
                 }
+            if (preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false)) {
+                raiseDepthImageThresholdFields(evaluatorClass, thresholdClass)
+            }
             installDepthAvoidanceBypass(classLoader, preferences)
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed depth limitation hooks")
         }.onFailure { error ->
@@ -7325,41 +7363,51 @@ class HyperSystemUiModule : XposedModule() {
     private fun installDepthAvoidanceBypass(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
         val controllerClass = classLoader.loadClass(HIERARCHY_AVOID_CONTROLLER_CLASS)
-        hook(controllerClass.getMethod("isHierarchyEnable"))
-            .setExceptionMode(ExceptionMode.PROTECTIVE)
-            .setId("depth-time-overlap-result")
-            .intercept { chain ->
-                val result = chain.proceed()
-                if (preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) &&
-                    isUserHierarchyEnabled(chain.thisObject, controllerClass)
-                ) true else result
-            }
-
-        hook(
-            controllerClass.getMethod(
-                "onHierarchyEnableChange",
-                Boolean::class.javaPrimitiveType,
-                Boolean::class.javaPrimitiveType,
-            ),
-        )
-            .setExceptionMode(ExceptionMode.PROTECTIVE)
-            .setId("depth-time-overlap-state")
-            .intercept { chain ->
-                if (preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) &&
-                    isUserHierarchyEnabled(chain.thisObject, controllerClass)
-                ) {
-                    chain.proceedWith(chain.thisObject, arrayOf(true, chain.getArg(1)))
-                } else {
-                    chain.proceed()
+        val isHierarchyMethod = controllerClass.declaredMethods.firstOrNull {
+            it.name in setOf("isHierarchyEnable", "qrj") &&
+                it.parameterCount == 0 &&
+                it.returnType == Boolean::class.javaPrimitiveType
+        }
+        if (isHierarchyMethod != null) {
+            hookDeoptimized(isHierarchyMethod)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("depth-time-overlap-result")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    if (preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) &&
+                        isUserHierarchyEnabled(chain.thisObject, controllerClass)
+                    ) true else result
                 }
-            }
+        }
+
+        val onChangeMethod = controllerClass.declaredMethods.firstOrNull {
+            it.name in setOf("onHierarchyEnableChange", "cdj") &&
+                it.parameterTypes.contentEquals(
+                    arrayOf(Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType),
+                )
+        }
+        if (onChangeMethod != null) {
+            hookDeoptimized(onChangeMethod)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("depth-time-overlap-state")
+                .intercept { chain ->
+                    if (preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) &&
+                        isUserHierarchyEnabled(chain.thisObject, controllerClass)
+                    ) {
+                        chain.proceedWith(chain.thisObject, arrayOf(true, chain.getArg(1)))
+                    } else {
+                        chain.proceed()
+                    }
+                }
+        }
         btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed time-overlap depth bypass")
     }
 
     private fun isUserHierarchyEnabled(instance: Any?, controllerClass: Class<*>): Boolean = runCatching {
-        controllerClass.getDeclaredField(USER_OPEN_HIERARCHY_FIELD)
-            .apply { isAccessible = true }
-            .getBoolean(instance)
+        val field = runCatching { controllerClass.getDeclaredField(USER_OPEN_HIERARCHY_FIELD) }.getOrNull()
+            ?: runCatching { controllerClass.getDeclaredField("h") }.getOrNull()
+            ?: return@runCatching false
+        field.apply { isAccessible = true }.getBoolean(instance)
     }.getOrDefault(false)
 
     private fun installLockscreenShortcutGlassHook(
@@ -10878,7 +10926,7 @@ class HyperSystemUiModule : XposedModule() {
             val thresholdClass = classLoader.loadClass(DEPTH_THRESHOLD_CLASS)
             val evaluatorClass = classLoader.loadClass(DEPTH_EVALUATOR_CLASS)
             val constructor = thresholdClass.getDeclaredConstructor(Double::class.javaPrimitiveType)
-            hook(constructor)
+            hookDeoptimized(constructor)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("systemui-depth-image-threshold")
                 .intercept { chain ->
@@ -10893,25 +10941,80 @@ class HyperSystemUiModule : XposedModule() {
                 }
 
             val interactorClass = classLoader.loadClass(KEYGUARD_DEPTH_INTERACTOR_CLASS)
-            hook(interactorClass.getMethod("updateAvoidStatus"))
+            fun bypassDepthAvoid(): Boolean =
+                preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) ||
+                    lockscreenHooks.isDepthBackgroundSystemUiActive()
+
+            hookDeoptimized(interactorClass.getMethod("updateAvoidStatus"))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("systemui-depth-time-overlap")
                 .intercept { chain ->
-                    if (preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false)) {
+                    if (bypassDepthAvoid()) {
                         clearDepthAvoidState(chain.thisObject, interactorClass)
                         null
                     } else {
                         chain.proceed()
                     }
                 }
+            // Also guard the coroutine body and avoid-flow collector directly: ART can inline
+            // final 2-line updateAvoidStatus() into executeUpdateClockComplete(), causing depth
+            // to disappear whenever there are no notifications on the lockscreen.
+            runCatching {
+                val avoidTaskClass = classLoader.loadClass(
+                    "com.android.keyguard.depth.KeyguardDepthInteractor\$updateAvoidStatus\$1",
+                )
+                val outerField = avoidTaskClass.declaredFields.firstOrNull { it.type == interactorClass }
+                    ?.apply { isAccessible = true }
+                val invokeSuspend = avoidTaskClass.declaredMethods.firstOrNull {
+                    it.name == "invokeSuspend" && it.parameterCount == 1
+                }
+                if (invokeSuspend != null) {
+                    hookDeoptimized(invokeSuspend)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("systemui-depth-time-overlap-coroutine")
+                        .intercept { chain ->
+                            if (bypassDepthAvoid()) {
+                                val owner = outerField?.get(chain.thisObject)
+                                if (owner != null) clearDepthAvoidState(owner, interactorClass)
+                                Unit
+                            } else {
+                                chain.proceed()
+                            }
+                        }
+                }
+            }.onFailure { error ->
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Depth avoid coroutine hook unavailable", error)
+            }
+            runCatching {
+                val avoidCollectorClass = classLoader.loadClass(
+                    "com.android.keyguard.depth.KeyguardDepthInteractor\$1\$1",
+                )
+                val emitMethod = avoidCollectorClass.declaredMethods.firstOrNull {
+                    it.name == "emit" && it.parameterCount == 2
+                }
+                if (emitMethod != null) {
+                    hookDeoptimized(emitMethod)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("systemui-depth-avoid-collector")
+                        .intercept { chain ->
+                            if (bypassDepthAvoid() && chain.getArg(0) == true) {
+                                chain.proceed(arrayOf(false, chain.getArg(1)))
+                            } else {
+                                chain.proceed()
+                            }
+                        }
+                }
+            }.onFailure { error ->
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Depth avoid collector hook unavailable", error)
+            }
             val alphaMethod = interactorClass.declaredMethods.firstOrNull {
                 it.name == "setDepthTransitionAlpha" && it.parameterCount == 3
             } ?: error("setDepthTransitionAlpha not found")
-            hook(alphaMethod)
+            hookDeoptimized(alphaMethod)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("systemui-depth-alpha")
                 .intercept { chain ->
-                    if (preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false)) {
+                    if (bypassDepthAvoid()) {
                         clearDepthAvoidState(chain.thisObject, interactorClass)
                     }
                     chain.proceed()
@@ -10952,7 +11055,7 @@ class HyperSystemUiModule : XposedModule() {
         val actualDisplayDepth = interactor.type.getDeclaredField("isActualDisplayDepth")
             .apply { isAccessible = true }
         val updateElements = panelClass.getMethod("updateKeyguardElementsVisibility")
-        hook(panelClass.getMethod("updateShowDepthState"))
+        hookDeoptimized(panelClass.getMethod("updateShowDepthState"))
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .setId("systemui-super-wallpaper-static-depth")
             .intercept { chain ->
@@ -11011,42 +11114,80 @@ class HyperSystemUiModule : XposedModule() {
             .getBoolean(keyguardManager)
     }.getOrDefault(false)
 
+    private fun raiseDepthImageThresholdFields(
+        evaluatorClass: Class<*>,
+        thresholdClass: Class<*>,
+    ) {
+        runCatching {
+            val rateField = runCatching { thresholdClass.getDeclaredField(THRESHOLD_RATE_FIELD) }.getOrNull()
+                ?: thresholdClass.declaredFields.firstOrNull { it.type == Double::class.javaPrimitiveType }
+                ?: return@runCatching
+            rateField.isAccessible = true
+            val thresholdFields = evaluatorClass.declaredFields.filter {
+                java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type == thresholdClass
+            }
+            for (field in thresholdFields) {
+                field.isAccessible = true
+                val threshold = field.get(null) ?: continue
+                val current = rateField.getDouble(threshold)
+                if (field.name == IMAGE_THRESHOLD_FIELD || current == DEFAULT_DEPTH_IMAGE_THRESHOLD) {
+                    rateField.setDouble(threshold, UNLIMITED_DEPTH_IMAGE_THRESHOLD)
+                }
+            }
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not raise DepthAvoidEvaluator image threshold", error)
+        }
+    }
+
     private fun forceDepthImageThreshold(
         evaluatorClass: Class<*>,
         thresholdClass: Class<*>,
         preferences: SharedPreferences,
     ) {
         if (!preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) && !isCustomDepthWallpaperEnabled(preferences)) return
-        runCatching {
-            val threshold = evaluatorClass.getDeclaredField(IMAGE_THRESHOLD_FIELD).get(null)
-            thresholdClass.getDeclaredField(THRESHOLD_RATE_FIELD)
-                .apply { isAccessible = true }
-                .setDouble(threshold, UNLIMITED_DEPTH_IMAGE_THRESHOLD)
-        }.onFailure { error ->
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not set SystemUI depth image threshold", error)
-        }
+        raiseDepthImageThresholdFields(evaluatorClass, thresholdClass)
     }
 
     private fun installDepthDisplayStateHook(classLoader: ClassLoader, preferences: SharedPreferences) {
         val panelClass = classLoader.loadClass(KEYGUARD_PANEL_VIEW_CONTROLLER_CLASS)
         val depthEnabled = panelClass.getDeclaredField("depthEffectEnable").apply { isAccessible = true }
         val interactor = panelClass.getDeclaredField("keyguardDepthInteractor").apply { isAccessible = true }
+        val constantInfo = runCatching {
+            panelClass.getDeclaredField("constantLockscreenInfo").apply { isAccessible = true }
+        }.getOrNull()
         val actualDisplayDepth = interactor.type.getDeclaredField("isActualDisplayDepth")
             .apply { isAccessible = true }
         val depthEnabledInner = interactor.type.getDeclaredField("depthEffectEnableInner")
             .apply { isAccessible = true }
+        val depthVideoEnable = runCatching {
+            interactor.type.getDeclaredField("depthVideoEnable").apply { isAccessible = true }
+        }.getOrNull()
         val updateElements = panelClass.getMethod("updateKeyguardElementsVisibility")
-        hook(panelClass.getMethod("updateShowDepthState"))
+        hookDeoptimized(panelClass.getMethod("updateShowDepthState"))
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .setId("systemui-depth-display-state")
             .intercept { chain ->
-                if ((preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) || isCustomDepthWallpaperEnabled(preferences))) {
+                val depthInteractor = interactor.get(chain.thisObject)
+                val isVideoDepth = runCatching { depthVideoEnable?.getBoolean(depthInteractor) == true }.getOrDefault(false)
+                val hasCropSubject = runCatching {
+                    val lockInfo = constantInfo?.get(chain.thisObject) ?: return@runCatching false
+                    val wpInfo = lockInfo.javaClass.getMethod("getWallpaperInfo").invoke(lockInfo) ?: return@runCatching false
+                    val crop = wpInfo.javaClass.getMethod("getCropSubject").invoke(wpInfo) as? String
+                    crop?.isNotBlank() == true
+                }.getOrDefault(false)
+                val customDepth = isCustomDepthWallpaperEnabled(preferences)
+                val removeLimit = preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false)
+                val currentlyDepth = depthEnabled.getBoolean(chain.thisObject)
+                val forceStillDepth = !isVideoDepth && (
+                    customDepth ||
+                        (removeLimit && (currentlyDepth || hasCropSubject))
+                    )
+                if (forceStillDepth) {
                     depthEnabled.setBoolean(chain.thisObject, true)
-                    depthEnabledInner.setBoolean(interactor.get(chain.thisObject), true)
+                    depthEnabledInner.setBoolean(depthInteractor, true)
                 }
                 val result = chain.proceed()
-                if ((preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) || isCustomDepthWallpaperEnabled(preferences))) {
-                    val depthInteractor = interactor.get(chain.thisObject)
+                if (forceStillDepth) {
                     if (!actualDisplayDepth.getBoolean(depthInteractor)) {
                         actualDisplayDepth.setBoolean(depthInteractor, true)
                         updateElements.invoke(chain.thisObject)
@@ -12044,13 +12185,17 @@ class HyperSystemUiModule : XposedModule() {
         classLoader: ClassLoader,
         preferences: SharedPreferences,
     ) {
-        if (!preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) && !isCustomDepthWallpaperEnabled(preferences)) return
         runCatching {
             val wallpaperInfoClass = classLoader.loadClass(WALLPAPER_INFO_CLASS)
-            hook(wallpaperInfoClass.getMethod("getSupportSubject"))
+            fun forceDepthCapability(): Boolean =
+                preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) ||
+                    isCustomDepthWallpaperEnabled(preferences) ||
+                    lockscreenHooks.isDepthBackgroundSystemUiActive()
+
+            hookDeoptimized(wallpaperInfoClass.getMethod("getSupportSubject"))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("systemui-depth-wallpaper-subject")
-                .intercept { chain -> true }
+                .intercept { chain -> if (forceDepthCapability()) true else chain.proceed() }
 
             val hierarchyClass = classLoader.loadClass(LARGE_SCREEN_HIERARCHY_ENABLE_CLASS)
             val constructor = hierarchyClass.getDeclaredConstructor(
@@ -12069,10 +12214,10 @@ class HyperSystemUiModule : XposedModule() {
                 true, true, true,
                 true, true, true,
             )
-            hook(wallpaperInfoClass.getMethod("getLargeScreenHierarchyEnable"))
+            hookDeoptimized(wallpaperInfoClass.getMethod("getLargeScreenHierarchyEnable"))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("systemui-depth-wallpaper-hierarchy")
-                .intercept { chain -> forcedHierarchy }
+                .intercept { chain -> if (forceDepthCapability()) forcedHierarchy else chain.proceed() }
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed third-party wallpaper depth capability hooks")
         }.onFailure { error ->
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install third-party wallpaper depth hooks", error)
@@ -12094,24 +12239,73 @@ class HyperSystemUiModule : XposedModule() {
         preferences: SharedPreferences,
     ) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
-        if (!preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) && !isCustomDepthWallpaperEnabled(preferences)) return
+        fun active(): Boolean =
+            preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) ||
+                isCustomDepthWallpaperEnabled(preferences)
+
+        val hierarchyClass = runCatching {
+            classLoader.loadClass(AOD_LARGE_SCREEN_HIERARCHY_ENABLE_CLASS)
+        }.getOrNull()
+        val hierarchyConstructor = runCatching {
+            hierarchyClass?.getDeclaredConstructor()?.apply { isAccessible = true }
+        }.getOrNull()
+        val forcedHierarchy = runCatching { hierarchyConstructor?.newInstance() }.getOrNull()
+
         runCatching {
             val wallpaperInfoClass = classLoader.loadClass(AOD_WALLPAPER_INFO_CLASS)
-            hook(wallpaperInfoClass.getMethod("getSupportSubject"))
+            hookDeoptimized(wallpaperInfoClass.getMethod("getSupportSubject"))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("aod-depth-wallpaper-subject")
-                .intercept { chain -> true }
+                .intercept { chain -> if (active()) true else chain.proceed() }
 
-            val hierarchyClass = classLoader.loadClass(AOD_LARGE_SCREEN_HIERARCHY_ENABLE_CLASS)
-            val hierarchyConstructor = hierarchyClass.getDeclaredConstructor().apply {
-                isAccessible = true
+            if (forcedHierarchy != null) {
+                hookDeoptimized(wallpaperInfoClass.getMethod("getLargeScreenHierarchyEnable"))
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("aod-depth-wallpaper-hierarchy")
+                    .intercept { chain -> if (active()) forcedHierarchy else chain.proceed() }
             }
-            val forcedHierarchy = hierarchyConstructor.newInstance()
-            hook(wallpaperInfoClass.getMethod("getLargeScreenHierarchyEnable"))
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("aod-depth-wallpaper-hierarchy")
-                .intercept { chain -> forcedHierarchy }
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install AOD WallpaperInfo depth hooks", error)
+        }
 
+        // Also ensure Gson-serialized LargeScreenHierarchyEnable fields keep all flags true
+        // (especially smallScreenHierarchyEnable when there are no lockscreen notifications).
+        runCatching {
+            val screenshotSourceKt = classLoader.loadClass("com.miui.keyguard.editor.data.bean.ScreenshotSourceKt")
+            val createEnable = screenshotSourceKt.declaredMethods.firstOrNull {
+                it.name == "createScreenHierarchyEnable" && it.parameterCount == 1
+            }
+            if (createEnable != null && hierarchyConstructor != null) {
+                hookDeoptimized(createEnable)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("aod-depth-screenshot-hierarchy")
+                    .intercept { chain ->
+                        if (active()) {
+                            runCatching { hierarchyConstructor.newInstance() }.getOrNull() ?: chain.proceed()
+                        } else {
+                            chain.proceed()
+                        }
+                    }
+            }
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "ScreenshotSourceKt hierarchy hook unavailable", error)
+        }
+
+        runCatching {
+            val updateFrom = hierarchyClass?.declaredMethods?.firstOrNull {
+                it.name == "updateFrom" && it.parameterCount == 1
+            }
+            if (updateFrom != null) {
+                hookDeoptimized(updateFrom)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("aod-depth-hierarchy-update-from")
+                    .intercept { chain -> if (active()) null else chain.proceed() }
+            }
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "LargeScreenHierarchyEnable.updateFrom hook unavailable", error)
+        }
+
+        runCatching {
             val companionClass = classLoader.loadClass(WALLPAPER_CONTROLLER_COMPANION_CLASS)
             val pickColorMethod = companionClass.getMethod(
                 "getPickWallpaperColorInfo",
@@ -12124,25 +12318,31 @@ class HyperSystemUiModule : XposedModule() {
                 .setId("aod-depth-wallpaper-clock-style")
                 .intercept { chain ->
                     val result = chain.proceed()
-                    runCatching {
-                        result?.javaClass?.getMethod("setClockInfoStyle", Integer::class.java)
-                            ?.invoke(result, chain.getArg(1))
-                        result?.javaClass?.getMethod("setSignatureAlignment", Integer::class.java)
-                            ?.invoke(result, chain.getArg(2))
+                    if (active()) {
+                        runCatching {
+                            result?.javaClass?.getMethod("setClockInfoStyle", Integer::class.java)
+                                ?.invoke(result, chain.getArg(1))
+                            result?.javaClass?.getMethod("setSignatureAlignment", Integer::class.java)
+                                ?.invoke(result, chain.getArg(2))
+                        }
                     }
                     result
                 }
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "WallpaperController pick-color hook unavailable", error)
+        }
 
+        runCatching {
             val controllerClass = classLoader.loadClass(WALLPAPER_CONTROLLER_CLASS)
-            hook(controllerClass.getMethod("needResetMagicType"))
+            hookDeoptimized(controllerClass.getMethod("needResetMagicType"))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("aod-depth-wallpaper-reset")
-                .intercept { chain -> false }
-
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed AOD third-party wallpaper depth hooks")
+                .intercept { chain -> if (active()) false else chain.proceed() }
         }.onFailure { error ->
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install AOD third-party wallpaper depth hooks", error)
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "WallpaperController reset hook unavailable", error)
         }
+
+        btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed AOD/ThemeManager third-party wallpaper depth hooks")
     }
 
     /** Preserve the reference behavior: allow Glass on dynamic wallpapers and keep its filter enabled. */
@@ -13477,7 +13677,7 @@ class HyperSystemUiModule : XposedModule() {
         private const val IMAGE_THRESHOLD_FIELD = "IMAGE_THRESHOLD"
         private const val THRESHOLD_RATE_FIELD = "rate"
         private const val DEFAULT_DEPTH_IMAGE_THRESHOLD = 0.2
-        private const val UNLIMITED_DEPTH_IMAGE_THRESHOLD = 1.0
+        private const val UNLIMITED_DEPTH_IMAGE_THRESHOLD = 1.01
         private const val FOD_MODE_DEFAULT = 0
         private const val FOD_MODE_HIDE_ICON = 1
         private const val FOD_MODE_KEEP_ICON = 2
@@ -13906,6 +14106,7 @@ class HyperSystemUiModule : XposedModule() {
         private var volumeNativeParameterHooksInstalled = false
         private var aospVolumePanelHooksInstalled = false
         private var depthEffectHookInstalled = false
+        private var themeManagerDepthEffectHookInstalled = false
         private var lockscreenNotificationHookInstalled = false
         private var hyperMusicCoverGestureBridgeInstalled = false
         private var hyperMusicCoverPreferenceChangeListener:

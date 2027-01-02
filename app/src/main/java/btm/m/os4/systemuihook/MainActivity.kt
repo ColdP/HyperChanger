@@ -451,7 +451,7 @@ private enum class PageId {
     LOCK, LOCK_APPEARANCE, LOCK_CLOCK_STATUS, LOCK_NOTIFICATION_ISLAND, LOCK_MEDIA, LOCK_WIDGETS, LOCK_BOTTOM_SHORTCUTS, LOCKSCREEN_MUSIC, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LOCKSCREEN_CURTAIN_UNLOCK, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER,
     SUPER_XIAOAI, SUPER_XIAOAI_ASSISTANT, SUPER_XIAOAI_IME,
     CAMERA, CAMERA_PALETTE,
-    SYSTEM_UPDATE, SYSTEM_UPDATE_APPEARANCE, SYSTEM_UPDATE_CONTROL, SYSTEM_UPDATE_SPOOF, SYSTEM_UPDATE_UI,
+    SYSTEM_UPDATE, SYSTEM_UPDATE_APPEARANCE, SYSTEM_UPDATE_CONTROL, SYSTEM_UPDATE_SPOOF, SYSTEM_UPDATE_UI, SYSTEM_UPDATE_RETRO,
     SYSTEM_SETTINGS, SETTINGS_SOUND, SETTINGS_APP, SETTINGS_GOOGLE, SETTINGS_ENTRIES, SETTINGS_DEVICE_INFO,
     SYSTEM_FRAMEWORK, FRAMEWORK_FREEFORM, FRAMEWORK_VOLUME, FRAMEWORK_FEATURES, FRAMEWORK_SCREENSHOT,
     DEVICE_PROFILE,
@@ -593,6 +593,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.SYSTEM_UPDATE_APPEARANCE,
     PageId.SYSTEM_UPDATE_CONTROL,
     PageId.SYSTEM_UPDATE_SPOOF,
+    PageId.SYSTEM_UPDATE_RETRO,
     PageId.SYSTEM_UPDATE_UI -> R.drawable.hc_home_updater
     PageId.SYSTEM_SETTINGS,
     PageId.SETTINGS_SOUND,
@@ -913,6 +914,7 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
     return listOf(
         entry("伪装版本", "伪装版本", PageId.SYSTEM_UPDATE, ScopeApplication.SYSTEM_UPDATE),
         entry("伪装 SOTA 版本", "伪装 SOTA 版本", PageId.SYSTEM_UPDATE, ScopeApplication.SYSTEM_UPDATE),
+        entry("retroUpdater", "怀旧选项", PageId.SYSTEM_UPDATE_RETRO, ScopeApplication.SYSTEM_UPDATE),
         entry("sys_update_ui_title", "自定义系统更新界面", PageId.SYSTEM_UPDATE_UI, ScopeApplication.SYSTEM_UPDATE),
         entry("启用标题栏背景渐变模糊", "启用标题栏背景渐变模糊", PageId.SYSTEM_UPDATE, ScopeApplication.SYSTEM_UPDATE),
         entry("控制中心", "控制中心", PageId.CONTROL, ui),
@@ -971,6 +973,12 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("lockscreenCurtainUnlockTitle", "锁屏上滑退场动效", PageId.LOCKSCREEN_CURTAIN_UNLOCK, ui),
         entry("定时抬起亮屏", "定时抬起亮屏", PageId.LIFT_TO_WAKE_SCHEDULE, ui),
         entry("自定义景深壁纸", "自定义景深壁纸", PageId.CUSTOM_DEPTH_WALLPAPER, ui, ScopeApplication.AOD),
+        entry("extendWallpaper", "延展壁纸", PageId.LOCK_APPEARANCE, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER, ui),
+        entry("wallpaperDepthBackgroundOnlyToggle", "壁纸效果仅对景深背景生效", PageId.LOCK_APPEARANCE, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER, ui),
+        entry("wallpaperBlurStrengthToggle", "壁纸模糊度调节", PageId.LOCK_APPEARANCE, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER, ScopeApplication.WALLPAPER),
+        entry("glassClockWallpaperEffects", "允许玻璃时钟使用壁纸效果", PageId.LOCK_CLOCK_STATUS, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER, ui),
+        entry("clockBlendTuningToggle", "混色时钟透明度与模糊度调节", PageId.LOCK_CLOCK_STATUS, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER, ui),
+        entry("去除时钟材质对动态壁纸和超级壁纸的限制", "去除时钟材质对动态壁纸和超级壁纸的限制", PageId.LOCK_CLOCK_STATUS, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER, ui),
         entry("video_depth_limit_title", "去除视频壁纸景深计算限制", PageId.LOCK_APPEARANCE, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER, ui),
         entry("dyn_wp_library_title", "动态壁纸库", PageId.DYNAMIC_WALLPAPER_LIBRARY, ScopeApplication.WALLPAPER, ScopeApplication.THEME_MANAGER, ScopeApplication.AOD),
         entry("dyn_wp_cloud_title", "云端壁纸", PageId.DYNAMIC_WALLPAPER_CLOUD, ScopeApplication.WALLPAPER, ScopeApplication.THEME_MANAGER, ScopeApplication.AOD),
@@ -1109,6 +1117,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.SUPER_XIAOAI -> "超级小爱 输入法 悬浮窗口 super xiaoai assistant ime keyboard"
     PageId.PORTAL, PageId.PORTAL_MATERIAL -> "传送门 背景 卡片 识屏 portal background card ocr"
     PageId.CAMERA, PageId.CAMERA_PALETTE -> "相机 相册 编辑 调色板 camera gallery editor palette"
+    PageId.SYSTEM_UPDATE_RETRO -> "怀旧选项 MIUI 13 MIUI 14 LOGO retro nostalgia"
     PageId.SYSTEM_UPDATE, PageId.SYSTEM_UPDATE_UI -> "系统更新 自动更新 伪装版本 版本伪装 伪装SOTA版本 禁用更新 移除OTA限制 自定义系统更新界面 ColorOS iOS OneUI ota system updater ui custom style version spoof fake version"
     PageId.REAR_SCREEN, PageId.REAR_CUSTOM_CENTER -> "背屏 副屏 自定义 中心 rear subscreen display custom center"
     PageId.REAR_SCREEN_MUSIC_SECTION -> "背屏 音乐 控件 歌词 翻译 罗马音 来源 rear music lyrics translation romanization"
@@ -1712,6 +1721,7 @@ private fun Root(
                     LockscreenBottomSettingsStore(context).syncRemote(it)
                     LockscreenClockCustomSettingsStore(context).syncRemote(it)
                     LockscreenClockTiltSettingsStore(context).syncRemote(it)
+                    LockscreenWallpaperEffectsStore(context).syncRemote(it)
                     LockscreenClockGlassRefractionSettingsStore(context).syncRemote(it)
                     LockscreenWidgetExtendedSettingsStore(context).syncRemote(it)
                     LockscreenWidgetGlassSettingsStore(context).syncRemote(it)
@@ -1743,11 +1753,13 @@ private fun Root(
                     appThemeStore.syncRemote(it)
                     SettingsAdvancedColorStyleSettingsStore(context).syncRemote(it)
                     SettingsTitleBarBlurSettingsStore(context).syncRemote(it)
+                    SettingsGlassStore(context).syncRemote(it)
                     SettingsFloatingSearchSettingsStore(context).syncRemote(it)
                     SettingsLayoutSettingsStore(context).syncRemote(it)
                     superXiaoAiStore.syncRemote(it)
                     SogouImeXiaomiSettingsStore(context).syncRemote(it)
                     systemUpdateStore.syncRemote(it)
+                    UpdaterRetroStore(context).syncRemote(it)
                     SystemUpdateUiStore(context).syncRemote(it)
                     SystemUpdateTitleBarBlurSettingsStore(context).syncRemote(it)
                 }
@@ -3410,6 +3422,9 @@ private fun OtherSectionPage(
             ),
         )
     }
+    val overlayAnimStore = remember(context) { OverlayAnimSettingsStore(context) }
+    var overlayAnimSettings by remember { mutableStateOf(overlayAnimStore.settings) }
+
     AppPage(
     when (section) {
         PageId.OTHER_JOYOSE -> tr("joyoseTitle", "Joyose")
@@ -3508,6 +3523,18 @@ private fun OtherSectionPage(
         }
         if (section == PageId.OTHER_EXPERIMENTAL) item {
             Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
+                SwitchPreference(
+                    title = tr("overlayAnimTitle", "负一屏与全局搜索开闭动画"),
+                    summary = tr(
+                        "overlayAnimSummary",
+                        "补齐负一屏（智能助理）与全局搜索打开/关闭应用的原生级过渡动画",
+                    ),
+                    checked = overlayAnimSettings.overlayAnimEnabled,
+                    onCheckedChange = { enabled ->
+                        overlayAnimStore.update(service) { it.copy(overlayAnimEnabled = enabled) }
+                        overlayAnimSettings = overlayAnimStore.settings
+                    },
+                )
                 SharedViewArrowPreference(
                     title = tr("环境检测", "环境检测"),
                     onClick = { open(PageId.ENVIRONMENT_DETECTION) },
@@ -5872,10 +5899,14 @@ private fun SystemSettingsSectionPage(
         floatingSearch = floatingSearchStore.settings
     }
     val titleBarBlurStore = remember(cpuIconContext) { SettingsTitleBarBlurSettingsStore(cpuIconContext) }
+    val settingsGlassStore = remember(cpuIconContext) { SettingsGlassStore(cpuIconContext) }
+    var settingsGlass by remember(settingsGlassStore) { mutableStateOf(settingsGlassStore.enabled) }
     var titleBarBlur by remember { mutableStateOf(titleBarBlurStore.settings) }
     LaunchedEffect(appScopeService) {
         appScopeService?.let {
             titleBarBlurStore.syncRemote(it)
+            settingsGlassStore.syncRemote(it)
+            settingsGlass = settingsGlassStore.enabled
             titleBarBlur = titleBarBlurStore.settings
         }
     }
@@ -6100,6 +6131,15 @@ private fun SystemSettingsSectionPage(
                     onCheckedChange = { value ->
                         titleBarBlurStore.update(appScopeService) { it.copy(enabled = value) }
                         titleBarBlur = titleBarBlurStore.settings
+                    },
+                )
+                SwitchPreference(
+                    title = tr("settingsGlass", "开启柔光玻璃材质"),
+                    summary = tr("settingsGlassHint", "为设置中的悬浮返回按钮、更多按钮和下拉菜单启用柔光玻璃。重启设置应用后生效。"),
+                    checked = settingsGlass,
+                    onCheckedChange = { value ->
+                        settingsGlassStore.save(appScopeService, value)
+                        settingsGlass = value
                     },
                 )
                 SharedViewArrowPreference(title = tr("自定义设置主界面背景图", "自定义设置主界面背景图"), onClick = { open(PageId.SETTINGS_APPEARANCE_HOME) })
@@ -7358,6 +7398,7 @@ private fun Detail(
         PageId.SYSTEM_UPDATE_APPEARANCE,
         PageId.SYSTEM_UPDATE_CONTROL,
         PageId.SYSTEM_UPDATE_SPOOF -> SystemUpdateSectionPage(page, systemUpdate, updateSystemUpdate, { openPage(PageId.SYSTEM_UPDATE_UI) }, back)
+        PageId.SYSTEM_UPDATE_RETRO -> UpdaterRetroPage(back)
         PageId.SYSTEM_UPDATE_UI -> SystemUpdateUiPage(back)
         PageId.SYSTEM_FRAMEWORK -> FrameworkPage(openPage, back)
         PageId.FRAMEWORK_FREEFORM,
@@ -8044,6 +8085,10 @@ private fun SystemUpdate(
                 SharedViewArrowPreference(
                     title = tr("界面自定义", "界面自定义"),
                     onClick = { openPage(PageId.SYSTEM_UPDATE_APPEARANCE) },
+                )
+                SharedViewArrowPreference(
+                    title = tr("retroUpdater", "怀旧选项"),
+                    onClick = { openPage(PageId.SYSTEM_UPDATE_RETRO) },
                 )
                 SharedViewArrowPreference(
                     title = tr("\u66f4\u65b0\u63a7\u5236", "\u66f4\u65b0\u63a7\u5236"),
@@ -8895,14 +8940,6 @@ private fun ShadeSectionPage(
                     checked = s.keepSoftGlassAfterGlobalTheme,
                     onCheckedChange = { enabled ->
                         update { it.copy(keepSoftGlassAfterGlobalTheme = enabled) }
-                    },
-                )
-                SwitchPreference(
-                    title = tr("\u53bb\u9664\u65f6\u949f\u6750\u8d28\u5bf9\u52a8\u6001\u58c1\u7eb8\u548c\u8d85\u7ea7\u58c1\u7eb8\u7684\u9650\u5236", "\u53bb\u9664\u65f6\u949f\u6750\u8d28\u5bf9\u52a8\u6001\u58c1\u7eb8\u548c\u8d85\u7ea7\u58c1\u7eb8\u7684\u9650\u5236"),
-                    summary = tr("clock_glass_summary", "为各类锁屏时钟添加玻璃材质。"),
-                    checked = s.removeClockMaterialLimit,
-                    onCheckedChange = { enabled ->
-                        update { it.copy(removeClockMaterialLimit = enabled) }
                     },
                 )
             }
@@ -12764,8 +12801,12 @@ private fun LockSectionPage(
     val clockHorizontalStore = remember(context) { LockscreenClockHorizontalSettingsStore(context) }
     val clockHorizontalService by HookApplication.service.collectAsStateWithLifecycle()
     var clockHorizontalEnabled by remember { mutableStateOf(clockHorizontalStore.enabled) }
+    val wallpaperEffectsStore = remember(context) { LockscreenWallpaperEffectsStore(context) }
+    var wallpaperEffects by remember(wallpaperEffectsStore) { mutableStateOf(wallpaperEffectsStore.settings) }
     val videoDepthStore = remember(context) { VideoDepthSettingsStore(context) }
     var videoDepthEnabled by remember(videoDepthStore) { mutableStateOf(videoDepthStore.enabled) }
+    val lockStatusBarStore = remember(context) { OverlayAnimSettingsStore(context) }
+    var lockStatusBarSettings by remember { mutableStateOf(lockStatusBarStore.settings) }
     val lockscreenNotificationOffsetStore = remember(context) {
         LockscreenNotificationBottomOffsetSettingsStore(context)
     }
@@ -12838,6 +12879,8 @@ private fun LockSectionPage(
         clockHorizontalService?.let {
             clockHorizontalStore.syncRemote(it)
             clockHorizontalEnabled = clockHorizontalStore.enabled
+            wallpaperEffectsStore.syncRemote(it)
+            wallpaperEffects = wallpaperEffectsStore.settings
             videoDepthStore.syncRemote(it)
             videoDepthEnabled = videoDepthStore.enabled
             lockscreenNotificationOffsetStore.syncRemote(it)
@@ -12938,10 +12981,37 @@ private fun LockSectionPage(
                         videoDepthEnabled = enabled
                     },
                 )
+                SwitchPreference(
+                    title = tr("wallpaperDepthBackgroundOnlyToggle", "壁纸效果仅对景深背景生效"),
+                    summary = tr("wallpaperDepthBackgroundOnlyHint", "在锁屏编辑的“壁纸效果”中为原图以外的效果添加开关，保留系统原生壁纸效果与动效，同时叠加清晰景深前景。"),
+                    checked = wallpaperEffects.depthBackgroundOnly,
+                    onCheckedChange = { enabled ->
+                        wallpaperEffects = wallpaperEffects.copy(depthBackgroundOnly = enabled)
+                        wallpaperEffectsStore.save(clockHorizontalService, wallpaperEffects)
+                    },
+                )
             }
         }
         if (section == PageId.LOCK_APPEARANCE) item {
             Group(tr("\u9501\u5c4f\u642d\u914d", "\u9501\u5c4f\u642d\u914d")) {
+                SwitchPreference(
+                    title = tr("extendWallpaper", "延展壁纸"),
+                    summary = tr("extendWallpaperHint", "在锁屏编辑的“壁纸效果”中添加开关。缩小或下移静态照片时，用渐变模糊填补顶部空白。"),
+                    checked = wallpaperEffects.extend,
+                    onCheckedChange = { enabled ->
+                        wallpaperEffects = wallpaperEffects.copy(extend = enabled)
+                        wallpaperEffectsStore.save(clockHorizontalService, wallpaperEffects)
+                    },
+                )
+                SwitchPreference(
+                    title = tr("wallpaperBlurStrengthToggle", "壁纸模糊度调节"),
+                    summary = tr("wallpaperBlurStrengthHint", "在锁屏编辑的壁纸“模糊”效果中添加模糊度滑杆，在壁纸引擎内实时缩放原生模糊半径并保留全部系统动效。"),
+                    checked = wallpaperEffects.wallpaperBlurStrength,
+                    onCheckedChange = { enabled ->
+                        wallpaperEffects = wallpaperEffects.copy(wallpaperBlurStrength = enabled)
+                        wallpaperEffectsStore.save(clockHorizontalService, wallpaperEffects)
+                    },
+                )
                 SharedViewArrowPreference(
                     title = tr("保存当前壁纸", "保存当前壁纸"),
                     onClick = { showSaveWallpaperDialog = true },
@@ -13086,6 +13156,32 @@ private fun LockSectionPage(
                     },
                 )
                 SwitchPreference(
+                    title = tr("glassClockWallpaperEffects", "允许玻璃时钟使用壁纸效果"),
+                    summary = tr("glassClockWallpaperEffectsHint", "解除玻璃材质时钟与壁纸效果的互斥限制，启用玻璃时钟时仍可选择壁纸效果。"),
+                    checked = wallpaperEffects.glass,
+                    onCheckedChange = { enabled ->
+                        wallpaperEffects = wallpaperEffects.copy(glass = enabled)
+                        wallpaperEffectsStore.save(clockHorizontalService, wallpaperEffects)
+                    },
+                )
+                SwitchPreference(
+                    title = tr("clockBlendTuningToggle", "混色时钟透明度与模糊度调节"),
+                    summary = tr("clockBlendTuningHint", "在锁屏时钟编辑的“混色”材质中添加透明度与模糊度滑杆，支持实时调节锁屏混色时钟效果。"),
+                    checked = wallpaperEffects.clockBlendTuning,
+                    onCheckedChange = { enabled ->
+                        wallpaperEffects = wallpaperEffects.copy(clockBlendTuning = enabled)
+                        wallpaperEffectsStore.save(clockHorizontalService, wallpaperEffects)
+                    },
+                )
+                SwitchPreference(
+                    title = tr("\u53bb\u9664\u65f6\u949f\u6750\u8d28\u5bf9\u52a8\u6001\u58c1\u7eb8\u548c\u8d85\u7ea7\u58c1\u7eb8\u7684\u9650\u5236", "\u53bb\u9664\u65f6\u949f\u6750\u8d28\u5bf9\u52a8\u6001\u58c1\u7eb8\u548c\u8d85\u7ea7\u58c1\u7eb8\u7684\u9650\u5236"),
+                    summary = tr("clock_glass_summary", "为各类锁屏时钟添加玻璃材质。"),
+                    checked = s.removeClockMaterialLimit,
+                    onCheckedChange = { enabled ->
+                        update { it.copy(removeClockMaterialLimit = enabled) }
+                    },
+                )
+                SwitchPreference(
                     title = tr("去除时钟的水平位置移动限制", "去除时钟的水平位置移动限制"),
                     checked = clockHorizontalEnabled,
                     onCheckedChange = { value ->
@@ -13105,6 +13201,17 @@ private fun LockSectionPage(
                     checked = s.lockscreenBigClockWidthLimitRemoved,
                     onCheckedChange = { value ->
                         update { it.copy(lockscreenBigClockWidthLimitRemoved = value) }
+                    },
+                )
+                SwitchPreference(
+                    title = tr("lockscreenHideStatusBar", "锁屏隐藏状态栏"),
+                    summary = tr("lockscreenHideStatusBarSummary", "锁屏时隐藏状态栏，解锁后恢复"),
+                    checked = lockStatusBarSettings.lockScreenHideStatusBar,
+                    onCheckedChange = { value ->
+                        lockStatusBarStore.update(clockHorizontalService) {
+                            it.copy(lockScreenHideStatusBar = value)
+                        }
+                        lockStatusBarSettings = lockStatusBarStore.settings
                     },
                 )
                 OverlayDropdownPreference(

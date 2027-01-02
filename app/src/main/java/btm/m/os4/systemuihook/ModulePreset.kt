@@ -117,6 +117,7 @@ object ModulePresetCodec {
                 completeControlCenterTileGroupPreset(values)
                 completeSystemUpdateUiPreset(values)
                 completeSystemUpdateTitleBarBlurPreset(values)
+                completeUpdaterRetroPreset(values)
                 completeControlCenterTileSmoothingPreset(values)
                 completeControlCenterSmallTileRadiusPreset(values)
                 completeControlCenterMultiPagePreset(values)
@@ -164,6 +165,7 @@ object ModulePresetCodec {
                 completeAirDropPreset(values)
                 completeGmsQuickShareIslandPreset(values)
                 completeSettingsTitleBarBlurPreset(values)
+                completeSettingsGlassPreset(values)
                 completeSogouImeXiaomiPreset(values)
                 completeSettingsFloatingSearchPreset(values)
                 completeSettingsLayoutPreset(values)
@@ -171,6 +173,9 @@ object ModulePresetCodec {
                 completeClassicControlCenterPreset(values)
                 completeLockscreenClockCustomPreset(values)
                 completeLockscreenClockTiltPreset(values)
+                completeLockscreenWallpaperEffectsPreset(values)
+                completeLockscreenEditorSliderPreset(values, context)
+                completeOverlayAnimPreset(values)
                 completeLockscreenClockGlassRefractionPreset(values)
                 readLockscreenClockGlassRefractionSystemOrNull(context)?.let { live ->
                     values.put(KEY_LOCKSCREEN_CLOCK_GLASS_REFRACTION, typed("int", live))
@@ -294,6 +299,7 @@ object ModulePresetCodec {
                 completeControlCenterTileGroupPreset(values)
                 completeSystemUpdateUiPreset(values)
                 completeSystemUpdateTitleBarBlurPreset(values)
+                completeUpdaterRetroPreset(values)
                 completeControlCenterTileSmoothingPreset(values)
                 completeControlCenterSmallTileRadiusPreset(values)
                 completeControlCenterMultiPagePreset(values)
@@ -341,6 +347,7 @@ object ModulePresetCodec {
                 completeAirDropPreset(values)
                 completeGmsQuickShareIslandPreset(values)
                 completeSettingsTitleBarBlurPreset(values)
+                completeSettingsGlassPreset(values)
                 completeSogouImeXiaomiPreset(values)
                 completeSettingsFloatingSearchPreset(values)
                 completeSettingsLayoutPreset(values)
@@ -348,6 +355,9 @@ object ModulePresetCodec {
                 completeClassicControlCenterPreset(values)
                 completeLockscreenClockCustomPreset(values)
                 completeLockscreenClockTiltPreset(values)
+                completeLockscreenWallpaperEffectsPreset(values)
+                completeLockscreenEditorSliderPreset(values)
+                completeOverlayAnimPreset(values)
                 completeLockscreenClockGlassRefractionPreset(values)
                 completeLockscreenWidgetExtendedPreset(values)
                 completeLockscreenWidgetGlassPreset(values)
@@ -424,6 +434,7 @@ object ModulePresetCodec {
         }
         resourceRoots(context).forEach { it.deleteRecursively() }
         writeLockscreenClockGlassAllSystem(context, LockscreenClockGlassRefractionSettings())
+        restoreLockscreenEditorSliderSettings(context)
         service?.let { CameraWatermarkRemote.publish(context, it); CameraShutterRemote.publish(context, it); LockscreenClockFontRemote.publish(context, it) }
     }
 
@@ -462,6 +473,7 @@ object ModulePresetCodec {
                 completeControlCenterTileGroupPreset(values)
                 completeSystemUpdateUiPreset(values)
                 completeSystemUpdateTitleBarBlurPreset(values)
+                completeUpdaterRetroPreset(values)
                 completeControlCenterTileSmoothingPreset(values)
                 completeControlCenterSmallTileRadiusPreset(values)
                 completeControlCenterMultiPagePreset(values)
@@ -509,6 +521,7 @@ object ModulePresetCodec {
                 completeAirDropPreset(values)
                 completeGmsQuickShareIslandPreset(values)
                 completeSettingsTitleBarBlurPreset(values)
+                completeSettingsGlassPreset(values)
                 completeSogouImeXiaomiPreset(values)
                 completeSettingsFloatingSearchPreset(values)
                 completeSettingsLayoutPreset(values)
@@ -516,6 +529,9 @@ object ModulePresetCodec {
                 completeClassicControlCenterPreset(values)
                 completeLockscreenClockCustomPreset(values)
                 completeLockscreenClockTiltPreset(values)
+                completeLockscreenWallpaperEffectsPreset(values)
+                completeLockscreenEditorSliderPreset(values)
+                completeOverlayAnimPreset(values)
                 completeLockscreenClockGlassRefractionPreset(values)
                 completeLockscreenWidgetExtendedPreset(values)
                 completeLockscreenWidgetGlassPreset(values)
@@ -549,6 +565,7 @@ object ModulePresetCodec {
                     context.getSharedPreferences(groupName, Context.MODE_PRIVATE),
                 )
                 writeLockscreenClockGlassAllSystem(context, restored)
+                restoreLockscreenEditorSliderSettings(context, context.getSharedPreferences(groupName, Context.MODE_PRIVATE))
             }
             service?.getRemotePreferences(groupName)?.let {
                 applyValues(it, values, replace = true, preserveMissingNavigation = preserveMissingNavigation)

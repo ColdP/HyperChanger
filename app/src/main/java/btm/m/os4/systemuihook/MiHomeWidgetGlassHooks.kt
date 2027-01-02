@@ -155,14 +155,22 @@ internal object MiHomeWidgetGlassHooks {
     }
 
     /**
-     * Negative-one screen (`com.miui.personalassistant`) View-layer cleanup.
+     * Negative-one screen (`com.miui.personalassistant`) cleanup - data level only.
      *
-     * Stripping mActions in Mi Home only affects freshly pushed RemoteViews; the assistant caches
-     * and re-applies its own copy, and inflates `bvi` plus the root background drawable inside its
-     * `WidgetHostView` where they sit on top of the host's glass blur. Here we clear those exact
-     * two layers on the inflated Mi Home environment card itself (identified by `bvi` inside the
-     * card), and keep them cleared on pre-draw / setVisibility so cached re-binds cannot bring the
-     * black (or light-mode solid white) card background back.
+     * Stripping `mActions` in Mi Home only affects freshly pushed RemoteViews; the assistant caches
+     * its own copy and re-inflates it inside its `WidgetHostView`, so the launcher-side rewrite
+     * never reaches it.
+     *
+     * Older revisions cleaned the *inflated* view tree instead (background = null, `bvi` GONE +
+     * alpha 0) and kept a per-frame `OnPreDrawListener` guard on every matched root. On HyperOS 4
+     * the negative-one screen is a surface-backed overlay composed over the Flutter/Impeller
+     * launcher, so mutating layout state after inflation races the slide transition: the overlay
+     * can stall half way in while the desktop behind it keeps the transition's partial alpha,
+     * which is exactly the "划不进去 + 图标全部半透明" report.
+     *
+     * This revision never touches a view. It rewrites the RemoteViews *data* before inflation -
+     * the same two edits Mi Home itself emits (`bvi` -> GONE, root background action dropped) - so
+     * the hierarchy is already correct when it is built and no per-frame work is left to do.
      */
     fun installPersonalAssistant(module: XposedModule, prefs: SharedPreferences) {
         if (paInstalled) return
@@ -172,7 +180,6 @@ internal object MiHomeWidgetGlassHooks {
             prefs.registerOnSharedPreferenceChangeListener { _, key ->
                 if (key == null || key.startsWith(WIDGET_SETTINGS_PREFIX)) refresh(prefs)
             }
-            // 1) Right after RemoteViews.apply / reapply returns the view hierarchy.
             val rvMethods = RemoteViews::class.java.declaredMethods.filter { m ->
                 m.name == "apply" || m.name == "reapply"
             }
@@ -182,57 +189,33 @@ internal object MiHomeWidgetGlassHooks {
                         .setExceptionMode(ExceptionMode.PROTECTIVE)
                         .setId("mihome-glass:pa-rv:${m.name}:${m.parameterCount}")
                         .intercept { chain ->
-                            val result = chain.proceed()
                             if (paEnabled) {
-                                runCatching {
-                                    val v = (result as? View)
-                                        ?: (chain.getArg(1) as? View)
-                                    if (v != null) sanitizeMiHomeTree(v)
+                                chain.getArgs().forEach { arg ->
+                                    if (arg is RemoteViews) runCatching { preArrange(arg) }
                                 }
                             }
-                            result
+                            chain.proceed()
                         }
                 }
             }
-            // 2) RemoteViews re-setting visibility on bvi must not un-hide the background bitmap.
-            val setVis = View::class.java.getMethod("setVisibility", Int::class.javaPrimitiveType)
-            module.hook(setVis)
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("mihome-glass:pa-bvi-vis")
-                .intercept { chain ->
-                    val target = chain.getArg(0) as? Int
-                    val view = chain.thisObject as? View
-                    if (paEnabled && target != View.GONE && view != null
-                        && view.getId() == BG_IMAGE_VIEW_ID && knownBvi.contains(view)
-                    ) {
-                        return@intercept chain.proceedWith(view, arrayOf<Any>(View.GONE))
-                    }
-                    chain.proceed()
-                }
-            // 3) Root background rewrites on an already-identified Mi Home card root.
-            val rootMethods = listOf(
-                View::class.java.getMethod("setBackgroundResource", Int::class.javaPrimitiveType),
-                View::class.java.getMethod("setBackgroundColor", Int::class.javaPrimitiveType),
-            )
-            for (rm in rootMethods) {
-                module.hook(rm)
-                    .setExceptionMode(ExceptionMode.PROTECTIVE)
-                    .setId("mihome-glass:pa-rootbg:${rm.name}")
-                    .intercept { chain ->
-                        val view = chain.thisObject as? View
-                        if (paEnabled && view != null && view.getId() == ROOT_BG_VIEW_ID
-                            && knownBgRoot.contains(view)
-                        ) {
-                            runCatching { view.background = null }
-                            return@intercept null
-                        }
-                        chain.proceed()
-                    }
-            }
-            android.util.Log.i(TAG, "PA MiHome glass installed rvMethods=${rvMethods.size}")
+            android.util.Log.i(TAG, "PA MiHome glass installed (data-level) rvMethods=${rvMethods.size}")
         }.onFailure {
             android.util.Log.e(TAG, "PA install failed", it)
         }
+    }
+
+    /** RemoteViews already rewritten; the assistant re-applies the same cached instance. */
+    private val paArranged =
+        Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<RemoteViews, Boolean>()))
+
+    /**
+     * Hide `bvi` and drop the root background action on the RemoteViews itself, before the
+     * assistant inflates the card. Memoised so a cached instance is only edited once.
+     */
+    private fun preArrange(rv: RemoteViews) {
+        if (!paArranged.add(rv)) return
+        stripRootBg(rv)
+        runCatching { rv.setViewVisibility(BG_IMAGE_VIEW_ID, View.GONE) }
     }
 
     private fun rememberBvi(bvi: View) {

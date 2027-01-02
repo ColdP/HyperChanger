@@ -13,19 +13,16 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.AttributeSet
 import android.util.TypedValue
-import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CompoundButton
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.RelativeLayout
 import android.widget.SeekBar
@@ -465,6 +462,8 @@ internal class LockscreenClockGlassHooks(private val module: HyperSystemUiModule
     private var prefChangeListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var observedContext: Context? = null
 
+    private val blend = LockscreenClockBlendHooks()
+
     @Synchronized
     fun install(loader: ClassLoader, prefs: SharedPreferences, editor: Boolean) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
@@ -481,6 +480,9 @@ internal class LockscreenClockGlassHooks(private val module: HyperSystemUiModule
             }
             renderer.install(::enabled, ::bind)
             renderers.add(renderer)
+        }
+        part("clock blend rendering") {
+            blend.install(loader, prefs, ::bind)
         }
         part("clock glass refraction") {
             installTimeViewRefraction(loader, prefs)
@@ -1377,8 +1379,7 @@ internal class LockscreenClockGlassHooks(private val module: HyperSystemUiModule
             val context = filterView.context
             val appContext = context.applicationContext ?: context
             val label = localizedShadowStrengthLabel(context)
-            val pair = cloneTransparencySliderFromXml(context, transparencySlider, transparencySeekBar)
-                ?: buildFallbackRefractionSlider(context, transparencySlider, transparencySeekBar)
+            val pair = createLockscreenEditorSlider(context, transparencySlider, transparencySeekBar, filterView.javaClass.classLoader)
                 ?: return
             val (sliderContainer, titleView, seekBar) = pair
             sliderContainer.tag = INJECTED_SHADOW_STRENGTH_SLIDER_TAG
@@ -1466,6 +1467,15 @@ internal class LockscreenClockGlassHooks(private val module: HyperSystemUiModule
         val transparencySeekBar = readField(filterView, "seekBar") as? SeekBar
             ?: runCatching { filterView.javaClass.getMethod("getSeekBar").invoke(filterView) as? SeekBar }.getOrNull()
 
+        runCatching {
+            val selected = readField(filterView, "currentSelectFilter")?.let(::readFilterIdFromSelectInfo) == 1
+            blend.syncPicker(fontFilterContainer, transparencySlider, transparencySeekBar, selected, prefs, filterView.javaClass.classLoader) {
+                HookModuleLogger.log(module, ModuleLog.WARN, "ClockBlend", "Cannot refresh clock material", it)
+            }
+        }.onFailure {
+            HookModuleLogger.log(module, ModuleLog.WARN, "ClockBlend", "Cannot sync clock material sliders", it)
+        }
+
         val settings = currentGlassSettings(filterView.context, prefs)
         val baseIndex = fontFilterContainer.indexOfChild(transparencySlider)
         for ((offset, kind) in GlassSliderKind.entries.withIndex()) {
@@ -1509,8 +1519,7 @@ internal class LockscreenClockGlassHooks(private val module: HyperSystemUiModule
         prefs: SharedPreferences,
     ): Pair<View, SeekBar>? {
         val label = localizedGlassSliderLabel(context, kind)
-        val cloned = cloneTransparencySliderFromXml(context, transparencySlider, transparencySeekBar)
-        val pair = cloned ?: buildFallbackRefractionSlider(context, transparencySlider, transparencySeekBar)
+        val pair = createLockscreenEditorSlider(context, transparencySlider, transparencySeekBar, transparencySlider.javaClass.classLoader)
             ?: return null
         val (container, titleView, seekBar) = pair
 
@@ -1571,197 +1580,6 @@ internal class LockscreenClockGlassHooks(private val module: HyperSystemUiModule
             writeLockscreenClockGlassIntSystem(appContext, systemKey, progress, allowRootFallback = true)
         }
     }
-
-    private fun cloneTransparencySliderFromXml(
-        context: Context,
-        transparencySlider: View,
-        transparencySeekBar: SeekBar?,
-    ): Triple<View, TextView?, SeekBar>? = runCatching {
-        if (transparencySlider.id == View.NO_ID) return null
-        val res = context.resources
-        val pkg = res.getResourcePackageName(transparencySlider.id)
-        val layoutId = res.getIdentifier("kg_font_filter_view", "layout", pkg)
-        if (layoutId == 0) return null
-        val tempRoot = FrameLayout(context)
-        LayoutInflater.from(context).inflate(layoutId, tempRoot, true)
-        val clonedContainer = tempRoot.findViewById<ViewGroup>(transparencySlider.id) ?: return null
-        val clonedSeekBar = transparencySeekBar?.id?.takeIf { it != View.NO_ID }
-            ?.let { clonedContainer.findViewById<SeekBar>(it) }
-            ?: findFirstSeekBar(clonedContainer)
-            ?: return null
-        val clonedTitle = findFirstTextView(clonedContainer)
-        (clonedContainer.parent as? ViewGroup)?.removeView(clonedContainer)
-        // Clear IDs so FontFilterView.findViewById never resolves to the injected slider.
-        clonedContainer.id = View.NO_ID
-        clonedTitle?.id = View.NO_ID
-        clonedSeekBar.id = View.NO_ID
-        Triple(clonedContainer as View, clonedTitle, clonedSeekBar)
-    }.getOrNull()
-
-    private fun buildFallbackRefractionSlider(
-        context: Context,
-        transparencySlider: View,
-        transparencySeekBar: SeekBar?,
-    ): Triple<View, TextView?, SeekBar>? = runCatching {
-        val srcContainer = transparencySlider as? ViewGroup
-        val srcTitle = srcContainer?.let(::findFirstTextView)
-        val res = context.resources
-        val theme = context.theme
-
-        val container = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            val srcLp = transparencySlider.layoutParams as? LinearLayout.LayoutParams
-            layoutParams = if (srcLp != null) {
-                LinearLayout.LayoutParams(srcLp)
-            } else {
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply {
-                    topMargin = TypedValue.applyDimension(
-                        TypedValue.COMPLEX_UNIT_DIP, 17f, res.displayMetrics,
-                    ).toInt()
-                }
-            }
-            setPaddingRelative(
-                transparencySlider.paddingStart,
-                transparencySlider.paddingTop,
-                transparencySlider.paddingEnd,
-                transparencySlider.paddingBottom,
-            )
-        }
-
-        val titleView = TextView(context).apply {
-            val srcLp = srcTitle?.layoutParams as? LinearLayout.LayoutParams
-            layoutParams = if (srcLp != null) {
-                LinearLayout.LayoutParams(srcLp)
-            } else {
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                )
-            }
-            if (srcTitle != null) {
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, srcTitle.textSize)
-                setTextColor(srcTitle.textColors)
-                typeface = srcTitle.typeface
-                gravity = srcTitle.gravity
-                setPaddingRelative(
-                    srcTitle.paddingStart,
-                    srcTitle.paddingTop,
-                    srcTitle.paddingEnd,
-                    srcTitle.paddingBottom,
-                )
-            }
-        }
-        container.addView(titleView)
-
-        val seekBar = createStyledFallbackSeekBar(context, transparencySeekBar, res, theme)
-        container.addView(seekBar)
-        Triple(container as View, titleView, seekBar)
-    }.getOrNull()
-
-    private fun createStyledFallbackSeekBar(
-        context: Context,
-        src: SeekBar?,
-        res: android.content.res.Resources,
-        theme: android.content.res.Resources.Theme?,
-    ): SeekBar {
-        val progressCopy = src?.progressDrawable?.constantState?.newDrawable(res, theme)?.mutate()
-        val thumbCopy = src?.let { findThumbDrawable(it) }?.constantState?.newDrawable(res, theme)?.mutate()
-        val instance: SeekBar = if (src != null && src.javaClass.name.startsWith("miuix.")) {
-            runCatching {
-                val sb = src.javaClass.getConstructor(Context::class.java).newInstance(context) as SeekBar
-                // Clear miuix.SeekBar's mOvalDrawable (GradientDrawable) so setThumbScale won't cast a VectorDrawable thumb to LayerDrawable.
-                for (field in sb.javaClass.declaredFields) {
-                    if (!Drawable::class.java.isAssignableFrom(field.type)) continue
-                    field.isAccessible = true
-                    val value = runCatching { field.get(sb) as? Drawable }.getOrNull()
-                    if (value is GradientDrawable && value !== progressCopy) {
-                        runCatching { field.set(sb, null) }
-                    }
-                }
-                sb
-            }.getOrElse { SeekBar(context) }
-        } else {
-            SeekBar(context)
-        }
-        val srcLp = src?.layoutParams as? LinearLayout.LayoutParams
-        instance.layoutParams = if (srcLp != null) {
-            LinearLayout.LayoutParams(srcLp)
-        } else {
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-        }
-        if (src != null) {
-            instance.setPaddingRelative(src.paddingStart, src.paddingTop, src.paddingEnd, src.paddingBottom)
-            instance.thumbOffset = src.thumbOffset
-            instance.splitTrack = src.splitTrack
-        }
-        if (progressCopy != null) {
-            instance.progressDrawable = progressCopy
-        }
-        if (thumbCopy != null) {
-            instance.thumb = thumbCopy
-            if (instance.javaClass.name.startsWith("miuix.")) {
-                // Keep miuix mThumbDrawable populated while preventing AbsSeekBar double-draw.
-                instance.thumb = null
-            }
-        }
-        return instance
-    }
-
-    private fun findThumbDrawable(seekBar: SeekBar): Drawable? {
-        seekBar.thumb?.let { return it }
-        val progress = seekBar.progressDrawable
-        var cls: Class<*>? = seekBar.javaClass
-        while (cls != null && cls != SeekBar::class.java) {
-            for (field in cls.declaredFields) {
-                if (!Drawable::class.java.isAssignableFrom(field.type)) continue
-                field.isAccessible = true
-                val drawable = runCatching { field.get(seekBar) as? Drawable }.getOrNull() ?: continue
-                if (drawable !== progress && drawable.javaClass.name.contains("Vector")) {
-                    return drawable
-                }
-            }
-            cls = cls.superclass
-        }
-        cls = seekBar.javaClass
-        while (cls != null && cls != SeekBar::class.java) {
-            for (field in cls.declaredFields) {
-                if (!Drawable::class.java.isAssignableFrom(field.type)) continue
-                field.isAccessible = true
-                val drawable = runCatching { field.get(seekBar) as? Drawable }.getOrNull() ?: continue
-                if (drawable !== progress) return drawable
-            }
-            cls = cls.superclass
-        }
-        return null
-    }
-
-    private fun findFirstTextView(group: ViewGroup): TextView? {
-        for (i in 0 until group.childCount) {
-            val child = group.getChildAt(i)
-            if (child is TextView) return child
-            if (child is ViewGroup) findFirstTextView(child)?.let { return it }
-        }
-        return null
-    }
-
-    private fun findFirstSeekBar(group: ViewGroup): SeekBar? {
-        for (i in 0 until group.childCount) {
-            val child = group.getChildAt(i)
-            if (child is SeekBar) return child
-            if (child is ViewGroup) findFirstSeekBar(child)?.let { return it }
-        }
-        return null
-    }
-
-    private fun readField(target: Any, name: String): Any? = runCatching {
-        target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target)
-    }.getOrNull()
 
     private fun localizedGlassSliderLabel(context: Context, kind: GlassSliderKind): String {
         val lang = context.resources.configuration.locales.get(0)?.language.orEmpty()

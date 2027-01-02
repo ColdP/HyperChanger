@@ -23,7 +23,15 @@ class SystemUpdateModule : XposedModule() {
         val spoofEnabled = preferences.getBoolean(KEY_SYSTEM_UPDATE_VERSION_SPOOF_ENABLED, false)
         val disableEnabled = preferences.getBoolean(KEY_SYSTEM_UPDATE_DISABLED, false)
         val otaBypassEnabled = preferences.getBoolean(KEY_SYSTEM_UPDATE_OTA_LIMIT_REMOVED, false)
-        val customUiEnabled = readSystemUpdateUiSettings(preferences).isActive
+        val retro = readUpdaterRetro(preferences)
+        val customUiEnabled = !retro.enabled && readSystemUpdateUiSettings(preferences).isActive
+        if (retro.enabled) {
+            runCatching {
+                UpdaterRetroHook(this, retro, readSystemUpdateUiSettings(preferences)).install(param.defaultClassLoader)
+            }.onFailure { error ->
+                HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install retro updater UI", error)
+            }
+        }
         val titleBarBlurEnabled = readSystemUpdateTitleBarBlurSettings(preferences).enabled
 
         if (spoofEnabled) {
@@ -47,11 +55,18 @@ class SystemUpdateModule : XposedModule() {
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install OTA validation bypass hook", error)
             }
         }
-        if (titleBarBlurEnabled || customUiEnabled) {
+        if (titleBarBlurEnabled || customUiEnabled || retro.enabled) {
             runCatching {
                 titleBarBlurHooks.install(param, preferences)
             }.onFailure { error ->
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install System Updater title bar blur hooks", error)
+            }
+        }
+        if (retro.enabled) {
+            runCatching {
+                UpdaterRetroLogHook(this, titleBarBlurHooks).install(param.defaultClassLoader)
+            }.onFailure { error ->
+                HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install retro changelog layout", error)
             }
         }
         if (customUiEnabled) {
