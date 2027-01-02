@@ -198,7 +198,7 @@ internal class TendiesLiveRenderer(
             if (value) {
                 lastFrameNanos = SystemClock.elapsedRealtimeNanos()
                 applyFrameRateIfReady()
-                drawOnce()
+                if (!scheduled) drawOnce()
             }
             updateScheduleLocked()
         }
@@ -212,8 +212,6 @@ internal class TendiesLiveRenderer(
             if (value) {
                 dragging = false
                 targetState = 0f
-                state = 0f
-                drawOnce()
             }
             updateScheduleLocked()
         }
@@ -230,6 +228,20 @@ internal class TendiesLiveRenderer(
         }
     }
 
+    fun setExactState(value: Float) {
+        if (closed || !value.isFinite()) return
+        handler.post {
+            if (closed) return@post
+            val clamped = value.coerceIn(0f, 2f)
+            state = clamped
+            targetState = clamped
+            if (dozing) {
+                drawOnce()
+            }
+            updateScheduleLocked()
+        }
+    }
+
     fun setDragRatio(ratio: Float) {
         if (closed || !ratio.isFinite()) return
         handler.post {
@@ -238,7 +250,6 @@ internal class TendiesLiveRenderer(
             dragging = clamped > 0f && clamped < 1f
             state = 1f + clamped
             targetState = state
-            drawOnce()
             updateScheduleLocked()
         }
     }
@@ -280,7 +291,8 @@ internal class TendiesLiveRenderer(
     }
 
     private fun updateScheduleLocked() {
-        val shouldRun = !closed && visible && !dozing && scene != null && holder?.surface?.isValid == true
+        val settlingToSleep = dozing && abs(targetState - state) > 0.002f
+        val shouldRun = !closed && visible && (!dozing || settlingToSleep) && scene != null && holder?.surface?.isValid == true
         if (shouldRun && !scheduled) {
             scheduled = true
             choreographer?.postFrameCallback(this)
@@ -298,16 +310,18 @@ internal class TendiesLiveRenderer(
 
     override fun doFrame(frameTimeNanos: Long) {
         scheduled = false
-        if (closed || !visible || dozing || scene == null) return
+        val settlingToSleep = dozing && abs(targetState - state) > 0.002f
+        if (closed || !visible || (dozing && !settlingToSleep) || scene == null) return
         val dt = ((frameTimeNanos - lastFrameNanos).coerceIn(0L, 100_000_000L)) / 1_000_000_000f
         lastFrameNanos = frameTimeNanos
         if (!dragging && abs(targetState - state) > 0.001f) {
-            val step = (dt * 6f).coerceIn(0f, 1f)
+            val step = (dt * 8f).coerceIn(0f, 1f)
             state += (targetState - state) * step
             if (abs(targetState - state) <= 0.002f) state = targetState
         }
         drawOnce(frameTimeNanos)
-        if (!closed && visible && !dozing && holder?.surface?.isValid == true) {
+        val keepGoing = !dozing || abs(targetState - state) > 0.002f
+        if (!closed && visible && keepGoing && holder?.surface?.isValid == true) {
             scheduled = true
             choreographer?.postFrameCallback(this)
         }
