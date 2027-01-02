@@ -305,9 +305,15 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
         }
         protect("gesture") {
             var lastDragLog = 0L
-            fun dispatchDrag(owner: Any, source: String, ratioArg: Any?, durationArg: Any?) {
-                val r = (ratioArg as? Float) ?: return
+            fun dispatchDrag(owner: Any, source: String, ratioArg: Any?, durationArg: Any?): Boolean {
+                val r = (ratioArg as? Float) ?: return false
                 val d = (durationArg as? Long) ?: 0L
+                // Block MiWallpaper's post-unlock reset (ratio=0.000 right after HOME) from flashing back to Lock.
+                if (lastHostState == 2 && r <= 0f && d == 0L) {
+                    dbg("drag blocked reset src=$source ratio=${"%.3f".format(r)} host=$lastHostState")
+                    return true
+                }
+                if (lastHostState != -1 && lastHostState != 1) return false
                 val matched = runCatching { find(animator.get(owner)) }.getOrNull()
                 val targets = if (matched != null) {
                     listOf(matched)
@@ -320,6 +326,7 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
                     dbg("drag src=$source ratio=${"%.3f".format(r)} dur=$d matched=${matched != null} targets=${targets.size}")
                 }
                 targets.forEach { it.drag(r, d) }
+                return false
             }
             val gestureTargets = listOf(
                 "keyguard" to root + "wallpaperservice.impl.keyguard.KeyguardLinkageVideoEngine",
@@ -336,7 +343,19 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
                             it.parameterTypes[0] == Float::class.javaPrimitiveType &&
                             it.parameterTypes[1] == Long::class.javaPrimitiveType
                     }?.let { m ->
-                        after(m) { owner, ratio, duration -> dispatchDrag(owner, label, ratio, duration) }
+                        module.hookDeoptimized(m).setExceptionMode(ExceptionMode.PROTECTIVE)
+                            .setId("hc-persona-drag-$label-${m.declaringClass.simpleName}")
+                            .intercept { chain ->
+                                val owner = chain.thisObject
+                                val blocked = if (owner != null) {
+                                    var b = false
+                                    protect("drag-$label") {
+                                        b = dispatchDrag(owner, label, chain.args.getOrNull(0), chain.args.getOrNull(1))
+                                    }
+                                    b
+                                } else false
+                                if (blocked) null else chain.proceed()
+                            }
                         dbg("gesture hooked $label (${m.declaringClass.simpleName})")
                     }
                 }
