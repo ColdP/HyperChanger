@@ -50,7 +50,10 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
 
         after(player.getDeclaredMethod("d", Uri::class.java, SurfaceHolder::class.java)) { owner, path, _ ->
             remove(owner)
-            val id = PersonaTrack.identity((path as? Uri)?.path, "linkage") ?: return@after
+            val rawPath = (path as? Uri)?.path
+            val id = PersonaTrack.identity(rawPath, "linkage")
+            android.util.Log.i("HCTendiesDbg", "player.d path=$rawPath id=$id")
+            if (id == null) return@after
             // Keep the idle samples after Home outside the range driven by Folme.
             total.setInt(owner, PersonaTrack.home(id))
             synchronized(players) { players[owner] = Player(owner, id) }
@@ -116,6 +119,7 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
             }
         }
         protect("identity") { installIdentity(loader) }
+        android.util.Log.i("HCTendiesDbg", "InteractiveWallpaperEngineHooks installed ok")
     }
 
     private fun find(owner: Any?): Player? = synchronized(players) { players[owner] }
@@ -178,6 +182,7 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
 
         @Synchronized fun visible(value: Boolean) {
             shown = value
+            android.util.Log.i("HCTendiesDbg", "visible=$value id=$id frame=$frame dozing=$dozing swiping=$swiping")
             if (!value) endDrag()
             schedule()
         }
@@ -204,6 +209,9 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
 
         @Synchronized fun position(value: Int) {
             if (value !in 0..homeFrame) return
+            if (value != frame) {
+                android.util.Log.i("HCTendiesDbg", "position=$value (lock=$lockFrame home=$homeFrame) shown=$shown dozing=$dozing hasIdle=$hasIdle")
+            }
             frame = value
             sample = -1
             schedule()
@@ -251,6 +259,9 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
             if (frame != lockFrame && frame != homeFrame) return
             val next = PersonaTrack.idle(id, frame, now)
             protect("idle frame") {
+                if (sample == -1 || next % 16 == 0) {
+                    android.util.Log.i("HCTendiesDbg", "idle tick frame=$frame next=$next loop=$loop")
+                }
                 if (sample != next) {
                     // Keep the host's currentFrame at the logical anchor between decoder requests.
                     if (next == frame) current.setInt(target, -1)
@@ -281,6 +292,7 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
 
     private inline fun protect(step: String, block: () -> Unit) {
         runCatching(block).onFailure {
+            android.util.Log.e("HCTendiesDbg", "error in $step", it)
             HookModuleLogger.log(module, ModuleLog.WARN, "HyperSystemUiHook", "P3R player $step", it)
         }
     }
