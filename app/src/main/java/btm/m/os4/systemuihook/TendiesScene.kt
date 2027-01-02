@@ -23,7 +23,8 @@ internal class TendiesScene(
     }
     private val cache = mutableMapOf<String, Bitmap>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val docs = variant.documents.map { Document(it, archive.parse(it), dark) }
+    private val docRoots = variant.documents.map { it to archive.parse(it) }
+    private val docs = docRoots.map { (path, root) -> Document(path, root, dark) }
     private var decodedPixels = 0L
     private var maskOnly = false
     private val persona = variant.images.any { it.endsWith("/gekkoukan_symbol_full.png") } &&
@@ -376,6 +377,47 @@ internal class TendiesScene(
             }
             c.restoreToCount(saved)
         }
+    }
+
+
+    /**
+     * Scans parsed CAML animation nodes for repeating loop durations (ignoring < 1.0s UI
+     * transitions and doubling autoreversing periods), then picks a clean loop length capped
+     * at 30s with adaptive FPS to keep MP4 I-frame bundles within safe size limits.
+     */
+    fun detectLoopSpec(): PersonaTrack.LoopSpec {
+        val periods = mutableListOf<Float>()
+        fun walk(node: CamlNode) {
+            if (node.tag.contains("Animation")) {
+                val dur = node.number("duration", 0f)
+                val rep = node["repeatCount"].lowercase()
+                val isRepeating = rep == "inf" || rep == "huge" || (rep.toFloatOrNull() ?: 0f) >= 2f
+                if (dur >= 1.0f && isRepeating) {
+                    val autoRev = node["autoreverses"].equals("true", ignoreCase = true) ||
+                        node["autoreverses"] == "1"
+                    val effective = if (autoRev) dur * 2f else dur
+                    if (effective in 1.0f..300f) periods.add(effective)
+                }
+            }
+            node.children.forEach(::walk)
+        }
+        docRoots.forEach { (_, root) -> walk(root) }
+        val targetSec = when {
+            periods.isEmpty() -> PersonaTrack.IDLE_SECONDS_LONG
+            periods.any { it <= 30f } -> {
+                val under30 = periods.filter { it <= 30f }
+                val longest = under30.maxOrNull() ?: 12f
+                longest.roundToInt().coerceIn(3, 30)
+            }
+            else -> 30
+        }
+        val fps = when {
+            targetSec <= 6 -> 16
+            targetSec <= 12 -> 12
+            targetSec <= 24 -> 10
+            else -> 8
+        }
+        return PersonaTrack.LoopSpec(frames = targetSec * fps, fps = fps)
     }
 
     override fun close() { cache.values.forEach { it.recycle() }; cache.clear() }

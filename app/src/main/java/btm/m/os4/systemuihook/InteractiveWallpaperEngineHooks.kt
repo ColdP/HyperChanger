@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -31,6 +32,10 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
     private lateinit var seek: Method
     private lateinit var cancel: Method
     private var installed = false
+    private fun liveRenderEnabled(): Boolean = runCatching {
+        module.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+            .getBoolean(KEY_DYN_WP_TENDIES_LIVE_RENDER, false)
+    }.getOrDefault(false)
     private fun dbg(msg: String, err: Throwable? = null) {
         runCatching {
             HookModuleLogger.log(
@@ -61,6 +66,8 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
         val engine = loader.loadClass(root + "wallpaperservice.impl.LinkageVideoEngine")
         val player = loader.loadClass(root + "animation.LinkageVideoAnimator")
         animator = engine.declaredFields.single { it.type == player }.apply { isAccessible = true }
+        val playerService = player.declaredFields.firstOrNull { it.type == WallpaperService::class.java }
+            ?.apply { isAccessible = true }
         fun frameField(name: String, alias: String) = player.declaredFields.single {
             (it.name == name || it.name == alias) && it.type == Int::class.javaPrimitiveType
         }.apply { isAccessible = true }
@@ -71,20 +78,61 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
         val outer = engine.declaredFields.single { WallpaperService.Engine::class.java.isAssignableFrom(it.type) }
             .apply { isAccessible = true }
 
-        after(player.getDeclaredMethod("d", Uri::class.java, SurfaceHolder::class.java)) { owner, path, _ ->
+        after(player.getDeclaredMethod("d", Uri::class.java, SurfaceHolder::class.java)) { owner, path, holderArg ->
             remove(owner)
             val rawPath = (path as? Uri)?.path
             val id = PersonaTrack.identity(rawPath, "linkage")
             val initFrame = runCatching { current.getInt(owner) }.getOrDefault(-1)
+            val origTotal = runCatching { total.getInt(owner) }.getOrDefault(-1)
             val savedVis = synchronized(players) { lastVisible[owner] }
-            dbg("player.d path=$rawPath id=$id initFrame=$initFrame savedVis=$savedVis")
-            if (id == null) return@after
+            if (id == null) {
+                dbg("player.d path=$rawPath id=null initFrame=$initFrame origTotal=$origTotal savedVis=$savedVis")
+                return@after
+            }
+            val homeFrame = PersonaTrack.home(id)
+            val loopSpec = if (id.startsWith("b")) PersonaTrack.readLoopSpec(rawPath, id) else null
+            val idlePerSide = when {
+                loopSpec != null -> loopSpec.frames
+                id.startsWith("b") && origTotal > homeFrame + 1 -> {
+                    val raw = (origTotal - homeFrame - 1) / 2
+                    if (raw >= PersonaTrack.IDLE_FRAMES_LONG - 2) PersonaTrack.IDLE_FRAMES_LONG
+                    else PersonaTrack.IDLE_FRAMES_DEFAULT
+                }
+                else -> PersonaTrack.IDLE_FRAMES_DEFAULT
+            }
+            val effectiveLoopSpec = loopSpec ?: if (id.startsWith("b")) {
+                PersonaTrack.LoopSpec(
+                    idlePerSide,
+                    if (idlePerSide >= PersonaTrack.IDLE_FRAMES_LONG - 2) PersonaTrack.IDLE_FPS_LONG
+                    else PersonaTrack.IDLE_FPS_DEFAULT,
+                )
+            } else null
+
+            val liveEnabled = id.startsWith("b") && liveRenderEnabled()
+            val ctx = runCatching { playerService?.get(owner) as? Context }.getOrNull()
+            val liveRenderer = if (liveEnabled && ctx != null) {
+                val extracted = TendiesLivePayload.extract(rawPath, id, ctx.cacheDir)
+                if (extracted != null) {
+                    val dark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                        Configuration.UI_MODE_NIGHT_YES
+                    runCatching { cancel.invoke(owner) }
+                    TendiesLiveRenderer(ctx, extracted, dark) { m, e -> dbg(m, e) }.also { live ->
+                        (holderArg as? SurfaceHolder)?.let { live.attachHolder(it) }
+                        if (savedVis == true) live.setVisible(true)
+                    }
+                } else {
+                    dbg("live enabled but no embedded payload in $rawPath; falling back to MP4 loop")
+                    null
+                }
+            } else null
+
+            dbg("player.d path=$rawPath id=$id initFrame=$initFrame origTotal=$origTotal idlePerSide=$idlePerSide loopFps=${effectiveLoopSpec?.fps} savedVis=$savedVis live=${liveRenderer != null}")
             // Keep the idle samples after Home outside the range driven by Folme.
-            total.setInt(owner, PersonaTrack.home(id))
-            val track = Player(owner, id)
+            total.setInt(owner, homeFrame)
+            val track = Player(owner, id, idlePerSide, effectiveLoopSpec, liveRenderer)
             synchronized(players) { players[owner] = track }
             if (savedVis == true) track.visible(true)
-            if (initFrame in 0..PersonaTrack.home(id)) track.position(initFrame)
+            if (initFrame in 0..homeFrame) track.position(initFrame)
             scheduleReport()
         }
 
@@ -97,15 +145,16 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
         }
         val preferredSurface = surfaceMethods.filter { it.name == "S" }.ifEmpty { surfaceMethods }
         preferredSurface.forEach { method ->
-            after(method) { owner, _, _ ->
+            after(method) { owner, holderArg, _ ->
                 val anim = animator.get(owner) ?: return@after
                 val host = outer.get(owner) as? WallpaperService.Engine
                 val vis = host?.isVisible == true
                 synchronized(players) { lastVisible[anim] = vis }
                 val track = find(anim)
-                dbg("engine.${method.name}(SurfaceHolder) vis=$vis hasTrack=${track != null}")
+                dbg("engine.${method.name}(SurfaceHolder) vis=$vis hasTrack=${track != null} live=${track?.live != null}")
                 if (track != null) {
                     track.engine = WeakReference(owner)
+                    (holderArg as? SurfaceHolder)?.let { track.live?.attachHolder(it) }
                     track.visible(vis)
                 }
             }
@@ -154,6 +203,13 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
                     val track = find(animator.get(chain.thisObject))
                     dbg("engine.${transition.name} state=${state?.name} ord=${state?.ordinal} aod=$aod hasTrack=${track != null}")
                     track?.transition(aod)
+                    if (track?.live != null) {
+                        when (state?.ordinal) {
+                            0 -> track.live.setAnchorState(0f)
+                            1 -> track.live.setAnchorState(1f)
+                            2 -> track.live.setAnchorState(2f)
+                        }
+                    }
                 }
                 chain.proceed()
             }
@@ -247,7 +303,13 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
         }
     }
 
-    private inner class Player(owner: Any, private val id: String) : Runnable {
+    private inner class Player(
+        owner: Any,
+        private val id: String,
+        private val idlePerSide: Int,
+        private val loopSpec: PersonaTrack.LoopSpec?,
+        val live: TendiesLiveRenderer?,
+    ) : Runnable {
         private val lockFrame = PersonaTrack.lock(id)
         private val homeFrame = PersonaTrack.home(id)
         private val loop = id.startsWith("b")
@@ -265,13 +327,15 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
 
         @Synchronized fun visible(value: Boolean) {
             shown = value
-            dbg("visible=$value id=$id frame=$frame dozing=$dozing swiping=$swiping")
+            dbg("visible=$value id=$id frame=$frame dozing=$dozing swiping=$swiping live=${live != null}")
+            live?.setVisible(value)
             if (!value) endDrag()
             schedule()
         }
 
         @Synchronized fun transition(aod: Boolean) {
             dozing = aod
+            live?.setDozing(aod)
             endDrag()
             main.removeCallbacks(this)
         }
@@ -287,6 +351,7 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
         @Synchronized fun close() {
             closed = true
             visible(false)
+            live?.close()
             main.removeCallbacks(this)
         }
 
@@ -297,17 +362,29 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
             }
             frame = value
             sample = -1
+            if (live != null) {
+                when (value) {
+                    0 -> live.setAnchorState(0f)
+                    lockFrame -> live.setAnchorState(1f)
+                    homeFrame -> live.setAnchorState(2f)
+                }
+            }
             schedule()
         }
 
         private fun schedule() {
             main.removeCallbacks(this)
+            if (live != null) return
             if (hasIdle && shown && !closed && !dozing && !swiping && (frame == lockFrame || frame == homeFrame))
                 main.postDelayed(this, 80L)
         }
 
         fun drag(ratio: Float, duration: Long) {
             if (!ratio.isFinite()) return
+            if (live != null) {
+                live.setDragRatio(ratio)
+                return
+            }
             val generation = gesture
             main.post {
                 protect("swipe") {
@@ -336,14 +413,15 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
         }
 
         @Synchronized override fun run() {
+            if (live != null) return
             val target = ref.get() ?: return
             if (!shown || closed || dozing || swiping) return
             val now = SystemClock.uptimeMillis()
             if (frame != lockFrame && frame != homeFrame) return
-            val next = PersonaTrack.idle(id, frame, now)
+            val next = if (loopSpec != null) PersonaTrack.idle(id, frame, now, loopSpec) else PersonaTrack.idle(id, frame, now, idlePerSide)
             protect("idle frame") {
                 if (sample == -1 || next % 16 == 0) {
-                    dbg("idle tick frame=$frame next=$next loop=$loop")
+                    dbg("idle tick frame=$frame next=$next loop=$loop idlePerSide=$idlePerSide")
                 }
                 if (sample != next) {
                     // Keep the host's currentFrame at the logical anchor between decoder requests.
@@ -356,7 +434,11 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
                     sample = next
                 }
                 main.removeCallbacks(this)
-                val delay = if (loop) 63L else if (frame == homeFrame) 67L else if (now % 500 >= 250) 500 - now % 500 else 25L
+                val delay = if (loop && loopSpec != null) {
+                    (1000L / loopSpec.fps.coerceAtLeast(1)).coerceIn(33L, 167L)
+                } else if (loop) {
+                    if (idlePerSide >= PersonaTrack.IDLE_FRAMES_LONG - 2) 83L else 63L
+                } else if (frame == homeFrame) 67L else if (now % 500 >= 250) 500 - now % 500 else 25L
                 main.postDelayed(this, delay)
             }
         }
