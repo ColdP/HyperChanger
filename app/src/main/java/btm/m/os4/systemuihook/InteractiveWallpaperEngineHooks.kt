@@ -87,44 +87,82 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
             if (initFrame in 0..PersonaTrack.home(id)) track.position(initFrame)
             scheduleReport()
         }
-        after(engine.getDeclaredMethod("S", SurfaceHolder::class.java)) { owner, _, _ ->
-            val anim = animator.get(owner) ?: return@after
-            val host = outer.get(owner) as? WallpaperService.Engine
-            val vis = host?.isVisible == true
-            synchronized(players) { lastVisible[anim] = vis }
-            val track = find(anim)
-            dbg("engine.S vis=$vis hasTrack=${track != null}")
-            if (track != null) {
-                track.engine = WeakReference(owner)
-                track.visible(vis)
+
+        // Resolve SurfaceHolder lifecycle method(s) across MiWallpaper R8 versions
+        // (e.g. S in older builds; Q/R/l in 7.1.9.1-ALPHA).
+        val surfaceMethods = engine.declaredMethods.filter {
+            it.parameterCount == 1 &&
+                it.parameterTypes[0] == SurfaceHolder::class.java &&
+                it.returnType == Void.TYPE
+        }
+        val preferredSurface = surfaceMethods.filter { it.name == "S" }.ifEmpty { surfaceMethods }
+        preferredSurface.forEach { method ->
+            after(method) { owner, _, _ ->
+                val anim = animator.get(owner) ?: return@after
+                val host = outer.get(owner) as? WallpaperService.Engine
+                val vis = host?.isVisible == true
+                synchronized(players) { lastVisible[anim] = vis }
+                val track = find(anim)
+                dbg("engine.${method.name}(SurfaceHolder) vis=$vis hasTrack=${track != null}")
+                if (track != null) {
+                    track.engine = WeakReference(owner)
+                    track.visible(vis)
+                }
             }
         }
-        after(engine.getDeclaredMethod("h", Boolean::class.javaPrimitiveType)) { owner, shown, _ ->
+
+        // Resolve visibility callback across MiWallpaper R8 versions
+        // (h(Z) in older builds; g(Z) in 7.1.9.1-ALPHA).
+        val visMethod = engine.declaredMethods.firstOrNull {
+            it.parameterCount == 1 &&
+                it.parameterTypes[0] == Boolean::class.javaPrimitiveType &&
+                it.returnType == Void.TYPE &&
+                (it.name == "h" || it.name == "g")
+        } ?: engine.declaredMethods.firstOrNull {
+            it.parameterCount == 1 &&
+                it.parameterTypes[0] == Boolean::class.javaPrimitiveType &&
+                it.returnType == Void.TYPE
+        } ?: error("LinkageVideoEngine visibility method not found")
+        after(visMethod) { owner, shown, _ ->
             val anim = animator.get(owner) ?: return@after
             val vis = shown == true
             synchronized(players) { lastVisible[anim] = vis }
             val track = find(anim)
-            dbg("engine.h vis=$vis hasTrack=${track != null}")
+            dbg("engine.${visMethod.name}(Boolean) vis=$vis hasTrack=${track != null}")
             track?.visible(vis)
         }
+
         after(player.getDeclaredMethod("b")) { owner, _, _ -> remove(owner) }
-        val transition = engine.declaredMethods.single { it.name == "N" && it.parameterCount == 2 &&
-            it.parameterTypes[1] == Boolean::class.javaPrimitiveType }
+
+        // Resolve state transition callback across MiWallpaper R8 versions
+        // (N(DeviceState, Z) in older builds; M(DeviceState, Z) in 7.1.9.1-ALPHA).
+        val transition = engine.declaredMethods.firstOrNull {
+            it.parameterCount == 2 &&
+                it.parameterTypes[0].isEnum &&
+                it.parameterTypes[1] == Boolean::class.javaPrimitiveType &&
+                (it.name == "N" || it.name == "M")
+        } ?: engine.declaredMethods.single {
+            it.parameterCount == 2 &&
+                it.parameterTypes[0].isEnum &&
+                it.parameterTypes[1] == Boolean::class.javaPrimitiveType
+        }
         module.hookDeoptimized(transition).setExceptionMode(ExceptionMode.PROTECTIVE)
             .setId("hc-persona-transition").intercept { chain ->
                 protect("transition") {
                     val state = chain.getArg(0) as? Enum<*>
                     val aod = state?.ordinal == 0
                     val track = find(animator.get(chain.thisObject))
-                    dbg("engine.N state=${state?.name} ord=${state?.ordinal} aod=$aod hasTrack=${track != null}")
+                    dbg("engine.${transition.name} state=${state?.name} ord=${state?.ordinal} aod=$aod hasTrack=${track != null}")
                     track?.transition(aod)
                 }
                 chain.proceed()
             }
+
         after(seek) { owner, value, _ ->
             val frame = value as Int
             find(owner)?.position(frame)
         }
+
         protect("fullscreen AOD") {
             val fullscreen = loader.loadClass(root + "utils.FullscreenAodUtil")
             val enabled = fullscreen.getDeclaredMethod("b")
@@ -161,7 +199,10 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
             }
         }
         protect("identity") { installIdentity(loader) }
-        dbg("installed ok")
+        dbg(
+            "installed ok surface=${preferredSurface.joinToString(",") { it.name }} " +
+                "vis=${visMethod.name} transition=${transition.name}"
+        )
     }
 
     private fun find(owner: Any?): Player? = synchronized(players) { players[owner] }
@@ -323,7 +364,7 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
 
     private fun after(method: Method, action: (Any, Any?, Any?) -> Unit) {
         module.hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
-            .setId("hc-persona-player-" + method.name).intercept { chain ->
+            .setId("hc-persona-player-${method.declaringClass.simpleName}-${method.name}").intercept { chain ->
                 val result = chain.proceed()
                 protect(method.name) {
                     chain.thisObject?.let { action(it, chain.args.getOrNull(0), chain.args.getOrNull(1)) }
