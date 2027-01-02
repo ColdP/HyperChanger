@@ -319,22 +319,25 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
                 }
                 targets.forEach { it.drag(r, d) }
             }
-            val keyguard = loader.loadClass(root + "wallpaperservice.impl.keyguard.KeyguardLinkageVideoEngine")
-            keyguard.declaredMethods.firstOrNull {
-                it.name == "updateKeyguardWallpaperRatio" &&
-                    it.parameterCount == 2 &&
-                    it.parameterTypes[0] == Float::class.javaPrimitiveType &&
-                    it.parameterTypes[1] == Long::class.javaPrimitiveType
-            }?.let { m ->
-                after(m) { owner, ratio, duration -> dispatchDrag(owner, "keyguard", ratio, duration) }
-            }
-            engine.declaredMethods.firstOrNull {
-                it.name == "updateKeyguardWallpaperRatio" &&
-                    it.parameterCount == 2 &&
-                    it.parameterTypes[0] == Float::class.javaPrimitiveType &&
-                    it.parameterTypes[1] == Long::class.javaPrimitiveType
-            }?.let { m ->
-                after(m) { owner, ratio, duration -> dispatchDrag(owner, "engine", ratio, duration) }
+            val gestureTargets = listOf(
+                "keyguard" to root + "wallpaperservice.impl.keyguard.KeyguardLinkageVideoEngine",
+                "desktop" to root + "wallpaperservice.impl.desktop.DesktopLinkageVideoEngine",
+                "engine" to root + "wallpaperservice.impl.LinkageVideoEngine",
+                "remote" to root + "server.MiuiWallPaperControllerService\$MiuiWallpaperRemoteService",
+            )
+            gestureTargets.forEach { (label, className) ->
+                runCatching {
+                    val cls = loader.loadClass(className)
+                    cls.declaredMethods.firstOrNull {
+                        it.name == "updateKeyguardWallpaperRatio" &&
+                            it.parameterCount == 2 &&
+                            it.parameterTypes[0] == Float::class.javaPrimitiveType &&
+                            it.parameterTypes[1] == Long::class.javaPrimitiveType
+                    }?.let { m ->
+                        after(m) { owner, ratio, duration -> dispatchDrag(owner, label, ratio, duration) }
+                        dbg("gesture hooked $label (${m.declaringClass.simpleName})")
+                    }
+                }
             }
         }
         protect("identity") { installIdentity(loader) }

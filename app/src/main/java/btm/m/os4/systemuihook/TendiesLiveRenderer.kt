@@ -149,7 +149,7 @@ internal class TendiesLiveRenderer(
                 val scn = TendiesScene(context, arc, variant, dark)
                 archive = arc
                 scene = scn
-                startNanos = SystemClock.elapsedRealtimeNanos()
+                startNanos = System.nanoTime()
                 lastFrameNanos = startNanos
                 dbg("live loaded variant=${variant.name} mode=${scn.mode} dark=$dark", null)
                 updateScheduleLocked()
@@ -198,7 +198,7 @@ internal class TendiesLiveRenderer(
             if (closed) return@post
             visible = value
             if (value) {
-                lastFrameNanos = SystemClock.elapsedRealtimeNanos()
+                lastFrameNanos = System.nanoTime()
                 applyFrameRateIfReady()
                 if (!scheduled) drawOnce()
             } else if (dozing) {
@@ -315,6 +315,9 @@ internal class TendiesLiveRenderer(
         scheduled = false
         val settlingToSleep = dozing && (abs(targetState - state) > 0.001f || abs(velocity) > 0.004f)
         if (closed || !visible || (dozing && !settlingToSleep) || scene == null) return
+        if (startNanos <= 0L || frameTimeNanos < startNanos) {
+            startNanos = frameTimeNanos
+        }
         val dt = ((frameTimeNanos - lastFrameNanos).coerceIn(0L, 50_000_000L)) / 1_000_000_000f
         lastFrameNanos = frameTimeNanos
         if (dt > 0f && (abs(targetState - state) > 0.0005f || abs(velocity) > 0.002f)) {
@@ -341,7 +344,7 @@ internal class TendiesLiveRenderer(
         }
     }
 
-    private fun drawOnce(nowNanos: Long = SystemClock.elapsedRealtimeNanos()) {
+    private fun drawOnce(nowNanos: Long = System.nanoTime()) {
         val scn = scene ?: return
         val h = holder ?: return
         val s = h.surface ?: return
