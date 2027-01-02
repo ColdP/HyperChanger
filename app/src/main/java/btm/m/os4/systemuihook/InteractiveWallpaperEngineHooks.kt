@@ -302,11 +302,39 @@ internal class InteractiveWallpaperEngineHooks(private val module: HyperSystemUi
             }
         }
         protect("gesture") {
+            var lastDragLog = 0L
+            fun dispatchDrag(owner: Any, source: String, ratioArg: Any?, durationArg: Any?) {
+                val r = (ratioArg as? Float) ?: return
+                val d = (durationArg as? Long) ?: 0L
+                val matched = runCatching { find(animator.get(owner)) }.getOrNull()
+                val targets = if (matched != null) {
+                    listOf(matched)
+                } else {
+                    synchronized(players) { players.values.filter { it.live != null } }
+                }
+                val now = SystemClock.uptimeMillis()
+                if (now - lastDragLog >= 80L || r <= 0f || r >= 1f || d > 0L) {
+                    lastDragLog = now
+                    dbg("drag src=$source ratio=${"%.3f".format(r)} dur=$d matched=${matched != null} targets=${targets.size}")
+                }
+                targets.forEach { it.drag(r, d) }
+            }
             val keyguard = loader.loadClass(root + "wallpaperservice.impl.keyguard.KeyguardLinkageVideoEngine")
-            after(keyguard.getDeclaredMethod("updateKeyguardWallpaperRatio", Float::class.javaPrimitiveType,
-                Long::class.javaPrimitiveType)) { owner, ratio, duration ->
-                val track = find(animator.get(owner)) ?: return@after
-                track.drag(ratio as Float, duration as Long)
+            keyguard.declaredMethods.firstOrNull {
+                it.name == "updateKeyguardWallpaperRatio" &&
+                    it.parameterCount == 2 &&
+                    it.parameterTypes[0] == Float::class.javaPrimitiveType &&
+                    it.parameterTypes[1] == Long::class.javaPrimitiveType
+            }?.let { m ->
+                after(m) { owner, ratio, duration -> dispatchDrag(owner, "keyguard", ratio, duration) }
+            }
+            engine.declaredMethods.firstOrNull {
+                it.name == "updateKeyguardWallpaperRatio" &&
+                    it.parameterCount == 2 &&
+                    it.parameterTypes[0] == Float::class.javaPrimitiveType &&
+                    it.parameterTypes[1] == Long::class.javaPrimitiveType
+            }?.let { m ->
+                after(m) { owner, ratio, duration -> dispatchDrag(owner, "engine", ratio, duration) }
             }
         }
         protect("identity") { installIdentity(loader) }
